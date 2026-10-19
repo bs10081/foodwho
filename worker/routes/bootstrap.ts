@@ -44,5 +44,11 @@ bootstrap.get('/magic-link', async (c) => {
   const token = row?.identifier.slice('magic-link:'.length)
   if (!token) return c.json({ error: 'token_not_found' }, 500)
 
-  return c.json({ url: `${c.env.APP_URL}/api/auth/magic-link/verify?token=${token}` })
+  // Include the callback params: the verify endpoint only 302-redirects into
+  // the SPA when they are present (otherwise it returns the session JSON).
+  return c.json({
+    url:
+      `${c.env.APP_URL}/api/auth/magic-link/verify?token=${token}` +
+      '&callbackURL=%2F&newUserCallbackURL=%2Fwelcome',
+  })
 })

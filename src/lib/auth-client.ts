@@ -2,7 +2,8 @@ import { createAuthClient } from 'better-auth/react'
 import { inferAdditionalFields, magicLinkClient } from 'better-auth/client/plugins'
 
 export const authClient = createAuthClient({
-  baseURL: '/api/auth',
+  // same-origin app: the client defaults to `${location.origin}/api/auth`,
+  // and a relative baseURL ("/api/auth") is rejected as invalid — omit it.
   plugins: [
     magicLinkClient(),
     // mirrors worker/auth/auth.ts additionalFields
