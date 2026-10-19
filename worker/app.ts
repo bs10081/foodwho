@@ -7,6 +7,7 @@ import { labs } from './routes/labs.ts'
 import { adminSettings } from './routes/admin-settings.ts'
 import { bootstrap } from './routes/bootstrap.ts'
 import { ai } from './routes/ai.ts'
+import { notifications } from './routes/notifications.ts'
 import { posts } from './routes/posts.ts'
 
 export type AppEnv = {
@@ -25,6 +26,7 @@ app.route('/api/me', me)
 app.route('/api/labs', labs)
 app.route('/api/admin/settings', adminSettings)
 app.route('/api/ai', ai)
+app.route('/api/notifications', notifications)
 app.route('/api/posts', posts)
 
 app.notFound((c) => c.json({ error: 'not_found' }, 404))

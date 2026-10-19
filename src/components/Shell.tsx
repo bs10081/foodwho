@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
@@ -42,6 +42,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <nav className="ml-auto flex items-center gap-4 text-sm">
             {session?.user ? (
               <>
+                <NotificationsBell />
                 <NavLink to="/settings">{t('nav.settings')}</NavLink>
                 <button
                   onClick={toggleLang}
@@ -89,5 +90,86 @@ function NavLink({ to, children }: { to: string; children: string }) {
     >
       {children}
     </Link>
+  )
+}
+
+type NotifRow = {
+  id: string
+  kind: string
+  post_id: string | null
+  payload: string
+  read_at: number | null
+  created_at: number
+}
+
+function NotificationsBell() {
+  const { t } = useTranslation()
+  const [items, setItems] = useState<NotifRow[]>([])
+  const [unread, setUnread] = useState(0)
+  const [open, setOpen] = useState(false)
+
+  async function load() {
+    try {
+      const r = await api<{ notifications: NotifRow[]; unread: number }>(
+        '/api/notifications',
+      )
+      setItems(r.notifications)
+      setUnread(r.unread)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  useEffect(() => {
+    void load()
+    const id = setInterval(() => void load(), 45_000)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  return (
+    <div className="relative">
+      <button
+        onClick={async () => {
+          const nextOpen = !open
+          setOpen(nextOpen)
+          if (nextOpen && unread > 0) {
+            await api('/api/notifications/read-all', { method: 'POST' })
+            await load()
+          }
+        }}
+        className="relative cursor-pointer text-stone-600 hover:text-stone-900"
+        aria-label={t('nav.notifications')}
+      >
+        🔔
+        {unread > 0 && (
+          <span className="absolute -right-2 -top-2 rounded-full bg-orange-600 px-1 text-[10px] font-bold text-white">
+            {unread}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-8 z-20 w-80 rounded-lg border border-stone-200 bg-white p-2 shadow-lg">
+          {items.length === 0 ? (
+            <p className="p-2 text-sm text-stone-400">{t('nav.noNotifications')}</p>
+          ) : (
+            <ul className="max-h-80 space-y-1 overflow-auto">
+              {items.map((n) => (
+                <li
+                  key={n.id}
+                  className={`rounded p-2 text-sm ${n.read_at ? 'text-stone-500' : 'bg-orange-50 text-stone-800'}`}
+                >
+                  {t(`notify.${n.kind}`, n.kind)}
+                  <span className="ml-1 text-xs text-stone-400">
+                    {new Date(n.created_at).toLocaleTimeString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   )
 }

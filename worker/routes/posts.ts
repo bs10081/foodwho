@@ -3,6 +3,7 @@ import type { Context } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { requireUser, type AppUser } from '../auth/session.ts'
+import { processNotification } from '../notify/service.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
@@ -135,6 +136,14 @@ posts.post('/', async (c) => {
   }
   await c.env.DB.batch(stmts)
 
+  if (parsed.data.cutoffAt) {
+    // durable wake-up for cutoff/claim reminders (per-lab channel DO)
+    const stub = c.env.FEED_CHANNELS.get(
+      c.env.FEED_CHANNELS.idFromName(labId),
+    )
+    c.executionCtx.waitUntil(stub.scheduleWake(parsed.data.cutoffAt))
+  }
+
   return c.json({ id }, 201)
 })
 
@@ -193,6 +202,15 @@ posts.post('/:id/join', async (c) => {
       Date.now(),
     )
     .run()
+  c.executionCtx.waitUntil(
+    processNotification(c.env, {
+      kind: 'join_notify',
+      postId: post.id,
+      actorName: user.name,
+      itemText: parsed.data.itemText ?? undefined,
+      dedupeSuffix: user.id,
+    }),
+  )
   return c.json({ ok: true })
 })
 

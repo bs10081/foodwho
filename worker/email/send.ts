@@ -1,16 +1,7 @@
 import { createTransport } from 'nodemailer'
 import { loadSmtpConfig } from './config.ts'
 
-export type EmailJob =
-  | { type: 'magic_link'; to: string; url: string }
-  | {
-      type: 'notification'
-      to: string
-      subjectKey: string
-      bodyKey: string
-      vars: Record<string, string>
-      lang: string
-    }
+export type EmailJob = { type: 'magic_link'; to: string; url: string }
 
 export type MailInput = {
   to: string
@@ -74,10 +65,6 @@ export async function runEmailJob(env: Env, job: EmailJob): Promise<void> {
   switch (job.type) {
     case 'magic_link':
       await sendLoginEmail(env, job.to, job.url)
-      return
-    case 'notification':
-      // Implemented in M5 (in-app + email notifications).
-      console.log('[email:notification:not-implemented]', job.to, job.bodyKey)
       return
   }
 }
