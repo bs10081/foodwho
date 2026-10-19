@@ -26,14 +26,14 @@
 		{
 			"binding": "DB",
 			"database_name": "foodwho-db",
-			"database_id": "00000000-0000-0000-0000-000000000000",
+			"database_id": "34b37d7d-2def-4ec4-a49f-a142be2178c1",
 			"migrations_dir": "migrations"
 		}
 	],
 	"kv_namespaces": [
 		{
 			"binding": "CACHE",
-			"id": "00000000000000000000000000000000"
+			"id": "4dfefb163e07420db4b923e372186585"
 		}
 	],
 	"queues": {
@@ -84,7 +84,7 @@
 	 * these entries.
 	 */
 	"vars": {
-		"APP_URL": "",
+		"APP_URL": "https://foodwho.bs10081.workers.dev",
 		"ADMIN_EMAILS": ""
 	}
 	/**
