@@ -1,0 +1,6 @@
+# Copy to .dev.vars (gitignored) and fill in.
+BETTER_AUTH_SECRET=<random 32+ bytes hex>
+BOOTSTRAP_SECRET=<random secret for /api/_bootstrap endpoints>
+SMTP_ENC_KEY=<random base64 32B key for encrypting the SMTP password>
+APP_URL=http://localhost:5199
+ADMIN_EMAILS=

@@ -1,10 +1,16 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { RouterProvider } from 'react-router'
+
+import { initI18n } from './i18n/index.ts'
+import { router } from './routes.tsx'
+
 import './index.css'
-import App from './App.tsx'
+
+initI18n()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <RouterProvider router={router} />
   </StrictMode>,
 )

@@ -1,0 +1,69 @@
+import { useState, type FormEvent } from 'react'
+import { Link, useSearchParams } from 'react-router'
+import { useTranslation } from 'react-i18next'
+
+import { authClient } from '../lib/auth-client.ts'
+
+export function LoginPage() {
+  const { t } = useTranslation('auth')
+  const [params] = useSearchParams()
+  const [email, setEmail] = useState('')
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    setState('sending')
+    const next = params.get('next') ?? '/'
+    const { error } = await authClient.signIn.magicLink({
+      email,
+      callbackURL: next,
+      newUserCallbackURL: '/welcome',
+      errorCallbackURL: '/login?error=1',
+    })
+    setState(error ? 'error' : 'sent')
+  }
+
+  return (
+    <div className="mx-auto max-w-sm pt-10">
+      <h1 className="text-xl font-bold">{t('title')}</h1>
+      <p className="mt-2 text-sm text-stone-600">{t('subtitle')}</p>
+
+      <form onSubmit={onSubmit} className="mt-6 space-y-4">
+        <label className="block">
+          <span className="text-sm font-medium">{t('emailLabel')}</span>
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={state === 'sending' || state === 'sent'}
+          className="w-full cursor-pointer rounded-md bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+        >
+          {t('submit')}
+        </button>
+      </form>
+
+      {params.get('error') && state === 'idle' && (
+        <p className="mt-4 text-sm text-red-700">{t('error')}</p>
+      )}
+      {state === 'sent' && (
+        <p className="mt-4 rounded-md bg-emerald-50 p-3 text-sm text-emerald-800">
+          {t('sent')}
+        </p>
+      )}
+      {state === 'error' && (
+        <p className="mt-4 text-sm text-red-700">{t('error')}</p>
+      )}
+
+      <p className="mt-6 text-xs text-stone-400">
+        <Link to="/login" className="hidden" />
+        {t('bootstrapHint')}
+      </p>
+    </div>
+  )
+}

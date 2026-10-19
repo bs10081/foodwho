@@ -67,7 +67,7 @@
 	],
 	"ai": {
 		"binding": "AI"
-	}
+	},
 	/**
 	 * Smart Placement
 	 * https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement
@@ -78,8 +78,18 @@
 	 * https://developers.cloudflare.com/workers/wrangler/configuration/#environment-variables
 	 * Note: Use secrets to store sensitive data.
 	 * https://developers.cloudflare.com/workers/configuration/secrets/
+	 * These vars declare names (for `wrangler types`) and safe defaults; real
+	 * values come from secrets (BETTER_AUTH_SECRET/BOOTSTRAP_SECRET/SMTP_ENC_KEY
+	 * via `wrangler secret put`) and .dev.vars for local dev. Secrets override
+	 * these entries.
 	 */
-	// "vars": {  "MY_VARIABLE": "production_value" }
+	"vars": {
+		"APP_URL": "",
+		"ADMIN_EMAILS": "",
+		"BETTER_AUTH_SECRET": "",
+		"BOOTSTRAP_SECRET": "",
+		"SMTP_ENC_KEY": ""
+	}
 	/**
 	 * Service Bindings (communicate between multiple Workers)
 	 * https://developers.cloudflare.com/workers/wrangler/configuration/#service-bindings
