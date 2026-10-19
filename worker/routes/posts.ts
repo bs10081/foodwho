@@ -124,7 +124,7 @@ posts.get('/:id', async (c) => {
   if (!post) return c.json({ error: 'not_found' }, 404)
 
   const responses = await c.env.DB.prepare(
-    `SELECT r.id, r.kind, r.item_text, r.qty, r.note, r.created_at, u.name AS user_name
+    `SELECT r.id, r.user_id, r.kind, r.item_text, r.qty, r.note, r.created_at, u.name AS user_name
      FROM responses r JOIN user u ON u.id = r.user_id WHERE r.post_id = ?1 ORDER BY r.created_at`,
   )
     .bind(c.req.param('id'))
@@ -250,9 +250,9 @@ async function close(c: Context<AppEnv>, status: 'closed' | 'cancelled') {
   return c.json({ ok: true })
 }
 
-async function loadPost(c: { env: Env }, id: string) {
+async function loadPost(c: { env: Env }, id: string | undefined) {
   return c.env.DB.prepare('SELECT * FROM posts WHERE id = ?')
-    .bind(id)
+    .bind(id ?? '')
     .first<{
       id: string
       kind: 'request' | 'offer'

@@ -5,10 +5,12 @@ import zhCommon from './locales/zh-TW/common.ts'
 import zhAuth from './locales/zh-TW/auth.ts'
 import zhSettings from './locales/zh-TW/settings.ts'
 import zhHome from './locales/zh-TW/home.ts'
+import zhFeed from './locales/zh-TW/feed.ts'
 import enCommon from './locales/en/common.ts'
 import enAuth from './locales/en/auth.ts'
 import enSettings from './locales/en/settings.ts'
 import enHome from './locales/en/home.ts'
+import enFeed from './locales/en/feed.ts'
 
 export const SUPPORTED_LANGS = ['zh-TW', 'en'] as const
 export type AppLang = (typeof SUPPORTED_LANGS)[number]
@@ -23,12 +25,14 @@ export function initI18n() {
         auth: zhAuth,
         settings: zhSettings,
         home: zhHome,
+        feed: zhFeed,
       },
       en: {
         common: enCommon,
         auth: enAuth,
         settings: enSettings,
         home: enHome,
+        feed: enFeed,
       },
     },
     lng: readStoredLang() ?? 'zh-TW',
