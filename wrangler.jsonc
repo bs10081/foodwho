@@ -1,0 +1,88 @@
+/**
+ * For more details on how to configure Wrangler, refer to:
+ * https://developers.cloudflare.com/workers/wrangler/configuration/
+ */
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "foodwho",
+	"main": "worker/index.ts",
+	"compatibility_date": "2026-10-06",
+	"compatibility_flags": ["nodejs_compat"],
+	"assets": {
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/api/*"]
+	},
+	"observability": {
+		"enabled": true
+	},
+	"upload_source_maps": true,
+	/**
+	 * Bindings
+	 * Local dev uses persisted state under .wrangler/state; the *_id fields
+	 * below are placeholders and must be replaced with real ids before the
+	 * first `wrangler deploy` (see README › First deploy to Cloudflare).
+	 */
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "foodwho-db",
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			"migrations_dir": "migrations"
+		}
+	],
+	"kv_namespaces": [
+		{
+			"binding": "CACHE",
+			"id": "00000000000000000000000000000000"
+		}
+	],
+	"queues": {
+		"producers": [
+			{
+				"binding": "NOTIFY_QUEUE",
+				"queue": "foodwho-notify"
+			}
+		],
+		"consumers": [
+			{
+				"queue": "foodwho-notify",
+				"max_batch_size": 5,
+				"max_batch_timeout": 5
+			}
+		]
+	},
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "FEED_CHANNELS",
+				"class_name": "FeedChannel"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["FeedChannel"]
+		}
+	],
+	"ai": {
+		"binding": "AI"
+	}
+	/**
+	 * Smart Placement
+	 * https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement
+	 */
+	// "placement": {  "mode": "smart" }
+	/**
+	 * Environment Variables
+	 * https://developers.cloudflare.com/workers/wrangler/configuration/#environment-variables
+	 * Note: Use secrets to store sensitive data.
+	 * https://developers.cloudflare.com/workers/configuration/secrets/
+	 */
+	// "vars": {  "MY_VARIABLE": "production_value" }
+	/**
+	 * Service Bindings (communicate between multiple Workers)
+	 * https://developers.cloudflare.com/workers/wrangler/configuration/#service-bindings
+	 */
+	// "services": [  {   "binding": "MY_SERVICE",   "service": "my-service"  } ]
+}

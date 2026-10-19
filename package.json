@@ -1,0 +1,51 @@
+{
+  "name": "foodwho",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "preview": "npm run build && vite preview",
+    "deploy": "npm run build && wrangler deploy",
+    "cf-typegen": "wrangler types",
+    "db:new": "wrangler d1 migrations create foodwho-db",
+    "db:apply:local": "wrangler d1 migrations apply foodwho-db --local",
+    "db:apply:remote": "wrangler d1 migrations apply foodwho-db --remote",
+    "db:seed:local": "wrangler d1 execute foodwho-db --local --file=./scripts/seed.sql"
+  },
+  "dependencies": {
+    "better-auth": "^1.7.11",
+    "hono": "^4.13.13",
+    "i18next": "^26.5.2",
+    "nodemailer": "^10.1.7",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "react-i18next": "^17.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.64.0",
+    "@cloudflare/vitest-plugin": "^1.4.4",
+    "@types/node": "^24.19.2",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@vitejs/plugin-react": "^6.1.1",
+    "oxlint": "^1.81.0",
+    "typescript": "~6.0.2",
+    "vite": "^8.3.0",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.151.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261012.1": true,
+    "fsevents@2.3.3": true,
+    "esbuild@0.28.1": true,
+    "workerd@1.20260815.1": true
+  }
+}
