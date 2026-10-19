@@ -6,6 +6,7 @@ import { me } from './routes/me.ts'
 import { labs } from './routes/labs.ts'
 import { adminSettings } from './routes/admin-settings.ts'
 import { bootstrap } from './routes/bootstrap.ts'
+import { posts } from './routes/posts.ts'
 
 export type AppEnv = {
   Bindings: Env
@@ -22,6 +23,7 @@ app.route('/api/_bootstrap', bootstrap)
 app.route('/api/me', me)
 app.route('/api/labs', labs)
 app.route('/api/admin/settings', adminSettings)
+app.route('/api/posts', posts)
 
 app.notFound((c) => c.json({ error: 'not_found' }, 404))
 
