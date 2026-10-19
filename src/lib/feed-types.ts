@@ -18,6 +18,8 @@ export type FeedPost = {
   join_count: number
   help_count: number
   mine: number
+  store_name?: string | null
+  store_maps_uri?: string | null
 }
 
 export type PostDetail = {

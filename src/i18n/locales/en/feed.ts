@@ -25,6 +25,8 @@ export default {
     posted: 'Posted.',
     error: 'Could not post. Check the content or try again.',
     rateLimited: 'You just posted — wait {{sec}}s.',
+    aiHint: 'AI extraction (editable, confirmed on post):',
+    addItem: '+ add item',
   },
   actions: {
     join: '+1 add me',

@@ -80,6 +80,25 @@ export function PostCard({
 
       <p className="mt-2 whitespace-pre-wrap text-sm">{post.body}</p>
 
+      {post.store_name && (
+        <p className="mt-2">
+          {post.store_maps_uri ? (
+            <a
+              href={post.store_maps_uri}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-block rounded bg-stone-800 px-2 py-1 text-xs font-medium text-white hover:bg-stone-700"
+            >
+              📍 {post.store_name}
+            </a>
+          ) : (
+            <span className="inline-block rounded bg-stone-100 px-2 py-1 text-xs font-medium text-stone-700">
+              📍 {post.store_name}
+            </span>
+          )}
+        </p>
+      )}
+
       <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-stone-500">
         {post.meet_at != null && (
           <span>

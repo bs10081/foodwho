@@ -14,6 +14,17 @@ const createSchema = z.object({
   labId: z.string().regex(/^lab-[a-z0-9-]+$/).optional(),
   meetAt: z.number().int().positive().nullable().optional(),
   cutoffAt: z.number().int().positive().nullable().optional(),
+  storeId: z.string().nullable().optional(),
+  items: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(200),
+        qty: z.number().int().min(1).max(20).default(1),
+        note: z.string().trim().max(200).nullable().optional(),
+      }),
+    )
+    .max(30)
+    .optional(),
 })
 
 const joinSchema = z.object({
@@ -55,10 +66,14 @@ posts.get('/feed', async (c) => {
 
   const res = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
+       s.canonical_name AS store_name,
+       json_extract(s.map_meta, '$.googleMapsUri') AS store_maps_uri,
+       json_extract(s.map_meta, '$.businessStatus') AS store_business_status,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'join') AS join_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.user_id = ?2) AS mine
      FROM posts p JOIN user u ON u.id = p.author_id
+     LEFT JOIN stores s ON s.id = p.store_id
      WHERE p.lab_id = ?1 AND p.created_at > ?3
      ORDER BY p.created_at DESC LIMIT 50`,
   )
@@ -94,10 +109,10 @@ posts.post('/', async (c) => {
   }
 
   const id = crypto.randomUUID()
-  await c.env.DB.batch([
+  const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, meet_at, cutoff_at, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
     ).bind(
       id,
       parsed.data.kind,
@@ -105,12 +120,20 @@ posts.post('/', async (c) => {
       user.id,
       parsed.data.body,
       parsed.data.lang,
+      parsed.data.storeId ?? null,
       parsed.data.meetAt ?? null,
       parsed.data.cutoffAt ?? null,
       now,
     ),
-    // keep lab valid via FK: inserting with a bad lab_id fails the FK already
-  ])
+  ]
+  if (parsed.data.items?.length) {
+    stmts.push(
+      c.env.DB.prepare(
+        'INSERT INTO structured (post_id, items, updated_at) VALUES (?, ?, ?)',
+      ).bind(id, JSON.stringify(parsed.data.items), now),
+    )
+  }
+  await c.env.DB.batch(stmts)
 
   return c.json({ id }, 201)
 })

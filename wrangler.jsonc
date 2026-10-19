@@ -85,10 +85,7 @@
 	 */
 	"vars": {
 		"APP_URL": "",
-		"ADMIN_EMAILS": "",
-		"BETTER_AUTH_SECRET": "",
-		"BOOTSTRAP_SECRET": "",
-		"SMTP_ENC_KEY": ""
+		"ADMIN_EMAILS": ""
 	}
 	/**
 	 * Service Bindings (communicate between multiple Workers)

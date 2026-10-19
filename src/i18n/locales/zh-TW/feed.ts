@@ -25,6 +25,8 @@ export default {
     posted: '已發布。',
     error: '發布失敗，請檢查內容或稍後再試。',
     rateLimited: '剛發過一篇了，請等 {{sec}} 秒。',
+    aiHint: 'AI 辨識（可修改，發布時一併確認）：',
+    addItem: '＋ 加入品項',
   },
   actions: {
     join: '+1 我要點',

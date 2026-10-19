@@ -1,8 +1,14 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api, ApiError } from '../lib/api.ts'
 import type { PostKind } from '../lib/feed-types.ts'
+
+type AiItem = { name: string; qty: number; note?: string | null }
+type AiResult = {
+  draft: { storeName: string | null; items: AiItem[] }
+  store: { id: string; canonical_name: string } | null
+}
 
 function toLocalInputValue(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -25,6 +31,35 @@ export function Compose({ onPosted }: { onPosted: () => void }) {
   const [status, setStatus] = useState<'idle' | 'posting' | 'posted'>('idle')
   const [error, setError] = useState<string | null>(null)
 
+  // AI draft (confirmed by the author implicitly when posting)
+  const [aiStore, setAiStore] = useState<AiResult['store']>(null)
+  const [aiItems, setAiItems] = useState<AiItem[]>([])
+  const [aiBusy, setAiBusy] = useState(false)
+  const aiTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  function scheduleParse(text: string) {
+    if (aiTimer.current) clearTimeout(aiTimer.current)
+    if (text.trim().length < 5) {
+      setAiStore(null)
+      setAiItems([])
+      return
+    }
+    aiTimer.current = setTimeout(async () => {
+      setAiBusy(true)
+      try {
+        const r = await api<AiResult>('/api/ai/parse', { method: 'POST', body: { text } })
+        setAiStore(r.store)
+        setAiItems((prev) => (prev.length > 0 ? prev : r.draft.items))
+      } catch {
+        /* AI is advisory only */
+      } finally {
+        setAiBusy(false)
+      }
+    }, 800)
+  }
+
+  useEffect(() => () => void (aiTimer.current && clearTimeout(aiTimer.current)), [])
+
   async function submit(e: FormEvent) {
     e.preventDefault()
     setStatus('posting')
@@ -35,13 +70,16 @@ export function Compose({ onPosted }: { onPosted: () => void }) {
         body: {
           kind,
           body,
-          cutoffAt:
-            kind === 'offer' || cutoffAt ? new Date(cutoffAt).getTime() : null,
+          cutoffAt: kind === 'offer' || cutoffAt ? new Date(cutoffAt).getTime() : null,
           meetAt: meetAt ? new Date(meetAt).getTime() : null,
+          storeId: aiStore?.id ?? null,
+          items: aiItems.length ? aiItems : undefined,
         },
       })
       setStatus('posted')
       setBody('')
+      setAiStore(null)
+      setAiItems([])
       onPosted()
     } catch (err) {
       if (err instanceof ApiError && err.status === 429) {
@@ -89,10 +127,60 @@ export function Compose({ onPosted }: { onPosted: () => void }) {
         minLength={5}
         maxLength={500}
         rows={3}
-        onChange={(e) => setBody(e.target.value)}
+        onChange={(e) => {
+          setBody(e.target.value)
+          scheduleParse(e.target.value)
+        }}
         placeholder={t('compose.bodyPlaceholder')}
         className="mt-3 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
       />
+
+      {(aiStore || aiItems.length > 0 || aiBusy) && (
+        <div className="mt-2 rounded-md bg-stone-50 p-2 text-xs">
+          <span className="text-stone-500">
+            🤖 {aiBusy ? '…' : t('compose.aiHint')}
+          </span>
+          {aiStore && (
+            <span className="ml-2 inline-block rounded bg-stone-800 px-2 py-0.5 font-medium text-white">
+              📍 {aiStore.canonical_name}
+            </span>
+          )}
+          {aiItems.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {aiItems.map((item, i) => (
+                <span
+                  key={i}
+                  className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-2 py-0.5"
+                >
+                  {item.name}
+                  {item.qty > 1 ? ` ×${item.qty}` : ''}
+                  <button
+                    type="button"
+                    onClick={() => setAiItems(aiItems.filter((_, j) => j !== i))}
+                    className="cursor-pointer text-stone-400 hover:text-red-600"
+                  >
+                    ✕
+                  </button>
+                </span>
+              ))}
+              <input
+                placeholder={t('compose.addItem')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    const name = e.currentTarget.value.trim()
+                    if (name) {
+                      setAiItems([...aiItems, { name, qty: 1 }])
+                      e.currentTarget.value = ''
+                    }
+                  }
+                }}
+                className="w-32 rounded border border-stone-300 bg-white px-2 py-0.5"
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
         <label className="flex items-center gap-2">
