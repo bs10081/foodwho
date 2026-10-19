@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { requireUser, type AppUser } from '../auth/session.ts'
 import { processNotification } from '../notify/service.ts'
+import { translatePost } from '../ai/translate.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
@@ -61,8 +62,12 @@ export const posts = new Hono<AppEnv>()
 posts.use('*', requireUser)
 
 posts.get('/feed', async (c) => {
-  const labId = c.req.query('lab') ?? c.get('user').labId
+  const user = c.get('user')
+  const labId = c.req.query('lab') ?? user.labId
   if (!labId) return c.json({ error: 'lab_required' }, 400)
+  const uiLang = ['zh-TW', 'en'].includes(c.req.query('lang') ?? '')
+    ? (c.req.query('lang') as string)
+    : (user.lang ?? 'zh-TW')
   const since = Date.now() - FEED_WINDOW_MS
 
   const res = await c.env.DB.prepare(
@@ -70,15 +75,17 @@ posts.get('/feed', async (c) => {
        s.canonical_name AS store_name,
        json_extract(s.map_meta, '$.googleMapsUri') AS store_maps_uri,
        json_extract(s.map_meta, '$.businessStatus') AS store_business_status,
+       tr.body_translated AS body_translated,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'join') AS join_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.user_id = ?2) AS mine
      FROM posts p JOIN user u ON u.id = p.author_id
      LEFT JOIN stores s ON s.id = p.store_id
+     LEFT JOIN post_translations tr ON tr.post_id = p.id AND tr.lang = ?4
      WHERE p.lab_id = ?1 AND p.created_at > ?3
      ORDER BY p.created_at DESC LIMIT 50`,
   )
-    .bind(labId, c.get('user').id, since)
+    .bind(labId, user.id, since, uiLang)
     .all<Record<string, unknown>>()
 
   const now = Date.now()
@@ -173,6 +180,16 @@ posts.get('/:id', async (c) => {
     responses: responses.results ?? [],
     structured: structured ? JSON.parse(structured.items) : null,
   })
+})
+
+// Lazy on-read translation (cached per post+lang forever).
+posts.post('/:id/translate', async (c) => {
+  const req = (await c.req.json().catch(() => ({}))) as { lang?: string }
+  const lang = req.lang === 'en' || req.lang === 'zh-TW' ? req.lang : null
+  if (!lang) return c.json({ error: 'invalid_lang' }, 400)
+  const translated = await translatePost(c.env, c.req.param('id') ?? '', lang)
+  if (translated == null) return c.json({ error: 'not_found' }, 404)
+  return c.json({ translated })
 })
 
 // OFFER: other users +1 (join). Author of an offer cannot join their own.

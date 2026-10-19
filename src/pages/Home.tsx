@@ -32,13 +32,16 @@ export function HomePage() {
   const refresh = useCallback(async () => {
     if (!activeLab) return
     try {
-      const r = await api<{ posts: FeedPost[] }>(`/api/posts/feed?lab=${activeLab}`)
+      const r = await api<{ posts: FeedPost[] }>(
+        `/api/posts/feed?lab=${activeLab}&lang=${encodeURIComponent(i18n.language)}`,
+      )
       setPosts(r.posts)
       setUpdatedAt(Date.now())
     } catch {
       /* keep stale */
     }
-  }, [activeLab])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeLab, i18n.language])
 
   useEffect(() => {
     void refresh()

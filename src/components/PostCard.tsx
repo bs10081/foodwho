@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api } from '../lib/api.ts'
@@ -36,6 +36,29 @@ export function PostCard({
   const [expanded, setExpanded] = useState(false)
   const [itemText, setItemText] = useState('')
   const isAuthor = post.author_id === currentUserId
+
+  const needsTranslation = post.lang !== lang
+  const [translation, setTranslation] = useState<string | null>(post.body_translated ?? null)
+  const [showOriginal, setShowOriginal] = useState(false)
+
+  useEffect(() => {
+    if (!needsTranslation || translation || post.status === 'cancelled') return
+    let cancelled = false
+    void api<{ translated: string }>(`/api/posts/${post.id}/translate`, {
+      method: 'POST',
+      body: { lang },
+    })
+      .then((r) => {
+        if (!cancelled) setTranslation(r.translated)
+      })
+      .catch(() => {
+        /* keep original */
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [post.id, needsTranslation])
 
   async function act(path: string, body?: unknown) {
     await api(`/api/posts/${post.id}/${path}`, { method: 'POST', body: body ?? {} })
@@ -78,7 +101,20 @@ export function PostCard({
         </span>
       </header>
 
-      <p className="mt-2 whitespace-pre-wrap text-sm">{post.body}</p>
+      <p className="mt-2 whitespace-pre-wrap text-sm">
+        {needsTranslation && translation && !showOriginal ? translation : post.body}
+      </p>
+      {needsTranslation && translation && (
+        <p className="mt-1 text-xs text-stone-400">
+          <button
+            onClick={() => setShowOriginal(!showOriginal)}
+            className="cursor-pointer underline underline-offset-2"
+          >
+            {showOriginal ? t('showTranslated') : t('showOriginal')}
+          </button>
+          <span className="ml-2">🤖 {t('aiTranslated')}</span>
+        </p>
+      )}
 
       {post.store_name && (
         <p className="mt-2">

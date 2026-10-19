@@ -1,13 +1,11 @@
 import { z } from 'zod'
+import { complete, aiModelName } from './complete.ts'
 
 /**
  * Store-name extraction + post structuring.
- * Providers: Workers AI (default) or a custom OpenAI-compatible endpoint
- * (AI_CUSTOM_URL / AI_CUSTOM_MODEL secrets) for our own local AI.
- * Always validated with zod + deterministic alias fallback.
+ * Always validated with zod; falls back to deterministic alias matching
+ * when the model output is missing/invalid.
  */
-
-const WORKERS_AI_MODEL = '@cf/meta/llama-3.2-3b-instruct'
 
 const draftSchema = z.object({
   storeName: z.string().nullable().default(null),
@@ -35,10 +33,10 @@ export async function extractDraft(env: Env, text: string): Promise<PostDraft> {
   let draft: PostDraft | null = null
 
   try {
-    const raw =
-      env.AI_CUSTOM_URL && env.AI_CUSTOM_MODEL
-        ? await completeCustom(env, prompt)
-        : await completeWorkersAi(env, prompt)
+    const raw = await complete(env, [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: prompt },
+    ])
     const parsed = draftSchema.safeParse(JSON.parse(raw))
     if (parsed.success) draft = parsed.data
   } catch (err) {
@@ -53,44 +51,6 @@ export async function extractDraft(env: Env, text: string): Promise<PostDraft> {
     }
   }
   return draft ?? { storeName: null, items: [] }
-}
-
-async function completeWorkersAi(env: Env, prompt: string): Promise<string> {
-  const res = await env.AI.run(WORKERS_AI_MODEL, {
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: prompt },
-    ],
-    max_tokens: 512,
-    response_format: { type: 'json_object' },
-  })
-  const out = res as unknown as { response?: string }
-  if (!out.response) throw new Error('empty AI response')
-  return out.response
-}
-
-async function completeCustom(env: Env, prompt: string): Promise<string> {
-  const res = await fetch(`${env.AI_CUSTOM_URL}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      ...(env.AI_CUSTOM_TOKEN ? { authorization: `Bearer ${env.AI_CUSTOM_TOKEN}` } : {}),
-    },
-    body: JSON.stringify({
-      model: env.AI_CUSTOM_MODEL,
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: prompt },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0,
-    }),
-  })
-  if (!res.ok) throw new Error(`custom AI endpoint ${res.status}`)
-  const body = (await res.json()) as { choices?: { message?: { content?: string } }[] }
-  const content = body.choices?.[0]?.message?.content
-  if (!content) throw new Error('empty custom AI response')
-  return content
 }
 
 // ---------- store resolution ----------
@@ -135,9 +95,6 @@ export async function resolveStore(
   storeName: string,
 ): Promise<{ id: string; canonical_name: string; created: boolean }> {
   const known = await findKnownStoreByAlias(env, storeName)
-  if (known && normalize(known.canonical_name) === normalize(storeName)) {
-    return { ...known, created: false }
-  }
   if (known) return { ...known, created: false }
 
   const id = `store-${crypto.randomUUID()}`
@@ -148,3 +105,5 @@ export async function resolveStore(
     .run()
   return { id, canonical_name: storeName.trim(), created: true }
 }
+
+export { aiModelName }

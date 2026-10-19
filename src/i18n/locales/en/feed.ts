@@ -44,4 +44,7 @@ export default {
   cutoffLabel: 'cutoff',
   meetLabel: 'buy at',
   mineBadge: 'mine',
+  showOriginal: 'Show original',
+  showTranslated: 'Show translation',
+  aiTranslated: 'AI-translated',
 } as const

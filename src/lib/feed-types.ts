@@ -20,6 +20,7 @@ export type FeedPost = {
   mine: number
   store_name?: string | null
   store_maps_uri?: string | null
+  body_translated?: string | null
 }
 
 export type PostDetail = {

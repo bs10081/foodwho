@@ -44,4 +44,7 @@ export default {
   cutoffLabel: '截止',
   meetLabel: '約',
   mineBadge: '我的',
+  showOriginal: '顯示原文',
+  showTranslated: '顯示譯文',
+  aiTranslated: 'AI 翻譯',
 } as const
