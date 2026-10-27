@@ -95,7 +95,7 @@
 	 */
 	"vars": {
 		"APP_URL": "https://foodwho.bs10081.workers.dev",
-		"ADMIN_EMAILS": ""
+		"ADMIN_EMAILS": "i@regchien.info"
 	}
 	/**
 	 * Service Bindings (communicate between multiple Workers)
