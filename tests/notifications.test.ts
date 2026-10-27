@@ -10,12 +10,13 @@ import { processNotification } from '../worker/notify/service.ts'
 import { renderNotification } from '../worker/notify/templates.ts'
 import sql0001 from '../migrations/0001_init.sql?raw'
 import sql0002 from '../migrations/0002_domain.sql?raw'
+import sql0003 from '../migrations/0003_order_sheet.sql?raw'
+import { seedSmtpTestConfig } from './helpers/auth.ts'
 
 const BASE = 'http://foodwho.local'
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>
 
 let cookie = ''
-let postId = ''
 
 async function execSql(sql: string) {
   for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) {
@@ -51,6 +52,7 @@ async function login(email: string): Promise<string> {
 beforeAll(async () => {
   await execSql(sql0001)
   await execSql(sql0002)
+  await execSql(sql0003)
   const req = new IncomingRequest(`${BASE}/api/_bootstrap/auth-migrate`, {
     method: 'POST',
     headers: { 'x-bootstrap-key': env.BOOTSTRAP_SECRET },
@@ -58,6 +60,9 @@ beforeAll(async () => {
   const ctx = createExecutionContext()
   await worker.fetch(req, env, ctx)
   await waitOnExecutionContext(ctx)
+  // 測試前提（L1）：magic-link 登入需要「SMTP 已設定」；用測試替身明確建立，
+  // 不寄真實信（見 tests/helpers/auth.ts）。
+  await seedSmtpTestConfig(env)
 
   await env.DB.prepare(
     'INSERT OR IGNORE INTO labs (id, name, created_at) VALUES (?, ?, ?)',

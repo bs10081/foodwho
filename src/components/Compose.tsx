@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { api, ApiError } from '../lib/api.ts'
+import { api, ApiError, type Lab } from '../lib/api.ts'
 import type { PostKind } from '../lib/feed-types.ts'
 
 type AiItem = { name: string; qty: number; note?: string | null }
@@ -22,12 +22,24 @@ function defaultCutoff(): Date {
   return d
 }
 
-export function Compose({ onPosted }: { onPosted: () => void }) {
+export function Compose({
+  labs,
+  defaultLabId,
+  onPosted,
+}: {
+  labs: Lab[]
+  defaultLabId: string
+  onPosted: () => void
+}) {
   const { t } = useTranslation('feed')
   const [kind, setKind] = useState<PostKind>('offer')
   const [body, setBody] = useState('')
   const [cutoffAt, setCutoffAt] = useState(() => toLocalInputValue(defaultCutoff()))
   const [meetAt, setMeetAt] = useState('')
+  // The post goes to the lab you are currently viewing (your own lab by
+  // default); the select below lets the author override it.
+  const [labOverride, setLabOverride] = useState<string | null>(null)
+  const labId = labOverride ?? defaultLabId
   const [status, setStatus] = useState<'idle' | 'posting' | 'posted'>('idle')
   const [error, setError] = useState<string | null>(null)
 
@@ -70,6 +82,7 @@ export function Compose({ onPosted }: { onPosted: () => void }) {
         body: {
           kind,
           body,
+          labId: labId || undefined,
           cutoffAt: kind === 'offer' || cutoffAt ? new Date(cutoffAt).getTime() : null,
           meetAt: meetAt ? new Date(meetAt).getTime() : null,
           storeId: aiStore?.id ?? null,
@@ -183,6 +196,22 @@ export function Compose({ onPosted }: { onPosted: () => void }) {
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
+        {labs.length > 0 && (
+          <label className="flex items-center gap-2">
+            <span className="text-stone-600">{t('labsLabel')}</span>
+            <select
+              value={labId}
+              onChange={(e) => setLabOverride(e.target.value)}
+              className="rounded-md border border-stone-300 bg-white px-2 py-1"
+            >
+              {labs.map((lab) => (
+                <option key={lab.id} value={lab.id}>
+                  {lab.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="flex items-center gap-2">
           <span className="text-stone-600">{t('compose.cutoffLabel')}</span>
           <input

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
 import { authClient } from '../lib/auth-client.ts'
@@ -8,19 +8,29 @@ export function LoginPage() {
   const { t } = useTranslation('auth')
   const [params] = useSearchParams()
   const [email, setEmail] = useState('')
-  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+  const [state, setState] = useState<
+    'idle' | 'sending' | 'sent' | 'error' | 'notConfigured' | 'network'
+  >('idle')
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
+    if (state === 'sending') return
     setState('sending')
     const next = params.get('next') ?? '/'
-    const { error } = await authClient.signIn.magicLink({
-      email,
-      callbackURL: next,
-      newUserCallbackURL: '/welcome',
-      errorCallbackURL: '/login?error=1',
-    })
-    setState(error ? 'error' : 'sent')
+    try {
+      const { error } = await authClient.signIn.magicLink({
+        email,
+        callbackURL: next,
+        newUserCallbackURL: '/welcome',
+        errorCallbackURL: '/login?error=1',
+      })
+      if (!error) setState('sent')
+      else if (error.status === 503 && error.code === 'EMAIL_NOT_CONFIGURED')
+        setState('notConfigured')
+      else setState('error')
+    } catch {
+      setState('network')
+    }
   }
 
   return (
@@ -52,18 +62,31 @@ export function LoginPage() {
         <p className="mt-4 text-sm text-red-700">{t('error')}</p>
       )}
       {state === 'sent' && (
-        <p className="mt-4 rounded-md bg-emerald-50 p-3 text-sm text-emerald-800">
+        <p
+          role="status"
+          className="mt-4 rounded-md bg-emerald-50 p-3 text-sm text-emerald-800"
+        >
           {t('sent')}
         </p>
       )}
       {state === 'error' && (
-        <p className="mt-4 text-sm text-red-700">{t('error')}</p>
+        <p role="alert" className="mt-4 text-sm text-red-700">
+          {t('error')}
+        </p>
       )}
-
-      <p className="mt-6 text-xs text-stone-400">
-        <Link to="/login" className="hidden" />
-        {t('bootstrapHint')}
-      </p>
+      {state === 'network' && (
+        <p role="alert" className="mt-4 text-sm text-red-700">
+          {t('networkError')}
+        </p>
+      )}
+      {state === 'notConfigured' && (
+        <p
+          role="alert"
+          className="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          {t('notConfigured')}
+        </p>
+      )}
     </div>
   )
 }

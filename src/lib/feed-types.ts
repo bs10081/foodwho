@@ -23,8 +23,15 @@ export type FeedPost = {
   body_translated?: string | null
 }
 
+export type PostClaim = {
+  responder_id: string
+  responder_name: string
+  created_at: number
+}
+
 export type PostDetail = {
   post: FeedPost & { store_id: string | null }
+  claim: PostClaim | null
   responses: {
     id: string
     user_id: string
@@ -32,8 +39,34 @@ export type PostDetail = {
     item_text: string | null
     qty: number
     note: string | null
+    price_est: number | null
     created_at: number
     user_name: string
   }[]
   structured: { name: string; qty?: number; note?: string }[] | null
+}
+
+export type OrderBuyer = {
+  user_name: string
+  qty: number
+  note: string | null
+  price_est: number | null
+}
+
+export type OrderLine = {
+  item: string | null
+  qty: number
+  subtotal: number | null
+  buyers: OrderBuyer[]
+}
+
+export type OrderSheet = {
+  post_id: string
+  store_name: string | null
+  store_maps_uri: string | null
+  status: string
+  generated_at: number
+  lines: OrderLine[]
+  total: number | null
+  partial: boolean
 }

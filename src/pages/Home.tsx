@@ -81,7 +81,7 @@ export function HomePage() {
         </button>
       </div>
 
-      <Compose onPosted={() => void refresh()} />
+      <Compose labs={labs} defaultLabId={activeLab} onPosted={() => void refresh()} />
 
       {posts.length === 0 ? (
         <p className="py-10 text-center text-sm text-stone-400">{t('empty')}</p>

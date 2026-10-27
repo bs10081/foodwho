@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
+import i18next from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import { authClient, useSession } from '../lib/auth-client.ts'
@@ -13,11 +14,14 @@ export function Shell({ children }: { children: ReactNode }) {
 
   // Apply the user's stored language preference once known.
   const userLang = session?.user?.lang as string | undefined
+  // Use the stable i18next singleton: the `i18n` from useTranslation() is
+  // re-wrapped whenever the language changes, which would re-run this effect
+  // and revert a manual switch back to the not-yet-refetched session value.
   useEffect(() => {
-    if (userLang && userLang !== i18n.language) {
-      void i18n.changeLanguage(userLang)
+    if (userLang && userLang !== i18next.language) {
+      void i18next.changeLanguage(userLang)
     }
-  }, [userLang, i18n])
+  }, [userLang])
 
   async function toggleLang() {
     const next = i18n.language === 'en' ? 'zh-TW' : 'en'

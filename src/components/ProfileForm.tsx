@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { api, type Lab, type ProfilePatch } from '../lib/api.ts'
 import { rememberLang, type AppLang, SUPPORTED_LANGS } from '../i18n/index.ts'
 
+const NEW_LAB = '__new'
+
 export function ProfileForm(props: {
   initial: {
     name: string
@@ -17,6 +19,7 @@ export function ProfileForm(props: {
   const [labs, setLabs] = useState<Lab[]>([])
   const [name, setName] = useState(props.initial.name)
   const [labId, setLabId] = useState(props.initial.labId ?? '')
+  const [newLabName, setNewLabName] = useState('')
   const [lang, setLang] = useState(props.initial.lang)
   const [notifyEmail, setNotifyEmail] = useState(props.initial.notifyEmail)
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
@@ -27,13 +30,32 @@ export function ProfileForm(props: {
       .catch(() => setLabs([]))
   }, [])
 
+  async function createLab(labName: string): Promise<Lab | null> {
+    try {
+      const lab = await api<Lab & { existed: boolean }>('/api/labs', {
+        method: 'POST',
+        body: { name: labName },
+      })
+      setLabs((prev) => (prev.some((l) => l.id === lab.id) ? prev : [...prev, lab]))
+      setLabId(lab.id)
+      setNewLabName('')
+      return lab
+    } catch {
+      return null
+    }
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     setStatus('saving')
     try {
+      let finalLabId = labId
+      if (finalLabId === NEW_LAB) {
+        finalLabId = newLabName.trim() ? ((await createLab(newLabName.trim()))?.id ?? '') : ''
+      }
       const body: ProfilePatch = {
         name,
-        labId: labId || null,
+        labId: finalLabId || null,
         lang: (SUPPORTED_LANGS as readonly string[]).includes(lang)
           ? (lang as AppLang)
           : 'zh-TW',
@@ -77,8 +99,32 @@ export function ProfileForm(props: {
               {lab.name}
             </option>
           ))}
+          <option value={NEW_LAB}>{t('profile.labCreate')}</option>
         </select>
       </label>
+
+      {labId === NEW_LAB && (
+        <div className="flex items-end gap-2">
+          <label className="block flex-1">
+            <span className="text-sm font-medium">{t('profile.labNewName')}</span>
+            <input
+              value={newLabName}
+              maxLength={40}
+              placeholder={t('profile.labNewPlaceholder')}
+              onChange={(e) => setNewLabName(e.target.value)}
+              className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={!newLabName.trim()}
+            onClick={() => void createLab(newLabName.trim())}
+            className="cursor-pointer rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50 disabled:opacity-50"
+          >
+            {t('profile.labCreateBtn')}
+          </button>
+        </div>
+      )}
 
       <label className="block">
         <span className="text-sm font-medium">{t('profile.lang')}</span>

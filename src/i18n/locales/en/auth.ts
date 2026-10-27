@@ -4,7 +4,8 @@ export default {
     'Enter your email and we will send a one-time sign-in link (valid for 15 minutes).',
   emailLabel: 'Email',
   submit: 'Send sign-in link',
-  sent: 'Sent. If the email is registered, check your inbox; in local dev the link is printed to the console.',
+  sent: 'Request accepted. If the email is registered, check your inbox for the sign-in link; it may take a moment to arrive.',
   error: 'Could not send the sign-in link. Check the email or try again later.',
-  bootstrapHint: 'First run? Use the bootstrap link from the README to sign in.',
+  networkError: 'Could not reach the server. Check your connection and try again.',
+  notConfigured: 'Sign-in email is not enabled yet. Please contact an administrator and try again later.',
 } as const

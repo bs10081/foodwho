@@ -33,6 +33,7 @@ const joinSchema = z.object({
   itemText: z.string().trim().max(200).nullable().optional(),
   qty: z.number().int().min(1).max(10).default(1),
   note: z.string().trim().max(200).nullable().optional(),
+  priceEst: z.number().int().min(0).max(100000).nullable().optional(),
 })
 
 function effectiveStatus(row: { status: string; cutoff_at: number | null }, now: number) {
@@ -40,6 +41,20 @@ function effectiveStatus(row: { status: string; cutoff_at: number | null }, now:
     return 'expired'
   }
   return row.status
+}
+
+/**
+ * Inbound lab validation: only ids that actually exist in the labs table
+ * (currently the four onboarded labs, plus any created via POST /api/labs)
+ * are accepted. Anything else -> 4xx at the route, so posts and feed
+ * channels can never point at a ghost lab.
+ */
+async function labExists(env: Env, labId: string): Promise<boolean> {
+  const row = await env.DB
+    .prepare('SELECT 1 AS ok FROM labs WHERE id = ?')
+    .bind(labId)
+    .first<{ ok: number }>()
+  return Boolean(row)
 }
 
 async function assertRateLimit(env: Env, user: AppUser) {
@@ -65,6 +80,7 @@ posts.get('/feed', async (c) => {
   const user = c.get('user')
   const labId = c.req.query('lab') ?? user.labId
   if (!labId) return c.json({ error: 'lab_required' }, 400)
+  if (!(await labExists(c.env, labId))) return c.json({ error: 'invalid_lab' }, 400)
   const uiLang = ['zh-TW', 'en'].includes(c.req.query('lang') ?? '')
     ? (c.req.query('lang') as string)
     : (user.lang ?? 'zh-TW')
@@ -103,6 +119,7 @@ posts.post('/', async (c) => {
 
   const labId = parsed.data.labId ?? user.labId
   if (!labId) return c.json({ error: 'lab_required' }, 400)
+  if (!(await labExists(c.env, labId))) return c.json({ error: 'invalid_lab' }, 400)
 
   const rl = await assertRateLimit(c.env, user)
   if (rl.limited) {
@@ -163,7 +180,7 @@ posts.get('/:id', async (c) => {
   if (!post) return c.json({ error: 'not_found' }, 404)
 
   const responses = await c.env.DB.prepare(
-    `SELECT r.id, r.user_id, r.kind, r.item_text, r.qty, r.note, r.created_at, u.name AS user_name
+    `SELECT r.id, r.user_id, r.kind, r.item_text, r.qty, r.note, r.price_est, r.created_at, u.name AS user_name
      FROM responses r JOIN user u ON u.id = r.user_id WHERE r.post_id = ?1 ORDER BY r.created_at`,
   )
     .bind(c.req.param('id'))
@@ -175,10 +192,19 @@ posts.get('/:id', async (c) => {
     .bind(c.req.param('id'))
     .first<{ items: string }>()
 
+  // Claim (assigned buyer) for the detail view. Feed list stays lean on purpose.
+  const claim = await c.env.DB.prepare(
+    `SELECT c.responder_id, c.created_at, u.name AS responder_name
+     FROM claims c JOIN user u ON u.id = c.responder_id WHERE c.post_id = ?`,
+  )
+    .bind(c.req.param('id'))
+    .first<{ responder_id: string; created_at: number; responder_name: string }>()
+
   return c.json({
     post: { ...post, status: effectiveStatus(post as never, Date.now()) },
     responses: responses.results ?? [],
     structured: structured ? JSON.parse(structured.items) : null,
+    claim: claim ?? null,
   })
 })
 
@@ -190,6 +216,113 @@ posts.post('/:id/translate', async (c) => {
   const translated = await translatePost(c.env, c.req.param('id') ?? '', lang)
   if (translated == null) return c.json({ error: 'not_found' }, 404)
   return c.json({ translated })
+})
+
+// OFFER: aggregated shopping list (order sheet) for whoever is going to buy.
+// Groups join responses by item text; the author's own structured items are
+// included under their name. Totals are best-effort from price_est hints.
+posts.get('/:id/order-sheet', async (c) => {
+  const post = await c.env.DB.prepare(
+    `SELECT p.*, u.name AS author_name,
+       s.canonical_name AS store_name,
+       json_extract(s.map_meta, '$.googleMapsUri') AS store_maps_uri
+     FROM posts p JOIN user u ON u.id = p.author_id
+     LEFT JOIN stores s ON s.id = p.store_id
+     WHERE p.id = ?1`,
+  )
+    .bind(c.req.param('id'))
+    .first<{
+      id: string
+      kind: 'request' | 'offer'
+      status: string
+      cutoff_at: number | null
+      author_name: string
+      store_name: string | null
+      store_maps_uri: string | null
+    }>()
+  if (!post) return c.json({ error: 'not_found' }, 404)
+  if (post.kind !== 'offer') return c.json({ error: 'not_an_offer' }, 409)
+
+  type Buyer = { user_name: string; qty: number; note: string | null; price_est: number | null }
+  const lines = new Map<string, { qty: number; subtotal: number | null; buyers: Buyer[] }>()
+  const addLine = (item: string | null, buyer: Buyer) => {
+    const key = (item ?? '').trim()
+    const line = lines.get(key) ?? { qty: 0, subtotal: 0, buyers: [] }
+    line.qty += buyer.qty
+    if (buyer.price_est != null) {
+      // 行內一旦被未知價格標記為 null 就恆為 null，不因後來者有價而復活（與順序無關）。
+      if (line.subtotal !== null) {
+        line.subtotal = line.subtotal + buyer.qty * buyer.price_est
+      }
+    } else {
+      line.subtotal = null
+    }
+    line.buyers.push(buyer)
+    lines.set(key, line)
+  }
+
+  // The author's own confirmed item list (from compose / AI extraction).
+  const structured = await c.env.DB.prepare('SELECT items FROM structured WHERE post_id = ?')
+    .bind(post.id)
+    .first<{ items: string }>()
+  if (structured) {
+    const items = JSON.parse(structured.items) as { name: string; qty?: number; note?: string }[]
+    for (const it of items) {
+      addLine(it.name ?? '', {
+        user_name: post.author_name,
+        qty: it.qty ?? 1,
+        note: it.note ?? null,
+        price_est: null,
+      })
+    }
+  }
+
+  const joins = await c.env.DB.prepare(
+    `SELECT r.item_text, r.qty, r.note, r.price_est, u.name AS user_name
+     FROM responses r JOIN user u ON u.id = r.user_id
+     WHERE r.post_id = ?1 AND r.kind = 'join' ORDER BY r.created_at`,
+  )
+    .bind(post.id)
+    .all<{
+      item_text: string | null
+      qty: number
+      note: string | null
+      price_est: number | null
+      user_name: string
+    }>()
+  for (const r of joins.results ?? []) {
+    addLine(r.item_text, {
+      user_name: r.user_name,
+      qty: r.qty,
+      note: r.note,
+      price_est: r.price_est,
+    })
+  }
+
+  const ordered = [...lines.entries()].map(([item, l]) => ({
+    item: item === '' ? null : item,
+    qty: l.qty,
+    subtotal: l.subtotal,
+    buyers: l.buyers,
+  }))
+
+  let total: number | null = null
+  let partial = false
+  for (const l of ordered) {
+    if (l.subtotal == null) partial = true
+    else total = (total ?? 0) + l.subtotal
+  }
+
+  return c.json({
+    post_id: post.id,
+    store_name: post.store_name ?? null,
+    store_maps_uri: post.store_maps_uri ?? null,
+    status: effectiveStatus(post, Date.now()),
+    generated_at: Date.now(),
+    lines: ordered,
+    total,
+    partial,
+  })
 })
 
 // OFFER: other users +1 (join). Author of an offer cannot join their own.
@@ -205,9 +338,9 @@ posts.post('/:id/join', async (c) => {
   if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
 
   await c.env.DB.prepare(
-    `INSERT INTO responses (id, post_id, user_id, kind, item_text, qty, note, created_at)
-     VALUES (?, ?, ?, 'join', ?, ?, ?, ?)
-     ON CONFLICT (post_id, user_id, kind) DO UPDATE SET item_text = excluded.item_text, qty = excluded.qty, note = excluded.note`,
+    `INSERT INTO responses (id, post_id, user_id, kind, item_text, qty, note, price_est, created_at)
+     VALUES (?, ?, ?, 'join', ?, ?, ?, ?, ?)
+     ON CONFLICT (post_id, user_id, kind) DO UPDATE SET item_text = excluded.item_text, qty = excluded.qty, note = excluded.note, price_est = excluded.price_est`,
   )
     .bind(
       crypto.randomUUID(),
@@ -216,6 +349,7 @@ posts.post('/:id/join', async (c) => {
       parsed.data.itemText ?? null,
       parsed.data.qty,
       parsed.data.note ?? null,
+      parsed.data.priceEst ?? null,
       Date.now(),
     )
     .run()
@@ -233,10 +367,14 @@ posts.post('/:id/join', async (c) => {
 
 posts.post('/:id/leave', async (c) => {
   const user = c.get('user')
+  const post = await loadPost(c, c.req.param('id'))
+  if (!post) return c.json({ error: 'not_found' }, 404)
+  // Buyer list is frozen after close/cancel/cutoff (same 410 semantics as join).
+  if (effectiveStatus(post, Date.now()) !== 'open') return c.json({ error: 'closed' }, 410)
   await c.env.DB.prepare(
     "DELETE FROM responses WHERE post_id = ? AND user_id = ? AND kind = 'join'",
   )
-    .bind(c.req.param('id'), user.id)
+    .bind(post.id, user.id)
     .run()
   return c.json({ ok: true })
 })
@@ -266,13 +404,25 @@ posts.post('/:id/claim', async (c) => {
   const post = await loadPost(c, c.req.param('id'))
   if (!post) return c.json({ error: 'not_found' }, 404)
   if (post.author_id !== user.id) return c.json({ error: 'only_author_claims' }, 403)
-  if (post.kind !== 'request' || post.status !== 'open') {
-    return c.json({ error: 'invalid_state' }, 409)
-  }
 
   const body = (await c.req.json().catch(() => ({}))) as { responderId?: string }
   const responderId = body.responderId
   if (!responderId) return c.json({ error: 'responder_required' }, 400)
+
+  if (post.kind !== 'request' || effectiveStatus(post, Date.now()) !== 'open') {
+    // Idempotent replay: same author re-claims the same responder on a post
+    // they already claimed -> ok, no second row, no state change.
+    if (post.status === 'claimed') {
+      const existing = await c.env.DB.prepare(
+        'SELECT responder_id FROM claims WHERE post_id = ?',
+      )
+        .bind(post.id)
+        .first<{ responder_id: string }>()
+      if (existing?.responder_id === responderId) return c.json({ ok: true })
+    }
+    return c.json({ error: 'invalid_state' }, 409)
+  }
+
   const helper = await c.env.DB.prepare(
     "SELECT id FROM responses WHERE post_id = ? AND user_id = ? AND kind = 'help'",
   )
@@ -280,13 +430,34 @@ posts.post('/:id/claim', async (c) => {
     .first()
   if (!helper) return c.json({ error: 'responder_not_found' }, 404)
 
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      'INSERT INTO claims (post_id, responder_id, created_at) VALUES (?, ?, ?) ON CONFLICT(post_id) DO UPDATE SET responder_id = excluded.responder_id, status = \'confirmed\'',
+  // Atomic claim guard: the conditional UPDATE is the single authority for
+  // "one buyer per post". SQLite serialises writes, so exactly one concurrent
+  // request sees changes=1; everyone else sees changes=0 and cannot touch
+  // claims. (batch() is not used as the mutex — its transaction semantics are
+  // not identical local vs production, and the old last-write-wins
+  // ON CONFLICT DO UPDATE let a second claimer silently replace the first.)
+  const won = await c.env.DB.prepare(
+    `UPDATE posts SET status = 'claimed'
+      WHERE id = ? AND status = 'open'
+        AND (cutoff_at IS NULL OR cutoff_at >= ?)`,
+  )
+    .bind(post.id, Date.now())
+    .run()
+  if ((won.meta?.changes ?? 0) === 0) {
+    // Lost the race: state changed between the read and this write.
+    const existing = await c.env.DB.prepare(
+      'SELECT responder_id FROM claims WHERE post_id = ?',
     )
-      .bind(post.id, responderId, Date.now()),
-    c.env.DB.prepare("UPDATE posts SET status = 'claimed' WHERE id = ?").bind(post.id),
-  ])
+      .bind(post.id)
+      .first<{ responder_id: string }>()
+    if (existing?.responder_id === responderId) return c.json({ ok: true })
+    return c.json({ error: 'invalid_state' }, 409)
+  }
+  await c.env.DB.prepare(
+    'INSERT INTO claims (post_id, responder_id, created_at) VALUES (?, ?, ?) ON CONFLICT(post_id) DO NOTHING',
+  )
+    .bind(post.id, responderId, Date.now())
+    .run()
   return c.json({ ok: true })
 })
 

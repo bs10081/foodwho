@@ -5,6 +5,12 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "foodwho",
+	"routes": [
+		{
+			"pattern": "food.shareby.cc",
+			"custom_domain": true
+		}
+	],
 	"main": "worker/index.ts",
 	"compatibility_date": "2026-10-06",
 	"compatibility_flags": ["nodejs_compat"],
@@ -84,7 +90,7 @@
 	 * these entries.
 	 */
 	"vars": {
-		"APP_URL": "https://foodwho.bs10081.workers.dev",
+		"APP_URL": "https://food.shareby.cc",
 		"ADMIN_EMAILS": ""
 	}
 	/**

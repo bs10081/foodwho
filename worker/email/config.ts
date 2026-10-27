@@ -33,7 +33,8 @@ async function getConfigRows(env: Env): Promise<Map<string, string>> {
 
 export async function loadSmtpConfig(env: Env): Promise<SmtpConfig | null> {
   const rows = await getConfigRows(env)
-  const host = rows.get(KEYS['smtp.host'])
+  // 空白／只含空白列的 host 一律視為未設定（L1：登入守門與 admin API 同一來源）。
+  const host = rows.get(KEYS['smtp.host'])?.trim()
   if (!host) return null
 
   const key = await getAesKey(env)

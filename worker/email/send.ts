@@ -10,13 +10,41 @@ export type MailInput = {
   html?: string
 }
 
+/**
+ * Raised when an email is asked for but SMTP has not been configured.
+ * Decision C (2026-10-26): no silent success — callers and the queue must
+ * see an explicit, debuggable failure until smtp.* is set in app_config.
+ */
+export class EmailNotConfiguredError extends Error {
+  constructor() {
+    super(
+      'email_not_configured: 發信未啟用（SMTP 未設定）— ' +
+        '請管理員於 /settings 或 app_config 設定 smtp.*（需 SMTP_ENC_KEY）；' +
+        '開通前可用 GET /api/_bootstrap/magic-link 取登入連結。',
+    )
+    this.name = 'EmailNotConfiguredError'
+  }
+}
+
+/** Mask the magic-link token so it never lands in logs or error output. */
+export function redactUrlToken(url: string): string {
+  try {
+    const u = new URL(url)
+    if (u.searchParams.has('token')) u.searchParams.set('token', '[redacted]')
+    return u.toString()
+  } catch {
+    return url.replace(/([?&]token=)[^&\s]+/g, '$1[redacted]')
+  }
+}
+
 export async function sendMail(env: Env, mail: MailInput): Promise<void> {
   const cfg = await loadSmtpConfig(env)
   if (!cfg) {
-    // Bootstrap fallback: no SMTP yet — surface the mail in logs so the
-    // magic link can be relayed manually (wrangler tail / local console).
-    console.log('[email:not-configured]', JSON.stringify(mail))
-    return
+    // No SMTP -> fail loudly (queue will retry, API returns 502).
+    // Log routing metadata ONLY: the body/URL of a magic-link mail
+    // carries the sign-in token, which must never reach logs.
+    console.warn('[email:not-configured]', JSON.stringify({ to: mail.to, subject: mail.subject }))
+    throw new EmailNotConfiguredError()
   }
 
   const transport = createTransport({
