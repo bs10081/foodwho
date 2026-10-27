@@ -51,24 +51,30 @@ export async function sendMail(env: Env, mail: MailInput): Promise<void> {
   // Workers' node:net compat path fails against CNAME-chained SMTP hosts
   // (workerd: "Invalid IP address: <cname target>") — observed live against
   // smtp.resend.com on 2026-10-27. Open the socket through cloudflare:sockets
-  // (which resolves hostnames correctly) and hand nodemailer the connected
-  // socket. secure=true → implicit TLS ('on'); otherwise STARTTLS upgrade is
-  // driven by nodemailer over a starttls-capable socket.
+  // (which resolves hostnames correctly) and hand nodemailer the ALREADY
+  // CONNECTED, ALREADY TLS-SECURED socket: the `connection` + `secured`
+  // options skip nodemailer's own DNS/TLS steps entirely (the `socket`
+  // option would re-resolve `host` → 'localhost' → EDNS ENOTFOUND, also
+  // observed live). Consequence: implicit TLS (secure=true, e.g. 465) is
+  // the supported path here; STARTTLS would need socket.startTls() and is
+  // rejected explicitly rather than half-supported.
+  if (!cfg.secure) {
+    throw new Error('smtp_config_unsupported: this transport only supports implicit TLS (secure=true), e.g. port 465')
+  }
   const sock = connect(
     { hostname: cfg.host, port: cfg.port },
-    { secureTransport: cfg.secure ? 'on' : 'starttls', allowHalfOpen: false },
+    { secureTransport: 'on', allowHalfOpen: false },
   )
   try {
     await sock.opened
 
     const transport = createTransport({
-      socket: sock as never,
-      secure: cfg.secure,
+      connection: sock as never,
+      secured: true,
       auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
       socketTimeout: 15_000,
-      tls: { minVersion: 'TLSv1.2' },
     })
 
     await transport.sendMail({
