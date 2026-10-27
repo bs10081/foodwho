@@ -66,10 +66,16 @@ function normalize(s: string): string {
 async function findKnownStoreByAlias(
   env: Env,
   text: string,
-): Promise<{ id: string; canonical_name: string } | null> {
+): Promise<{ id: string; canonical_name: string; place_id: string | null; map_meta_at: number | null } | null> {
   const stores = await env.DB.prepare(
-    'SELECT id, canonical_name, aliases FROM stores LIMIT 500',
-  ).all<{ id: string; canonical_name: string; aliases: string | null }>()
+    'SELECT id, canonical_name, aliases, place_id, map_meta_at FROM stores LIMIT 500',
+  ).all<{
+    id: string
+    canonical_name: string
+    aliases: string | null
+    place_id: string | null
+    map_meta_at: number | null
+  }>()
   const haystack = normalize(text)
   for (const s of stores.results ?? []) {
     const names = [s.canonical_name, ...safeAliases(s.aliases)]
@@ -93,7 +99,13 @@ function safeAliases(json: string | null): string[] {
 export async function resolveStore(
   env: Env,
   storeName: string,
-): Promise<{ id: string; canonical_name: string; created: boolean }> {
+): Promise<{
+  id: string
+  canonical_name: string
+  created: boolean
+  place_id: string | null
+  map_meta_at: number | null
+}> {
   const known = await findKnownStoreByAlias(env, storeName)
   if (known) return { ...known, created: false }
 
@@ -103,7 +115,7 @@ export async function resolveStore(
   )
     .bind(id, storeName.trim(), '[]', Date.now())
     .run()
-  return { id, canonical_name: storeName.trim(), created: true }
+  return { id, canonical_name: storeName.trim(), created: true, place_id: null, map_meta_at: null }
 }
 
 export { aiModelName }

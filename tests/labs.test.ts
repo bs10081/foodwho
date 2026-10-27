@@ -9,6 +9,7 @@ import worker from '../worker/index.ts'
 import sql0001 from '../migrations/0001_init.sql?raw'
 import sql0002 from '../migrations/0002_domain.sql?raw'
 import sql0003 from '../migrations/0003_order_sheet.sql?raw'
+import sql0004 from '../migrations/0004_request_expired_status.sql?raw'
 import { seedSmtpTestConfig } from './helpers/auth.ts'
 
 const BASE = 'http://foodwho.local'
@@ -63,6 +64,7 @@ beforeAll(async () => {
   await execSql(sql0001)
   await execSql(sql0002)
   await execSql(sql0003)
+  await execSql(sql0004)
   const migrate = await call(
     '',
     'POST',
@@ -134,5 +136,30 @@ describe('labs: admin-only creation（君 2026-10-26 選項 b＋fail closed）',
     const lab = await created.json<{ id: string }>()
     const patch = await call(aliceCookie, 'PATCH', '/api/me', { labId: lab.id })
     expect(patch.status).toBe(200)
+  })
+})
+
+describe('me: isAdmin 與 admin 閘門一致（M1，前端據此隱藏建立 lab 選項）', () => {
+  it('ADMIN_EMAILS 空白（fail closed）時 isAdmin=false', async () => {
+    env.ADMIN_EMAILS = ''
+    const res = await call(aliceCookie, 'GET', '/api/me')
+    expect(res.status).toBe(200)
+    const body = await res.json<{ isAdmin: boolean }>()
+    expect(body.isAdmin).toBe(false)
+  })
+
+  it('名單內（大小寫不敏感）isAdmin=true；名單外=false', async () => {
+    env.ADMIN_EMAILS = ' ALICE@Example.EDU '
+    const inList = await call(aliceCookie, 'GET', '/api/me')
+    expect((await inList.json<{ isAdmin: boolean }>().catch(() => null))?.isAdmin).toBe(true)
+
+    env.ADMIN_EMAILS = 'someone-else@example.edu'
+    const out = await call(aliceCookie, 'GET', '/api/me')
+    expect((await out.json<{ isAdmin: boolean }>()).isAdmin).toBe(false)
+
+    // 與 POST /api/labs 的 403 保持同一判斷
+    const lab = await call(aliceCookie, 'POST', '/api/labs', { name: 'Lab 999' })
+    expect(lab.status).toBe(403)
+    env.ADMIN_EMAILS = ''
   })
 })

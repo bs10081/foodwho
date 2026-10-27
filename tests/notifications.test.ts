@@ -11,6 +11,7 @@ import { renderNotification } from '../worker/notify/templates.ts'
 import sql0001 from '../migrations/0001_init.sql?raw'
 import sql0002 from '../migrations/0002_domain.sql?raw'
 import sql0003 from '../migrations/0003_order_sheet.sql?raw'
+import sql0004 from '../migrations/0004_request_expired_status.sql?raw'
 import { seedSmtpTestConfig } from './helpers/auth.ts'
 
 const BASE = 'http://foodwho.local'
@@ -53,6 +54,7 @@ beforeAll(async () => {
   await execSql(sql0001)
   await execSql(sql0002)
   await execSql(sql0003)
+  await execSql(sql0004)
   const req = new IncomingRequest(`${BASE}/api/_bootstrap/auth-migrate`, {
     method: 'POST',
     headers: { 'x-bootstrap-key': env.BOOTSTRAP_SECRET },
@@ -136,5 +138,123 @@ describe('FeedChannel closes expired offers and enqueues notifications', () => {
       "SELECT status FROM posts WHERE id = 'p-exp'",
     ).first<{ status: string }>()
     expect(row?.status).toBe('closed')
+  })
+})
+
+describe('FeedChannel unifies the expired-request terminal state (M1)', () => {
+  async function processDue(): Promise<{ offersClosed: number; requestsExpired: number }> {
+    const id = env.FEED_CHANNELS.idFromName('lab-104')
+    const stub = env.FEED_CHANNELS.get(id)
+    const out = await stub.fetch(new Request('http://do/process-due'))
+    return (await out.json()) as { offersClosed: number; requestsExpired: number }
+  }
+
+  it('an unclaimed request past its cutoff is persisted as expired, exactly once', async () => {
+    await env.DB.prepare(
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, cutoff_at, status, created_at)
+       VALUES ('p-req-exp', 'request', 'lab-104', (SELECT id FROM user WHERE email='dave@example.edu'),
+               '已過截止未認領的 request', 'zh-TW', ?, 'open', ?)`,
+    )
+      .bind(Date.now() - 60_000, Date.now() - 3_600_000)
+      .run()
+
+    const first = await processDue()
+    expect(first.requestsExpired).toBe(1)
+
+    const row = await env.DB
+      .prepare("SELECT status, closed_at FROM posts WHERE id = 'p-req-exp'")
+      .first<{ status: string; closed_at: number | null }>()
+    expect(row?.status).toBe('expired')
+    expect(row?.closed_at).not.toBeNull()
+
+    // The DO alarm is at-least-once: a second pass must not transition or
+    // re-count the same request again.
+    const second = await processDue()
+    expect(second.requestsExpired).toBe(0)
+
+    // Notification delivery itself goes through NOTIFY_QUEUE (the consumer
+    // is exercised directly in the queue test below, and its dedupe via
+    // notifications.dedupe_key is covered by the processNotification test).
+    // What this test pins is the sweep's own idempotence: exactly one
+    // transition per request, so at most one job is ever enqueued.
+    const third = await processDue()
+    expect(third.requestsExpired).toBe(0)
+  })
+
+  it('a claimed request is never overwritten by the expiry sweep (claim wins races)', async () => {
+    const author = await env.DB
+      .prepare("SELECT id FROM user WHERE email='dave@example.edu'")
+      .first<{ id: string }>()
+    await env.DB.prepare(
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, cutoff_at, status, created_at)
+       VALUES ('p-req-claimed', 'request', 'lab-104', ?, '已被認領但 cutoff 已過', 'zh-TW', ?, 'claimed', ?)`,
+    )
+      .bind(author!.id, Date.now() - 60_000, Date.now() - 3_600_000)
+      .run()
+    await env.DB
+      .prepare('INSERT INTO claims (post_id, responder_id, created_at) VALUES (?, ?, ?)')
+      .bind('p-req-claimed', author!.id, Date.now())
+      .run()
+
+    const out = await processDue()
+    expect(out.requestsExpired).toBe(0)
+
+    const row = await env.DB
+      .prepare("SELECT status FROM posts WHERE id = 'p-req-claimed'")
+      .first<{ status: string }>()
+    expect(row?.status).toBe('claimed')
+  })
+})
+
+describe('join notifications go through the retryable queue (M1)', () => {
+  async function runQueue(job: unknown): Promise<void> {
+    const batch = {
+      messages: [
+        {
+          id: 'm-join',
+          timestamp: new Date(),
+          attempts: 1,
+          body: job,
+          ack: () => {},
+          retry: () => {},
+        },
+      ],
+      ackAll: () => {},
+      retryAll: () => {},
+    } as unknown as MessageBatch<unknown>
+    await worker.queue(batch, env)
+  }
+
+  it('queue jobs carry actor/item fields through to a deduped notification', async () => {
+    const author = await env.DB
+      .prepare("SELECT id FROM user WHERE email='dave@example.edu'")
+      .first<{ id: string }>()
+    await env.DB.prepare(
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, cutoff_at, status, created_at)
+       VALUES ('p-joinq', 'offer', 'lab-104', ?, 'queue 通知的 offer', 'zh-TW', ?, 'open', ?)`,
+    )
+      .bind(author!.id, Date.now() + 3_600_000, Date.now())
+      .run()
+
+    const job = {
+      type: 'notification',
+      kind: 'join_notify',
+      postId: 'p-joinq',
+      actorName: 'Bob',
+      itemText: '冰咖啡',
+      dedupeSuffix: 'joiner-id',
+    }
+    await runQueue(job)
+    // A retried delivery of the same job must not double-notify.
+    await runQueue(job)
+
+    const rows = await env.DB
+      .prepare(
+        "SELECT payload FROM notifications WHERE post_id = 'p-joinq' AND kind = 'join_notify'",
+      )
+      .all<{ payload: string }>()
+    expect(rows.results.length).toBe(1)
+    expect(rows.results[0]!.payload).toContain('Bob')
+    expect(rows.results[0]!.payload).toContain('冰咖啡')
   })
 })

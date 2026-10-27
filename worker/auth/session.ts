@@ -36,18 +36,25 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
  * 空白名單／未設定＝沒有任何管理員：所有 admin 路由一律 403（fail closed）。
  * 2026-10-26 決議 C：正式環境在設定名單前管理功能不可用，這是預期行為。
  */
-export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const user = c.get('user')
-  if (!user) return c.json({ error: 'unauthorized' }, 401)
-  const allow = (c.env.ADMIN_EMAILS ?? '')
+/**
+ * Single source of truth for the admin allowlist (ADMIN_EMAILS, comma
+ * separated, case-insensitive, whitespace tolerant). FAIL CLOSED: an empty
+ * or unset list means nobody is an admin. Used by requireAdmin and by
+ * GET /api/me so the UI can match the server's decision.
+ */
+export function isAdminEmail(env: Env, email: string): boolean {
+  const allow = (env.ADMIN_EMAILS ?? '')
     .split(',')
     .map((s: string) => s.trim().toLowerCase())
     .filter(Boolean)
-  if (allow.length === 0) {
-    // No admin allowlist configured -> nobody is an admin.
-    return c.json({ error: 'forbidden' }, 403)
-  }
-  if (!allow.includes(user.email.toLowerCase())) {
+  if (allow.length === 0) return false
+  return allow.includes(email.toLowerCase())
+}
+
+export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const user = c.get('user')
+  if (!user) return c.json({ error: 'unauthorized' }, 401)
+  if (!isAdminEmail(c.env, user.email)) {
     return c.json({ error: 'forbidden' }, 403)
   }
   await next()

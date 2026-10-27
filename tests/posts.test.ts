@@ -9,6 +9,7 @@ import worker from '../worker/index.ts'
 import sql0001 from '../migrations/0001_init.sql?raw'
 import sql0002 from '../migrations/0002_domain.sql?raw'
 import sql0003 from '../migrations/0003_order_sheet.sql?raw'
+import sql0004 from '../migrations/0004_request_expired_status.sql?raw'
 import { seedSmtpTestConfig } from './helpers/auth.ts'
 import { firstRow } from './helpers/db.ts'
 
@@ -87,6 +88,7 @@ beforeAll(async () => {
   await execSql(sql0001)
   await execSql(sql0002)
   await execSql(sql0003)
+  await execSql(sql0004)
   const migrate = await call('', 'POST', '/api/_bootstrap/auth-migrate', undefined, {
     'x-bootstrap-key': env.BOOTSTRAP_SECRET,
   })
@@ -547,6 +549,41 @@ describe('posts: claim 檢查截止', () => {
       'p-claim-past 貼文列',
     )
     expect(still.status).toBe('open')
+  })
+
+  it('已被 DO 寫成 expired 終態的 request 不得挑代買人 → 409（M1 統一終態）', async () => {
+    const past = Date.now() - 10 * 60_000
+    await env.DB.prepare(
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, cutoff_at, status, created_at)
+       VALUES ('p-claim-expired', 'request', 'lab-104',
+         (SELECT id FROM user WHERE email='bob@example.edu'),
+         '已寫入 expired 終態的 request', 'zh-TW', ?, 'expired', ?)`,
+    )
+      .bind(past, Date.now() - 3_600_000)
+      .run()
+    const alice = await firstRow<{ id: string }>(
+      env.DB.prepare("SELECT id FROM user WHERE email='alice@example.edu'"),
+      'alice 使用者列',
+    )
+    await env.DB.prepare(
+      `INSERT INTO responses (id, post_id, user_id, kind, created_at)
+       VALUES ('r-claim-expired', 'p-claim-expired', ?, 'help', ?)`,
+    )
+      .bind(alice.id, Date.now() - 60_000)
+      .run()
+
+    const claim = await call(bobCookie, 'POST', '/api/posts/p-claim-expired/claim', {
+      responderId: alice.id,
+    })
+    expect(claim.status).toBe(409)
+
+    // 過期終態下的举手也一律 410（與 help/join 的截止語意一致）。
+    const help = await call(carolCookie, 'POST', '/api/posts/p-claim-expired/help')
+    expect(help.status).toBe(410)
+
+    const feed = await call(bobCookie, 'GET', '/api/posts/feed?lab=lab-104')
+    const body = await feed.json<{ posts: { id: string; status: string }[] }>()
+    expect(body.posts.find((x) => x.id === 'p-claim-expired')?.status).toBe('expired')
   })
 })
 

@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
-import { requireUser } from '../auth/session.ts'
+import { isAdminEmail, requireUser } from '../auth/session.ts'
 
 const LANGS = ['zh-TW', 'en'] as const
 
@@ -18,7 +18,9 @@ const profilePatch = z.object({
 
 export const me = new Hono<AppEnv>()
 
-me.get('/', requireUser, (c) => c.json({ user: c.get('user') }))
+me.get('/', requireUser, (c) =>
+  c.json({ user: c.get('user'), isAdmin: isAdminEmail(c.env, c.get('user').email) }),
+)
 
 me.patch('/', requireUser, async (c) => {
   const parsed = profilePatch.safeParse(await c.req.json().catch(() => null))

@@ -35,7 +35,7 @@ export class FeedChannel extends DurableObject<Env> {
   }
 
   /** Scans D1 for due posts; returns counts (public for tests/ops). */
-  async processDue(): Promise<{ offersClosed: number; requestsUnclaimed: number }> {
+  async processDue(): Promise<{ offersClosed: number; requestsExpired: number }> {
     const now = Date.now()
     const db = this.env.DB
 
@@ -59,7 +59,12 @@ export class FeedChannel extends DurableObject<Env> {
       })
     }
 
-    // Requests still unclaimed at their deadline -> notify the author.
+    // Requests still unclaimed at their deadline -> persist the terminal
+    // state 'expired' (0004 migration) so DB status matches what the read
+    // layer displays, and notify the author exactly once per transition.
+    // The conditional UPDATE is the single authority: if /claim won the
+    // race first (status='claimed'), this sees changes=0 and neither
+    // overwrites the claim nor sends an unclaimed notice.
     const unclaimed = await db
       .prepare(
         `SELECT id, author_id FROM posts
@@ -68,7 +73,14 @@ export class FeedChannel extends DurableObject<Env> {
       .bind(now)
       .all<{ id: string; author_id: string }>()
 
+    let requestsExpired = 0
     for (const p of unclaimed.results ?? []) {
+      const won = await db
+        .prepare("UPDATE posts SET status = 'expired', closed_at = ? WHERE id = ? AND status = 'open'")
+        .bind(now, p.id)
+        .run()
+      if ((won.meta?.changes ?? 0) === 0) continue // claim won the race
+      requestsExpired++
       await this.env.NOTIFY_QUEUE.send({
         type: 'notification',
         kind: 'request_unclaimed',
@@ -94,7 +106,7 @@ export class FeedChannel extends DurableObject<Env> {
 
     return {
       offersClosed: (expiredOffers.results ?? []).length,
-      requestsUnclaimed: (unclaimed.results ?? []).length,
+      requestsExpired,
     }
   }
 }

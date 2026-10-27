@@ -3,7 +3,6 @@ import type { Context } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { requireUser, type AppUser } from '../auth/session.ts'
-import { processNotification } from '../notify/service.ts'
 import { translatePost } from '../ai/translate.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
@@ -89,8 +88,8 @@ posts.get('/feed', async (c) => {
   const res = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
        s.canonical_name AS store_name,
-       json_extract(s.map_meta, '$.googleMapsUri') AS store_maps_uri,
-       json_extract(s.map_meta, '$.businessStatus') AS store_business_status,
+       json_extract(s.map_meta_json, '$.googleMapsUri') AS store_maps_uri,
+       json_extract(s.map_meta_json, '$.businessStatus') AS store_business_status,
        tr.body_translated AS body_translated,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'join') AS join_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
@@ -225,7 +224,7 @@ posts.get('/:id/order-sheet', async (c) => {
   const post = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
        s.canonical_name AS store_name,
-       json_extract(s.map_meta, '$.googleMapsUri') AS store_maps_uri
+       json_extract(s.map_meta_json, '$.googleMapsUri') AS store_maps_uri
      FROM posts p JOIN user u ON u.id = p.author_id
      LEFT JOIN stores s ON s.id = p.store_id
      WHERE p.id = ?1`,
@@ -353,8 +352,14 @@ posts.post('/:id/join', async (c) => {
       Date.now(),
     )
     .run()
+  // Join notifications go through NOTIFY_QUEUE: the consumer retries on
+  // failure (waitUntil had no retry), and duplicates are deduped by
+  // notifications.dedupe_key (kind:post:recipient:joiner), so a retried
+  // queue delivery never double-notifies. waitUntil keeps the send itself
+  // (and its errors) inside the request lifecycle without blocking it.
   c.executionCtx.waitUntil(
-    processNotification(c.env, {
+    c.env.NOTIFY_QUEUE.send({
+      type: 'notification',
       kind: 'join_notify',
       postId: post.id,
       actorName: user.name,

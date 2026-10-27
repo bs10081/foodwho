@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { requireUser } from '../auth/session.ts'
 import { extractDraft, resolveStore } from '../ai/extract.ts'
-import { enrichStore } from '../ai/places.ts'
+import { enrichStore, needsEnrichment } from '../ai/places.ts'
 
 const parseSchema = z.object({ text: z.string().trim().min(5).max(500) })
 
@@ -24,7 +24,11 @@ ai.post('/parse', async (c) => {
   if (draft.storeName) {
     const resolved = await resolveStore(c.env, draft.storeName)
     store = resolved
-    if (resolved.created) {
+    // New stores and display caches older than ENRICH_FRESH_MS get a
+    // refresh; the place_id itself is kept permanently. Enrichment is
+    // best-effort: when it fails or GOOGLE_MAPS_API_KEY is unset the
+    // author still confirms a plain store name (manual path unchanged).
+    if (needsEnrichment(resolved)) {
       c.executionCtx.waitUntil(enrichStore(c.env, resolved))
     }
   }

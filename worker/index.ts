@@ -8,7 +8,14 @@ export { FeedChannel }
 
 type QueueJob =
   | { type: 'magic_link'; to: string; url: string }
-  | { type: 'notification'; kind: NotificationKind; postId: string }
+  | {
+      type: 'notification'
+      kind: NotificationKind
+      postId: string
+      actorName?: string
+      itemText?: string
+      dedupeSuffix?: string
+    }
 
 export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
@@ -21,7 +28,13 @@ export default {
         if (job.type === 'magic_link') {
           await runEmailJob(env, job)
         } else {
-          await processNotification(env, { kind: job.kind, postId: job.postId })
+          await processNotification(env, {
+            kind: job.kind,
+            postId: job.postId,
+            actorName: job.actorName,
+            itemText: job.itemText,
+            dedupeSuffix: job.dedupeSuffix,
+          })
         }
         message.ack()
       } catch (err) {
