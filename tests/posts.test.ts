@@ -6,10 +6,7 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import worker from '../worker/index.ts'
-import sql0001 from '../migrations/0001_init.sql?raw'
-import sql0002 from '../migrations/0002_domain.sql?raw'
-import sql0003 from '../migrations/0003_order_sheet.sql?raw'
-import sql0004 from '../migrations/0004_request_expired_status.sql?raw'
+import { applyAppSchema } from './helpers/schema.ts'
 import { seedSmtpTestConfig } from './helpers/auth.ts'
 import { firstRow } from './helpers/db.ts'
 
@@ -20,15 +17,6 @@ let aliceCookie = ''
 let bobCookie = ''
 let carolCookie = ''
 let labId = 'lab-104'
-
-async function execSql(sql: string) {
-  for (const stmt of sql
-    .split(';')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0)) {
-    await env.DB.prepare(stmt).run()
-  }
-}
 
 async function call(
   cookie: string,
@@ -85,10 +73,7 @@ async function createPost(
 }
 
 beforeAll(async () => {
-  await execSql(sql0001)
-  await execSql(sql0002)
-  await execSql(sql0003)
-  await execSql(sql0004)
+  await applyAppSchema()
   const migrate = await call('', 'POST', '/api/_bootstrap/auth-migrate', undefined, {
     'x-bootstrap-key': env.BOOTSTRAP_SECRET,
   })
@@ -753,5 +738,86 @@ describe('posts: 明細端點回傳 claim（已選定代買人）', () => {
       winner.responder_id === aliceRow.id ? 'Alice' : 'Carol',
     )
     expect(typeof body.claim!.created_at).toBe('number')
+  })
+})
+
+describe('B4: map links are derived from place_id — legacy Google JSON is never displayed', () => {
+  let postId = ''
+
+  beforeAll(async () => {
+    const alice = await firstRow<{ id: string }>(
+      env.DB.prepare("SELECT id FROM user WHERE email='alice@example.edu'"),
+      'alice 使用者列',
+    )
+    await env.DB.batch([
+      env.DB
+        .prepare(
+          `INSERT INTO stores (id, canonical_name, aliases, place_id, map_meta, enriched_at, created_at)
+           VALUES ('store-b4', 'B4 舊資料店', '[]', 'ChIJ-B4-PLACE-ID', ?, ?, ?)`,
+        )
+        .bind(
+          '{"googleMapsUri":"https://legacy.example/should-never-show","businessStatus":"OPERATIONAL"}',
+          Date.now(),
+          Date.now(),
+        ),
+      env.DB
+        .prepare(
+          `INSERT INTO stores (id, canonical_name, aliases, created_at)
+           VALUES ('store-b4-manual', 'B4 手動店', '[]', ?)`,
+        )
+        .bind(Date.now()),
+    ])
+    // direct inserts bypass the per-author rate limit; created_at is fresh
+    // so the 2-day feed window includes them
+    await env.DB.batch([
+      env.DB
+        .prepare(
+          `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, cutoff_at, status, created_at)
+           VALUES ('p-b4-map', 'offer', 'lab-104', ?, 'B4 連結測試', 'zh-TW', 'store-b4', ?, 'open', ?)`,
+        )
+        .bind(alice.id, Date.now() + 3_600_000, Date.now()),
+      env.DB
+        .prepare(
+          `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, cutoff_at, status, created_at)
+           VALUES ('p-b4-manual', 'offer', 'lab-104', ?, 'B4 手動店測試', 'zh-TW', 'store-b4-manual', ?, 'open', ?)`,
+        )
+        .bind(alice.id, Date.now() + 3_600_000, Date.now()),
+    ])
+    postId = 'p-b4-map'
+  })
+
+  type FeedItem = {
+    id: string
+    store_maps_uri?: string | null
+    store_business_status?: unknown
+    [k: string]: unknown
+  }
+
+  it('feed 的 store_maps_uri 由 place_id 生成，不出現舊 googleMapsUri／businessStatus', async () => {
+    const res = await call(bobCookie, 'GET', '/api/posts/feed?lab=lab-104')
+    expect(res.status).toBe(200)
+    const body = await res.json<{ posts: FeedItem[] }>()
+    const item = body.posts.find((p) => p.id === postId)
+    expect(item).toBeTruthy()
+    const uri = item!.store_maps_uri ?? ''
+    const u = new URL(uri)
+    expect(u.origin + u.pathname).toBe('https://www.google.com/maps/search/')
+    expect(u.searchParams.get('query_place_id')).toBe('ChIJ-B4-PLACE-ID')
+    expect(uri.includes('legacy.example')).toBe(false) // 舊非授權 JSON 不再展示
+    // 舊顯示欄位不再由 read layer 輸出
+    expect('store_business_status' in item!).toBe(false)
+    // 手動選店的店（無 place_id）沒有連結，但仍正常呈現
+    const manual = body.posts.find((p) => p.id === 'p-b4-manual')
+    expect(manual).toBeTruthy()
+    expect(manual!.store_maps_uri).toBeNull()
+  })
+
+  it('order-sheet 同樣只用 place_id 生成連結', async () => {
+    const res = await call(bobCookie, 'GET', `/api/posts/${postId}/order-sheet`)
+    expect(res.status).toBe(200)
+    const body = await res.json<{ store_maps_uri: string | null }>()
+    const u = new URL(body.store_maps_uri ?? '')
+    expect(u.searchParams.get('query_place_id')).toBe('ChIJ-B4-PLACE-ID')
+    expect((body.store_maps_uri ?? '').includes('legacy.example')).toBe(false)
   })
 })

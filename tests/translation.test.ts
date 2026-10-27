@@ -6,10 +6,7 @@ import {
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import worker from '../worker/index.ts'
-import sql0001 from '../migrations/0001_init.sql?raw'
-import sql0002 from '../migrations/0002_domain.sql?raw'
-import sql0003 from '../migrations/0003_order_sheet.sql?raw'
-import sql0004 from '../migrations/0004_request_expired_status.sql?raw'
+import { applyAppSchema } from './helpers/schema.ts'
 import { seedSmtpTestConfig } from './helpers/auth.ts'
 
 const BASE = 'http://foodwho.local'
@@ -17,12 +14,6 @@ const IncomingRequest = Request<unknown, IncomingRequestCfProperties>
 
 let cookie = ''
 let postId = ''
-
-async function execSql(sql: string) {
-  for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) {
-    await env.DB.prepare(stmt).run()
-  }
-}
 
 async function call(method: string, path: string, body?: unknown) {
   const request = new IncomingRequest(`${BASE}${path}`, {
@@ -50,10 +41,7 @@ async function login(email: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  await execSql(sql0001)
-  await execSql(sql0002)
-  await execSql(sql0003)
-  await execSql(sql0004)
+  await applyAppSchema()
   const req = new IncomingRequest(`${BASE}/api/_bootstrap/auth-migrate`, {
     method: 'POST',
     headers: { 'x-bootstrap-key': env.BOOTSTRAP_SECRET },

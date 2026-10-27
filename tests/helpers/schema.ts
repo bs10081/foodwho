@@ -1,0 +1,62 @@
+import { env } from 'cloudflare:workers'
+
+import worker from '../../worker/index.ts'
+import sql0001 from '../../migrations/0001_init.sql?raw'
+import sql0002 from '../../migrations/0002_domain.sql?raw'
+import sql0003 from '../../migrations/0003_order_sheet.sql?raw'
+import sql0004 from '../../migrations/0004_request_expired_status.sql?raw'
+import sql0005 from '../../migrations/0005_posts_expired_status.sql?raw'
+import sql0006 from '../../migrations/0006_notify_outbox.sql?raw'
+import sql0007 from '../../migrations/0007_delivery_claims.sql?raw'
+
+/** Run each statement separately (fine for plain DDL/DML files). */
+export async function execSql(sql: string): Promise<void> {
+  for (const stmt of sql
+    .split(';')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)) {
+    await env.DB.prepare(stmt).run()
+  }
+}
+
+/**
+ * Run a whole migration file as ONE batch (single implicit transaction).
+ * Required for 0005: its PRAGMA defer_foreign_keys only has scope within
+ * one transaction — exactly how wrangler applies migration files.
+ */
+export async function execBatch(sql: string): Promise<void> {
+  const stmts = sql
+    .split(';')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+    .map((s) => env.DB.prepare(s))
+  await env.DB.batch(stmts)
+}
+
+/**
+ * Apply the current app schema exactly like `wrangler d1 migrations apply`,
+ * INCLUDING the bootstrap it requires:
+ *
+ * 0005 touches the posts table while posts carries `REFERENCES user (id)`,
+ * and D1 demands the parent table to exist for any DML on an FK table —
+ * so better-auth's tables must exist first. That is why the fresh-database
+ * runbook deploys, runs /_bootstrap/auth-migrate, and only then applies
+ * migrations (see README). This helper reproduces that order.
+ */
+export async function applyAppSchema(): Promise<void> {
+  await execSql(sql0001)
+  await execSql(sql0002)
+  await execSql(sql0003)
+  await execSql(sql0004) // superseded no-op
+  const res = await worker.fetch(
+    new Request('http://foodwho.local/api/_bootstrap/auth-migrate', {
+      method: 'POST',
+      headers: { 'x-bootstrap-key': env.BOOTSTRAP_SECRET as string },
+    }),
+    env,
+  )
+  if (res.status !== 200) throw new Error('auth-migrate failed: ' + res.status)
+  await execBatch(sql0005) // must be one transaction (PRAGMA defer_foreign_keys)
+  await execSql(sql0006)
+  await execSql(sql0007)
+}
