@@ -5,12 +5,16 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "foodwho",
-	"routes": [
-		{
-			"pattern": "food.shareby.cc",
-			"custom_domain": true
-		}
-	],
+	/**
+	 * B5 (correction round): serve on workers.dev. The food.shareby.cc
+	 * custom domain is NOT ready (DNS not configured), and a routes entry
+	 * would make `wrangler deploy` try to create DNS records without
+	 * approval. Switching domains is a later config change once DNS is
+	 * ready; until then the worker must stay reachable at
+	 * https://foodwho.bs10081.workers.dev (also used by APP_URL/magic
+	 * links below).
+	 */
+	"workers_dev": true,
 	"main": "worker/index.ts",
 	"compatibility_date": "2026-10-06",
 	"compatibility_flags": ["nodejs_compat"],
@@ -90,7 +94,7 @@
 	 * these entries.
 	 */
 	"vars": {
-		"APP_URL": "https://food.shareby.cc",
+		"APP_URL": "https://foodwho.bs10081.workers.dev",
 		"ADMIN_EMAILS": ""
 	}
 	/**
