@@ -59,9 +59,11 @@ export function PostCard({
   const [claimError, setClaimError] = useState<string | null>(null)
   const [detailError, setDetailError] = useState(false)
   const [stale, setStale] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const claimingRef = useRef(false)
   const isAuthor = post.author_id === currentUserId
+  const joined = post.kind === 'offer' && post.mine > 0
 
   const needsTranslation = post.lang !== lang
   const [translation, setTranslation] = useState<string | null>(post.body_translated ?? null)
@@ -96,7 +98,20 @@ export function PostCard({
   }, [post.cutoff_at, now])
 
   async function act(path: string, body?: unknown) {
-    await api(`/api/posts/${post.id}/${path}`, { method: 'POST', body: body ?? {} })
+    try {
+      await api(`/api/posts/${post.id}/${path}`, { method: 'POST', body: body ?? {} })
+      setActionError(null)
+    } catch (e) {
+      const status = e instanceof ApiError ? e.status : null
+      if (status === 410) {
+        setActionError(t('actionError.closed'))
+        setNow(Date.now())
+      } else if (status === 409 || status === 404) {
+        setActionError(t('actionError.stale'))
+      } else {
+        setActionError(t('actionError.failed'))
+      }
+    }
     onChanged()
     if (expanded) await loadDetail()
   }
@@ -275,9 +290,22 @@ export function PostCard({
         )}
       </div>
 
-      {!closedish && (joinable || helpable || isAuthor) && (
+      {!closedish && (joinable || helpable || joined || isAuthor) && (
         <footer className="mt-3 flex flex-wrap items-center gap-2">
-          {joinable && (
+          {joined && post.status === 'open' && (
+            <>
+              <span className="text-xs font-medium text-stone-500">
+                {t('actions.joined', { count: post.join_count })}
+              </span>
+              <button
+                onClick={() => act('leave')}
+                className="cursor-pointer rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-600 hover:bg-stone-50"
+              >
+                {t('actions.leave')}
+              </button>
+            </>
+          )}
+          {joinable && !joined && (
             <>
               <input
                 value={itemText}
@@ -356,9 +384,9 @@ export function PostCard({
         </footer>
       )}
 
-      {(claimError || detailError) && (
+      {(claimError || detailError || actionError) && (
         <p role="alert" className="mt-2 flex flex-wrap items-center gap-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700">
-          <span>{claimError ?? t('claimError.detail')}</span>
+          <span>{claimError ?? actionError ?? t('claimError.detail')}</span>
           {stale && (
             <button
               onClick={() => void recheck()}

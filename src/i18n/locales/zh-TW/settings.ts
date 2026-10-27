@@ -8,6 +8,8 @@ export default {
     labNewName: '新實驗室名稱',
     labNewPlaceholder: '例如：Lab 302',
     labCreateBtn: '建立',
+    labForbidden: '只有管理員可以建立實驗室。',
+    labCreateFailed: '建立實驗室失敗，請稍後再試。',
     lang: '介面語言',
     notifyEmail: '用 Email 接收通知',
     save: '儲存',

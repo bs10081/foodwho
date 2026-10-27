@@ -8,6 +8,8 @@ export default {
     labNewName: 'New lab name',
     labNewPlaceholder: 'e.g. Lab 302',
     labCreateBtn: 'Create',
+    labForbidden: 'Only admins can create a lab.',
+    labCreateFailed: 'Could not create the lab. Please try again.',
     lang: 'UI language',
     notifyEmail: 'Email notifications',
     save: 'Save',

@@ -46,6 +46,11 @@ export default {
     copyList: 'Copy list',
     copied: 'Copied',
   },
+  actionError: {
+    closed: 'That action was rejected: the post is past its cutoff, closed or cancelled.',
+    stale: 'State changed, please re-check before acting again.',
+    failed: 'Action failed, please try again.',
+  },
   claimedBuyer: 'Selected buyer: {{name}}',
   claimError: {
     conflict: 'Could not pick this helper: the post is already claimed, past its cutoff or closed. Latest state reloaded.',

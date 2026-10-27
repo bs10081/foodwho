@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { api, type Lab, type ProfilePatch } from '../lib/api.ts'
+import { api, ApiError, type Lab, type ProfilePatch } from '../lib/api.ts'
 import { rememberLang, type AppLang, SUPPORTED_LANGS } from '../i18n/index.ts'
 
 const NEW_LAB = '__new'
@@ -17,17 +17,22 @@ export function ProfileForm(props: {
 }) {
   const { t, i18n } = useTranslation('settings')
   const [labs, setLabs] = useState<Lab[]>([])
+  const [isAdmin, setIsAdmin] = useState(false)
   const [name, setName] = useState(props.initial.name)
   const [labId, setLabId] = useState(props.initial.labId ?? '')
   const [newLabName, setNewLabName] = useState('')
   const [lang, setLang] = useState(props.initial.lang)
   const [notifyEmail, setNotifyEmail] = useState(props.initial.notifyEmail)
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [labError, setLabError] = useState<string | null>(null)
 
   useEffect(() => {
     api<{ labs: Lab[] }>('/api/labs')
       .then((r) => setLabs(r.labs))
       .catch(() => setLabs([]))
+    api<{ isAdmin: boolean }>('/api/me')
+      .then((r) => setIsAdmin(r.isAdmin))
+      .catch(() => setIsAdmin(false))
   }, [])
 
   async function createLab(labName: string): Promise<Lab | null> {
@@ -39,8 +44,15 @@ export function ProfileForm(props: {
       setLabs((prev) => (prev.some((l) => l.id === lab.id) ? prev : [...prev, lab]))
       setLabId(lab.id)
       setNewLabName('')
+      setLabError(null)
       return lab
-    } catch {
+    } catch (err) {
+      // Non-admins get 403 from POST /api/labs; say so instead of failing silently.
+      setLabError(
+        err instanceof ApiError && err.status === 403
+          ? t('profile.labForbidden')
+          : t('profile.labCreateFailed'),
+      )
       return null
     }
   }
@@ -51,7 +63,16 @@ export function ProfileForm(props: {
     try {
       let finalLabId = labId
       if (finalLabId === NEW_LAB) {
+        if (!isAdmin) {
+          setLabError(t('profile.labForbidden'))
+          setStatus('error')
+          return
+        }
         finalLabId = newLabName.trim() ? ((await createLab(newLabName.trim()))?.id ?? '') : ''
+        if (!finalLabId && newLabName.trim()) {
+          setStatus('error')
+          return
+        }
       }
       const body: ProfilePatch = {
         name,
@@ -99,9 +120,17 @@ export function ProfileForm(props: {
               {lab.name}
             </option>
           ))}
-          <option value={NEW_LAB}>{t('profile.labCreate')}</option>
+          {/* Lab creation is admin-only server-side; hide the option unless
+              the server reports this user as admin (403 otherwise). */}
+          {isAdmin && <option value={NEW_LAB}>{t('profile.labCreate')}</option>}
         </select>
       </label>
+
+      {labError && (
+        <p role="alert" className="text-sm text-red-700">
+          {labError}
+        </p>
+      )}
 
       {labId === NEW_LAB && (
         <div className="flex items-end gap-2">

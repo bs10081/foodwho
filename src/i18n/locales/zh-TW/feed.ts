@@ -46,6 +46,11 @@ export default {
     copyList: '複製清單',
     copied: '已複製',
   },
+  actionError: {
+    closed: '這個動作已被拒絕：貼文已截止、已結束或已取消。',
+    stale: '狀態已更新，請重新確認後再操作。',
+    failed: '操作失敗，請稍後再試。',
+  },
   claimedBuyer: '已選定代買人：{{name}}',
   claimError: {
     conflict: '認領失敗：這篇貼文已被認領、已截止或已結束，已重新載入最新狀態。',
