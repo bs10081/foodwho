@@ -9,7 +9,7 @@ Stack: React + Vite + `@cloudflare/vite-plugin`（SPA = Static Assets）· 單�
 - **第一次登入**（尚未設定 SMTP 前）：
   `curl "https://foodwho.bs10081.workers.dev/api/_bootstrap/magic-link?email=you@example.edu&key=$(cut -d= -f2 .bootstrap-prod-secret)"`
   → 開網址即登入。設定好 SMTP 後，一般使用者直接從 /login 收連結信。
-- **設定 SMTP**：登入後開 /settings（pilot 階段人人皆 admin；設好 `ADMIN_EMAILS` var 後只限名單）。Host/Port/username/From 存 D1，密碼以 AES-GCM 加密（金鑰＝secret `SMTP_ENC_KEY`），有連通性測試按鈕。
+- **設定 SMTP**：登入後開 /settings（**fail-closed**：`ADMIN_EMAILS` 未設定＝沒有人是 admin，管理功能不可用；設定逗號分隔名單後只有名單内的人可用）。Host/Port/username/From 存 D1，密碼以 AES-GCM 加密（金鑰＝secret `SMTP_ENC_KEY`），有連通性測試按鈕。
 - **加 Google Maps enrichment**（選配）：`wrangler secret put GOOGLE_MAPS_API_KEY`。沒設定时店名擷取照常，只是沒有地圖卡。
 - **改代買提醒時間**：feed 發文表單的截止時間就是 DO alarm 的觸發時間（cutoff 到 → 自動結單＋通知所有 +1 與作者；request 到時間無人認領 → 通知作者）。
 - 部署：`npm run deploy`；遠端遷移：`npm run db:apply:remote`；線上日誌：`wrangler tail`。
@@ -40,7 +40,7 @@ Stack: React + Vite + `@cloudflare/vite-plugin`（SPA = Static Assets）· 單�
 | Binding | 服務 | 用途 |
 |---|---|---|
 | `DB` | D1 `foodwho-db` | 系統記錄（users / posts / claims / …） |
-| `CACHE` | KV | Google Places 回應、店名 alias（只放 cache 型資料） |
+| `CACHE` | KV | Google Places 顯示欄位的短效快取（成功 30 天／失敗 1 天 TTL，可重建；店名 alias 在 D1 `stores.aliases`，不在 KV） |
 | `AI` | Workers AI | 店名擷取、post 結構化、翻譯（都帶 provider 切換） |
 | `NOTIFY_QUEUE` | Queue `foodwho-notify` | 通知 fan-out／寄信（consumer 是同一支 Worker） |
 | `FEED_CHANNELS` | DO `FeedChannel`（per-lab） | 截止/未認領提醒的 durable alarm 排程器（狀態真相在 D1） |

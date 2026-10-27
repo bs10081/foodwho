@@ -30,9 +30,10 @@
 
 ## 執行流 gotchas
 
-- Magic-link 與通知郵件不直接寄：經 `NOTIFY_QUEUE` 送給**同一支 Worker** 的 `queue()` handler（job 形狀是 `worker/index.ts` 的 `QueueJob` union）。
-- 截止／未認領提醒由 Durable Object `FeedChannel`（per-lab）的 alarm 排程，**狀態真相在 D1**，DO 只做排程器。
-- Admin 權限：`ADMIN_EMAILS` var 為空時人人皆 admin（pilot 階段設計，見 `worker/auth/session.ts`）。
+- Magic-link 與通知郵件不直接寄：經 `NOTIFY_QUEUE` 送給**同一支 Worker** 的 `queue()` handler（job 形狀是 `worker/index.ts` 的 `QueueJob` union）。join 通知也走同一條 Queue（可重試），冪等靠 `notifications.dedupe_key`，不要在 route 裡直接呼叫 `processNotification`。
+- 截止／未認領提醒由 Durable Object `FeedChannel`（per-lab）的 alarm 排程，**狀態真相在 D1**，DO 只做排程器。過期終態統一由 DO 寫入：offer→`closed`、未認領 request→`expired`（兩邊都是帶 `status='open'` 條件的條件式 UPDATE，輸給 `/claim` 就不覆寫、不重複通知）。
+- Google Places（New）保存規則：field mask 一律帶 `places.` 前綴且必須請求 `places.id`；**只有 place ID 可無限保存**（D1 `stores.place_id`），其餘顯示欄位是可刷新的顯示快取（`map_meta_json`＋`map_meta_at` 時間戳，KV 成功 30 天／失敗 1 天 TTL）。不要把整個 Places 回應當成可永久保存的資料，也不要假設所有欄位都能存 30 天。
+- Admin 權限：**fail closed**。`worker/auth/session.ts` 的 `isAdminEmail()` 是唯一判斷來源（`ADMIN_EMAILS` 逗號分隔、大小寫不敏感；空白／未設定＝沒有人是 admin）。`GET /api/me` 會回同一個 `isAdmin` 旗標，前端據此隱藏 admin-only 選項（例如建立實驗室），後端仍一律 403 守門。
 - 部署後先打 `GET /api/health`，會回報所有 binding 是否接上＋D1 可讀。
 
 ## 程式碼慣例
