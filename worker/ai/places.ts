@@ -1,56 +1,69 @@
 /**
- * Google Places API (New) — Text Search field mask.
+ * Google Places API (New) — Text Search, ID-Only usage.
  *
- * Field masks MUST carry the `places.` prefix and the `id` field must be
- * requested explicitly (the response shape is places[] with namespaced
- * fields). See:
- * https://developers.google.com/maps/documentation/places/web-service/text-search
+ * Storage rules (correction round B4, per
+ * https://cloud.google.com/maps-platform/terms/maps-service-terms and
+ * https://developers.google.com/maps/documentation/places/web-service/policies):
+ * - The ONLY Places response data we persist is the place ID, which the
+ *   terms explicitly exempt from storage limits (stores.place_id).
+ * - We do NOT store display fields (names, addresses, URIs, business
+ *   status, opening hours) in D1 or KV: the 30-day allowance concerns
+ *   latitude/longitude caching, not a blanket permission, and this request
+ *   does not even fetch lat/lng. What we keep alongside place_id is our
+ *   own data (canonical_name / aliases).
+ * - The request asks for `places.id` only ("Text Search (ID Only)" usage,
+ *   which is also the no-cost mode), so there is no display payload to
+ *   leak into storage. Field masks MUST carry the `places.` prefix and
+ *   must request `places.id` explicitly.
+ * - Map links are generated at display time from the place ID (see
+ *   worker/ai/mapslink.ts) — Google Maps URLs need no API key and store
+ *   nothing on our side.
+ * - Legacy rows written before this change may still hold display JSON in
+ *   stores.map_meta / map_meta_json, and legacy KV entries under
+ *   places:<name> may still hold old response payloads. Deleting or
+ *   NULL-ing them is a data deletion that has NOT been approved, so this
+ *   round neither reads nor writes them (new data uses the versioned
+ *   places:v2:id: namespace); legacy KV entries expire on their own TTL.
+ *   A cleanup plan for the D1 values is listed for approval. Do not claim
+ *   full historical-storage compliance because of this change.
  */
-const PLACES_FIELDS = [
-  'places.id',
-  'places.displayName',
-  'places.formattedAddress',
-  'places.googleMapsUri',
-  'places.businessStatus',
-  'places.currentOpeningDateTime',
-  'places.regularOpeningHours.openNow',
-]
+const PLACES_FIELDS = ['places.id']
 
 /**
- * Display-cache TTL. Google's caching rules are per-field, not blanket:
- * - place_id is exempt from caching restrictions and may be stored
- *   indefinitely (stored in stores.place_id).
- * - latitude/longitude may be cached for at most 30 consecutive days.
- * - everything else must not be pre-fetched or stored beyond what the
- *   documentation allows; treat display fields as a short-lived cache.
- * So: KV entries expire (30 days for a successful lookup, 1 day for a
- * negative lookup); D1 keeps the place_id plus a JSON *display cache*
- * (map_meta_json) stamped with map_meta_at. We do NOT claim a blanket
- * 30-day storage right for all fields; re-enrichment refreshes the cache.
- * https://developers.google.com/maps/documentation/places/web-service/policies
+ * KV caches name -> place_id (plus negative results) only. The TTL is OUR
+ * revalidation policy (bounds staleness of a wrong match), not a claim that
+ * Google grants a 30-day storage right — place IDs themselves carry no
+ * caching restriction.
+ *
+ * Versioned key namespace (correction round 2): new entries live under
+ * places:v2:id:<name>. The legacy `places:<name>` keys are NEVER read,
+ * written or deleted — reading a legacy full-JSON entry and writing back
+ * over the same key would overwrite (i.e. delete) historical data without
+ * approval. Legacy entries expire on their own original TTL instead.
  */
 const POSITIVE_CACHE_TTL_S = 30 * 24 * 3600
 const NEGATIVE_CACHE_TTL_S = 24 * 3600
+const CACHE_KEY_PREFIX = 'places:v2:id:'
 
-/** Cache age after which we re-call the API for an existing store. */
+/** Age after which we re-check a store's place ID (our own policy). */
 export const ENRICH_FRESH_MS = 30 * 24 * 3600_000
 
 /**
- * Whether a stores row needs (re-)enrichment: never enriched, or the
- * display cache is older than ENRICH_FRESH_MS. The place_id itself is kept
- * forever, so re-enrichment is a refresh, not a fresh discovery.
+ * Whether a stores row needs (re-)enrichment: never enriched, or the last
+ * attempt is older than ENRICH_FRESH_MS. enriched_at is our own timestamp;
+ * the place_id itself is kept forever, so re-enrichment is a refresh.
  */
 export function needsEnrichment(store: {
   place_id: string | null
-  map_meta_at: number | null
+  enriched_at: number | null
 }): boolean {
   if (!store.place_id) return true
-  return store.map_meta_at == null || Date.now() - store.map_meta_at > ENRICH_FRESH_MS
+  return store.enriched_at == null || Date.now() - store.enriched_at > ENRICH_FRESH_MS
 }
 
 /**
- * Google Places enrichment (Places API New). Cached per query in KV.
- * No-op when GOOGLE_MAPS_API_KEY is not configured.
+ * Resolve and store a Google place ID for a store row. No-op when
+ * GOOGLE_MAPS_API_KEY is not configured (manual store path unchanged).
  */
 export async function enrichStore(
   env: Env,
@@ -58,12 +71,14 @@ export async function enrichStore(
 ): Promise<void> {
   if (!env.GOOGLE_MAPS_API_KEY) return
 
-  const cacheKey = `places:${store.canonical_name.toLowerCase()}`
-  let meta: unknown = null
+  const cacheKey = CACHE_KEY_PREFIX + store.canonical_name.toLowerCase()
+  let placeId: string | null | undefined // undefined = unknown (no cache hit)
 
   const cached = await env.CACHE.get(cacheKey)
-  if (cached) {
-    meta = cached === 'null' ? null : JSON.parse(cached)
+  if (cached != null) {
+    // v2 entries are always a place ID or the 'null' negative marker.
+    // Legacy `places:<name>` entries are not read at all (see above).
+    placeId = cached === 'null' ? null : cached
   } else {
     const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
       method: 'POST',
@@ -83,36 +98,23 @@ export async function enrichStore(
       console.warn('[places] search failed', res.status)
       return
     }
-    const body = (await res.json()) as { places?: Record<string, unknown>[] }
-    meta = body.places?.[0] ?? null
-    if (meta) {
-      await env.CACHE.put(cacheKey, JSON.stringify(meta), {
-        expirationTtl: POSITIVE_CACHE_TTL_S,
-        metadata: { cachedAt: Date.now() },
-      })
-    } else {
-      await env.CACHE.put(cacheKey, 'null', { expirationTtl: NEGATIVE_CACHE_TTL_S })
-    }
+    const body = (await res.json()) as { places?: { id?: string }[] }
+    // A malformed response (entry without id) is treated as no result, and
+    // never as "clear the id we already have".
+    placeId = body.places?.[0]?.id ?? null
+    // Cache holds only the ID (or the negative marker) — never a
+    // response payload.
+    await env.CACHE.put(cacheKey, placeId ?? 'null', {
+      expirationTtl: placeId ? POSITIVE_CACHE_TTL_S : NEGATIVE_CACHE_TTL_S,
+    })
   }
 
-  if (!meta) return
-  const place = meta as Record<string, unknown>
   const now = Date.now()
-  // Per-field storage: the place_id is permanent (allowed); the remaining
-  // fields go into a stamped, refreshable display cache (map_meta_json),
-  // not an unlabeled permanent record. The legacy map_meta column is left
-  // untouched (production data is not deleted by this change).
   await env.DB.prepare(
     `UPDATE stores
-     SET place_id = ?, map_meta_json = ?, map_meta_at = ?, enriched_at = ?
+     SET place_id = COALESCE(?, place_id), enriched_at = ?
      WHERE id = ?`,
   )
-    .bind(
-      (place.id as string | undefined) ?? null,
-      JSON.stringify(place),
-      now,
-      now,
-      store.id,
-    )
+    .bind(placeId ?? null, now, store.id)
     .run()
 }

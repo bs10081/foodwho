@@ -1,12 +1,24 @@
 import { DurableObject } from 'cloudflare:workers'
+import {
+  buildConditionalOutboxInsert,
+  drainOutbox,
+  outboxIdFor,
+  type NotificationJob,
+} from '../notify/outbox.ts'
 
 /**
  * One FeedChannel instance per lab channel.
  *
- * M5 role: a durable *wake-up* scheduler. It does NOT keep business state —
- * D1 is the source of truth. On each alarm it scans D1 for posts whose
- * cutoff has passed and enqueues notification jobs (idempotent via
- * notifications.dedupe_key in the consumer). New posts call scheduleWake().
+ * Role: a durable *wake-up* scheduler plus the recovery driver for the
+ * notification outbox. It does NOT keep business state — D1 is the source
+ * of truth. On each alarm it:
+ *   1. transitions due posts to their terminal state and writes the matching
+ *      outbox row in the SAME D1 batch (atomic — a queue failure can never
+ *      lose the notification, and the conditional INSERT skips the job when
+ *      the guarded update lost a race, e.g. the author cancelled first),
+ *   2. drains undelivered outbox rows back into NOTIFY_QUEUE,
+ *   3. schedules the next wake (next future cutoff, or shortly if the
+ *      outbox still has pending work).
  */
 export class FeedChannel extends DurableObject<Env> {
   constructor(state: DurableObjectState, env: Env) {
@@ -22,10 +34,31 @@ export class FeedChannel extends DurableObject<Env> {
     }
   }
 
+  /** Guarantee a near-term wake for outbox recovery even when no future
+   *  cutoff exists (e.g. a join notification whose queue send failed). */
+  async wakeSoon(delayMs = 30_000): Promise<void> {
+    const t = Date.now() + delayMs
+    const next = (await this.ctx.storage.get<number>('nextWake')) ?? Infinity
+    if (t < next) {
+      await this.ctx.storage.put('nextWake', t)
+      this.ctx.storage.setAlarm(t)
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
     if (url.pathname === '/process-due') {
       return Response.json(await this.processDue())
+    }
+    if (url.pathname === '/drain-outbox') {
+      return Response.json(await drainOutbox(this.env.DB, this.env.NOTIFY_QUEUE))
+    }
+    if (url.pathname === '/clear-alarm') {
+      // ops/test helper: cancel the scheduled wake (state stays in D1; the
+      // next transition or drain re-arms it)
+      await this.ctx.storage.delete('nextWake')
+      this.ctx.storage.deleteAlarm()
+      return Response.json({ ok: true })
     }
     return new Response('not found', { status: 404 })
   }
@@ -34,79 +67,112 @@ export class FeedChannel extends DurableObject<Env> {
     await this.processDue()
   }
 
-  /** Scans D1 for due posts; returns counts (public for tests/ops). */
-  async processDue(): Promise<{ offersClosed: number; requestsExpired: number }> {
+  /** Transitions due posts (atomic with their outbox rows), then retries
+   *  due (non-dead, non-backoff) jobs. Public for tests/ops via
+   *  /process-due. */
+  async processDue(): Promise<{
+    offersClosed: number
+    requestsExpired: number
+    outbox: { enqueued: number; failed: number; dead: number; pending: number }
+  }> {
     const now = Date.now()
     const db = this.env.DB
 
     // Offers whose cutoff passed -> close them and notify the author.
-    const expiredOffers = await db
+    // The guarded UPDATE must see status='open': an author-cancelled offer
+    // is never overwritten to 'closed'. The outbox INSERT-SELECT is in the
+    // same batch and only inserts when the post really is 'closed' now, so
+    // a lost race produces neither the transition nor a notification.
+    const dueOffers = await db
       .prepare(
-        `SELECT id, author_id, lab_id FROM posts
+        `SELECT id FROM posts
          WHERE kind = 'offer' AND status = 'open' AND cutoff_at IS NOT NULL AND cutoff_at <= ?`,
       )
       .bind(now)
-      .all<{ id: string; author_id: string; lab_id: string }>()
+      .all<{ id: string }>()
 
-    for (const p of expiredOffers.results ?? []) {
-      await db.prepare("UPDATE posts SET status = 'closed', closed_at = ? WHERE id = ?")
-        .bind(now, p.id)
-        .run()
-      await this.env.NOTIFY_QUEUE.send({
+    let offersClosed = 0
+    for (const p of dueOffers.results ?? []) {
+      const job: NotificationJob = {
         type: 'notification',
         kind: 'offer_cutoff',
         postId: p.id,
-      })
+        outboxId: outboxIdFor('offer_cutoff', p.id),
+      }
+      const results = await db.batch([
+        db
+          .prepare("UPDATE posts SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'open'")
+          .bind(now, p.id),
+        buildConditionalOutboxInsert(db, job, 'closed'),
+      ])
+      if ((results[0]?.meta?.changes ?? 0) > 0) offersClosed++
     }
 
     // Requests still unclaimed at their deadline -> persist the terminal
-    // state 'expired' (0004 migration) so DB status matches what the read
+    // state 'expired' (0005 migration) so DB status matches what the read
     // layer displays, and notify the author exactly once per transition.
-    // The conditional UPDATE is the single authority: if /claim won the
-    // race first (status='claimed'), this sees changes=0 and neither
-    // overwrites the claim nor sends an unclaimed notice.
+    // Same pattern as above: the conditional UPDATE is the single authority
+    // (if /claim won the race this sees changes=0), and the outbox row is
+    // written in the same transaction, never after it.
     const unclaimed = await db
       .prepare(
-        `SELECT id, author_id FROM posts
+        `SELECT id FROM posts
          WHERE kind = 'request' AND status = 'open' AND cutoff_at IS NOT NULL AND cutoff_at <= ?`,
       )
       .bind(now)
-      .all<{ id: string; author_id: string }>()
+      .all<{ id: string }>()
 
     let requestsExpired = 0
     for (const p of unclaimed.results ?? []) {
-      const won = await db
-        .prepare("UPDATE posts SET status = 'expired', closed_at = ? WHERE id = ? AND status = 'open'")
-        .bind(now, p.id)
-        .run()
-      if ((won.meta?.changes ?? 0) === 0) continue // claim won the race
-      requestsExpired++
-      await this.env.NOTIFY_QUEUE.send({
+      const job: NotificationJob = {
         type: 'notification',
         kind: 'request_unclaimed',
         postId: p.id,
-      })
+        outboxId: outboxIdFor('request_unclaimed', p.id),
+      }
+      const results = await db.batch([
+        db
+          .prepare("UPDATE posts SET status = 'expired', closed_at = ? WHERE id = ? AND status = 'open'")
+          .bind(now, p.id),
+        buildConditionalOutboxInsert(db, job, 'expired'),
+      ])
+      if ((results[0]?.meta?.changes ?? 0) > 0) requestsExpired++
     }
 
-    // Schedule the next future cutoff, if any.
+    // Retry anything due (never-enqueued rows, or rows whose queue cycle
+    // AND backoff window have passed). Dead rows are terminal and never
+    // re-sent here or by any later alarm.
+    const outbox = await drainOutbox(db, this.env.NOTIFY_QUEUE)
+
+    // Next wake: the next future cutoff, or the earliest scheduled outbox
+    // retry (rows awaiting backoff carry next_attempt_at; rows that may be
+    // re-enqueued once their queue cycle elapsed get a bounded probe).
+    // Dead rows contribute nothing.
     const next = await db
       .prepare(
-        `SELECT MIN(cutoff_at) AS t FROM posts
-         WHERE status = 'open' AND cutoff_at IS NOT NULL AND cutoff_at > ?`,
+        `SELECT MIN(t) AS t FROM (
+           SELECT MIN(cutoff_at) AS t FROM posts
+            WHERE status = 'open' AND cutoff_at IS NOT NULL AND cutoff_at > ?
+           UNION ALL
+           SELECT MIN(
+             CASE WHEN next_attempt_at IS NOT NULL THEN next_attempt_at
+                  ELSE MAX(COALESCE(enqueued_at, 0) + 1800000, created_at)
+             END) AS t
+             FROM notify_outbox
+            WHERE delivered_at IS NULL AND dead_at IS NULL
+         )`,
       )
       .bind(now)
       .first<{ t: number | null }>()
 
-    if (next?.t) {
-      await this.ctx.storage.put('nextWake', next.t)
-      this.ctx.storage.setAlarm(next.t)
+    const wake = next?.t != null && next.t > now ? next.t : null
+    if (wake != null) {
+      await this.ctx.storage.put('nextWake', wake)
+      this.ctx.storage.setAlarm(wake)
     } else {
       await this.ctx.storage.delete('nextWake')
     }
 
-    return {
-      offersClosed: (expiredOffers.results ?? []).length,
-      requestsExpired,
-    }
+    return { offersClosed, requestsExpired, outbox }
   }
 }

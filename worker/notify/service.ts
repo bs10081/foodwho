@@ -1,13 +1,56 @@
 import type { NotificationKind } from './templates.ts'
 import { renderNotification } from './templates.ts'
-import { sendMail } from '../email/send.ts'
+import { EmailNotConfiguredError, sendMail, type MailInput } from '../email/send.ts'
 
 /**
  * Materializes an in-app notification row (dedupe-protected) for each
  * recipient and emails them when their preference allows it. Safe to call
- * more than once (at-least-once alarms): duplicates are ignored via
- * notifications.dedupe_key.
+ * more than once (at-least-once alarms, Queue retries, and outbox
+ * resubmits): in-app rows are ignored via notifications.dedupe_key and
+ * already-mailed events via notifications.email_sent_at.
+ *
+ * Email failure semantics (correction round B3):
+ * - transient send failures (SMTP down, network) THROW, so the Queue
+ *   consumer retries the whole job; the idempotence above means a retry
+ *   never re-creates rows or re-sends already-sent mail,
+ * - "SMTP not configured" is a permanent configuration state: it is
+ *   classified, counted and logged but does NOT throw — the consumer must
+ *   not retry forever on a config error. In-app notifications still exist;
+ *   NOTE: emails for events that occurred while SMTP was unconfigured are
+ *   permanently skipped (no back-fill after configuring SMTP later),
+ * - once an admin configures SMTP, new events mail again.
+ * In-app notification rows are always committed before any email attempt, so
+ * a mailing failure can never lose the in-site notification itself.
+ *
+ * Concurrency (correction round 2): before dialing SMTP the worker must
+ * win a conditional claim (email_claim_token + email_claimed_at lease) on
+ * the notifications row, so two concurrent consumers — e.g. a Queue retry
+ * and an outbox resubmit overlapping — never send the same email twice at
+ * the same time. Success/failure updates are conditional on the claim
+ * token; an abandoned or crashed claim expires after EMAIL_CLAIM_TTL_MS.
+ * Losing a claim to another worker is NOT completion: the result carries
+ * claimsBusy so the consumer must NOT ack-and-stamp-delivered — it retries
+ * with delay instead, otherwise a later failure of the current holder
+ * would permanently lose the email. A row whose email_sent_at is already
+ * set IS complete and may be acked.
+ * Exactly-once mail CANNOT be promised: SMTP has no provider-side
+ * idempotency, and a crash between a successful send and recording
+ * email_sent_at leaves a window where a later attempt may resend. The
+ * honest guarantee is: never concurrent, and duplicates only in that
+ * crash window.
  */
+
+export const EMAIL_CLAIM_TTL_MS = 10 * 60_000
+
+/**
+ * Thrown by the Queue consumer (worker/index.ts) when processNotification
+ * reports claimBusy: some recipient emails are being handled by another
+ * worker right now, so this job has NOT finished. Retrying keeps the
+ * attempt inside the Queue retry policy and the bounded outbox budget;
+ * the outbox row stays undelivered until the email really completes.
+ */
+export class ClaimBusyError extends Error {}
+
 export async function processNotification(
   env: Env,
   event: {
@@ -17,13 +60,19 @@ export async function processNotification(
     itemText?: string
     dedupeSuffix?: string
   },
-): Promise<{ created: number }> {
+  deps?: { sendMailFn?: (env: Env, mail: MailInput) => Promise<void> },
+): Promise<{
+  created: number
+  emailsSent: number
+  emailsNotConfigured: number
+  claimsBusy: number
+}> {
   const post = await env.DB.prepare(
     'SELECT id, kind, author_id, body FROM posts WHERE id = ?',
   )
     .bind(event.postId)
     .first<{ id: string; kind: string; author_id: string; body: string }>()
-  if (!post) return { created: 0 }
+  if (!post) return { created: 0, emailsSent: 0, emailsNotConfigured: 0, claimsBusy: 0 }
 
   type Recipient = { userId: string; vars: Record<string, string | number> }
   const preview = post.body.slice(0, 60)
@@ -59,6 +108,10 @@ export async function processNotification(
   }
 
   let created = 0
+  let emailsSent = 0
+  let emailsNotConfigured = 0
+  let claimsBusy = 0
+  const mail = deps?.sendMailFn ?? sendMail
   for (const r of recipients) {
     const dedupe =
       `${event.kind}:${post.id}:${r.userId}` +
@@ -96,20 +149,80 @@ export async function processNotification(
       .first<{ id: string; email_sent_at: number | null; created_at: number }>()
     if (!row || row.email_sent_at != null) continue
 
+    // Conditional claim (lease). Only the winner may dial SMTP; an expired
+    // lease from a crashed worker becomes claimable again.
+    const claimToken = crypto.randomUUID()
+    const claimNow = Date.now()
+    const claim = await env.DB.prepare(
+      `UPDATE notifications
+       SET email_claim_token = ?, email_claimed_at = ?
+       WHERE id = ? AND email_sent_at IS NULL
+         AND (email_claim_token IS NULL OR email_claimed_at IS NULL
+              OR email_claimed_at < ?)`,
+    )
+      .bind(claimToken, claimNow, row.id, claimNow - EMAIL_CLAIM_TTL_MS)
+      .run()
+    if ((claim.meta?.changes ?? 0) === 0) {
+      // Lost the claim race. Distinguish the two cases (B-R2):
+      // - the holder already finished the email -> this row IS complete,
+      //   the consumer may ack and stamp the outbox delivered;
+      // - the holder still holds an unexpired lease -> NOT complete.
+      //   Count it as busy so the consumer retries instead of acking:
+      //   if the holder later fails, the email must still be recoverable.
+      const now = await env.DB
+        .prepare('SELECT email_sent_at FROM notifications WHERE id = ?')
+        .bind(row.id)
+        .first<{ email_sent_at: number | null }>()
+      if (now?.email_sent_at == null) claimsBusy++
+      continue
+    }
+
     const { subject, body } = renderNotification(user.lang ?? 'zh-TW', event.kind, r.vars)
     try {
-      await sendMail(env, {
+      await mail(env, {
         to: user.email,
         subject: `🍱 ${subject}`,
         text: [body, '', `— Foodwho · post ${post.id}`].join('\n'),
       })
-      await env.DB.prepare('UPDATE notifications SET email_sent_at = ? WHERE id = ?')
-        .bind(Date.now(), row.id)
+      await env.DB.prepare(
+        `UPDATE notifications
+         SET email_sent_at = ?, email_claim_token = NULL, email_claimed_at = NULL
+         WHERE id = ? AND email_claim_token = ?`,
+      )
+        .bind(Date.now(), row.id, claimToken)
         .run()
+      emailsSent++
     } catch (err) {
-      console.error('[notify] email failed', event.kind, String(err))
+      if (err instanceof EmailNotConfiguredError) {
+        // Permanent configuration state — classified and observable, but it
+        // must NOT trigger endless queue retries. Release the claim; the
+        // email for this event stays skipped (documented behaviour).
+        emailsNotConfigured++
+        console.warn(
+          '[notify:email-not-configured]',
+          JSON.stringify({ kind: event.kind, postId: post.id }),
+        )
+        await env.DB.prepare(
+          'UPDATE notifications SET email_claim_token = NULL, email_claimed_at = NULL WHERE id = ? AND email_claim_token = ?',
+        )
+          .bind(row.id, claimToken)
+          .run()
+        continue
+      }
+      // Transient send failure — release the claim so the Queue retry can
+      // claim again immediately, then propagate so the consumer retries the
+      // job. In-app rows and already-sent mail are guarded by dedupe_key,
+      // email_sent_at and the claim, so the retry sends nothing twice
+      // concurrently.
+      console.error('[notify:email-failed-retrying]', event.kind, String(err))
+      await env.DB.prepare(
+        'UPDATE notifications SET email_claim_token = NULL, email_claimed_at = NULL WHERE id = ? AND email_claim_token = ?',
+      )
+        .bind(row.id, claimToken)
+        .run()
+      throw err
     }
   }
 
-  return { created }
+  return { created, emailsSent, emailsNotConfigured, claimsBusy }
 }

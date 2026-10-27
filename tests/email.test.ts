@@ -90,7 +90,10 @@ describe('email: 發信未設定時必須明確失敗（決議 C，不得靜默�
     warn.mockRestore()
   })
 
-  it('queue 消費者對 magic_link 任務走 retry 而不是 ack（不靜默成功）', async () => {
+  it('queue 消費者對未設定 SMTP 的 magic_link 任務：明確分類後 ack（不無限重試）', async () => {
+    // B3（2026-10-27 修正輪）：未設定 SMTP 是永久性設定錯誤。舊行為是
+    // retry 到永遠；新行為是分類 log（[queue:email-not-configured]）後 ack，
+    // 可觀測但不燒重试预算。暂时性故障仍走 retry（見 tests/outbox.test.ts）。
     await ensureSmtpUnset()
     let acked = 0
     let retried = 0
@@ -112,20 +115,22 @@ describe('email: 發信未設定時必須明確失敗（決議 C，不得靜默�
       ackAll: () => {},
       retryAll: () => {},
     } as unknown as MessageBatch<unknown>
-    // worker/index.ts:17 的 queue 簽章只有 (batch, env) 兩參數。
+    // worker/index.ts 的 queue 簽章只有 (batch, env) 兩參數。
     const warn = vi.spyOn(console, 'warn')
     const error = vi.spyOn(console, 'error')
     await worker.queue(batch, env)
-    // queue 路徑（worker/index.ts:28 的 console.error ＋ sendMail 的 warn）皆不得帶出 token。
     const printed = [...warn.mock.calls, ...error.mock.calls]
       .map((args) => args.map(String).join(' '))
       .join('\n')
+    // token 不得進入任何 log。
     expect(printed.includes(TOKEN)).toBe(false)
     expect(printed.includes(MAGIC_URL)).toBe(false)
+    // 必須出現明確分類標記，且任務被 ack 而不是無限 retry。
+    expect(printed).toContain('[queue:email-not-configured]')
     warn.mockRestore()
     error.mockRestore()
-    expect(retried).toBe(1)
-    expect(acked).toBe(0)
+    expect(acked).toBe(1)
+    expect(retried).toBe(0)
   })
 })
 

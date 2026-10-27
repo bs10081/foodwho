@@ -4,6 +4,13 @@ import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { requireUser, type AppUser } from '../auth/session.ts'
 import { translatePost } from '../ai/translate.ts'
+import { mapsUrlForPlace } from '../ai/mapslink.ts'
+import {
+  buildOutboxInsert,
+  outboxIdFor,
+  sendOutboxJob,
+  type NotificationJob,
+} from '../notify/outbox.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
@@ -73,6 +80,15 @@ async function assertRateLimit(env: Env, user: AppUser) {
 
 export const posts = new Hono<AppEnv>()
 
+/** Feed/order-sheet helper: Google Maps link derived from the place ID we
+ *  are allowed to keep (plus our own store name). Stores without a place
+ *  ID (the manual path) simply have no link. */
+function mapsUrlForStore(p: Record<string, unknown>): string | null {
+  const pid = p.store_place_id
+  if (typeof pid !== 'string' || pid.length === 0) return null
+  return mapsUrlForPlace(pid, typeof p.store_name === 'string' ? p.store_name : '')
+}
+
 posts.use('*', requireUser)
 
 posts.get('/feed', async (c) => {
@@ -88,8 +104,7 @@ posts.get('/feed', async (c) => {
   const res = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
        s.canonical_name AS store_name,
-       json_extract(s.map_meta_json, '$.googleMapsUri') AS store_maps_uri,
-       json_extract(s.map_meta_json, '$.businessStatus') AS store_business_status,
+       s.place_id AS store_place_id,
        tr.body_translated AS body_translated,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'join') AS join_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
@@ -106,6 +121,11 @@ posts.get('/feed', async (c) => {
   const now = Date.now()
   const items = (res.results ?? []).map((p) => ({
     ...p,
+    // Maps links are derived at display time from the place ID we are
+    // allowed to keep plus our own store name; legacy display JSON in
+    // map_meta / map_meta_json is no longer rendered (B4) and its stored
+    // values remain untouched pending an approved cleanup.
+    store_maps_uri: mapsUrlForStore(p),
     status: effectiveStatus(p as never, now),
   }))
   return c.json({ posts: items })
@@ -224,7 +244,7 @@ posts.get('/:id/order-sheet', async (c) => {
   const post = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
        s.canonical_name AS store_name,
-       json_extract(s.map_meta_json, '$.googleMapsUri') AS store_maps_uri
+       s.place_id AS store_place_id
      FROM posts p JOIN user u ON u.id = p.author_id
      LEFT JOIN stores s ON s.id = p.store_id
      WHERE p.id = ?1`,
@@ -237,7 +257,7 @@ posts.get('/:id/order-sheet', async (c) => {
       cutoff_at: number | null
       author_name: string
       store_name: string | null
-      store_maps_uri: string | null
+      store_place_id: string | null
     }>()
   if (!post) return c.json({ error: 'not_found' }, 404)
   if (post.kind !== 'offer') return c.json({ error: 'not_an_offer' }, 409)
@@ -315,7 +335,7 @@ posts.get('/:id/order-sheet', async (c) => {
   return c.json({
     post_id: post.id,
     store_name: post.store_name ?? null,
-    store_maps_uri: post.store_maps_uri ?? null,
+    store_maps_uri: mapsUrlForStore({ store_place_id: post.store_place_id, store_name: post.store_name }),
     status: effectiveStatus(post, Date.now()),
     generated_at: Date.now(),
     lines: ordered,
@@ -336,12 +356,27 @@ posts.post('/:id/join', async (c) => {
   const parsed = joinSchema.safeParse(await c.req.json().catch(() => ({})))
   if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
 
-  await c.env.DB.prepare(
-    `INSERT INTO responses (id, post_id, user_id, kind, item_text, qty, note, price_est, created_at)
-     VALUES (?, ?, ?, 'join', ?, ?, ?, ?, ?)
-     ON CONFLICT (post_id, user_id, kind) DO UPDATE SET item_text = excluded.item_text, qty = excluded.qty, note = excluded.note, price_est = excluded.price_est`,
-  )
-    .bind(
+  // The join row and its notification outbox row are written in ONE batch:
+  // if the queue send later fails, the job is still durable and the
+  // FeedChannel drain (or the next join's wakeSoon) retries it. The
+  // deterministic outbox id equals the notification dedupe shape, so a
+  // retried send never double-notifies.
+  const outboxId = outboxIdFor('join_notify', post.id, user.id)
+  const job: NotificationJob = {
+    type: 'notification',
+    kind: 'join_notify',
+    postId: post.id,
+    actorName: user.name,
+    itemText: parsed.data.itemText ?? undefined,
+    dedupeSuffix: user.id,
+    outboxId,
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO responses (id, post_id, user_id, kind, item_text, qty, note, price_est, created_at)
+       VALUES (?, ?, ?, 'join', ?, ?, ?, ?, ?)
+       ON CONFLICT (post_id, user_id, kind) DO UPDATE SET item_text = excluded.item_text, qty = excluded.qty, note = excluded.note, price_est = excluded.price_est`,
+    ).bind(
       crypto.randomUUID(),
       post.id,
       user.id,
@@ -350,22 +385,25 @@ posts.post('/:id/join', async (c) => {
       parsed.data.note ?? null,
       parsed.data.priceEst ?? null,
       Date.now(),
-    )
-    .run()
-  // Join notifications go through NOTIFY_QUEUE: the consumer retries on
-  // failure (waitUntil had no retry), and duplicates are deduped by
-  // notifications.dedupe_key (kind:post:recipient:joiner), so a retried
-  // queue delivery never double-notifies. waitUntil keeps the send itself
-  // (and its errors) inside the request lifecycle without blocking it.
+    ),
+    buildOutboxInsert(c.env.DB, job),
+  ])
+  // Best-effort immediate enqueue for low latency; failures are observable
+  // (count + last_error on the outbox row) and recoverable (bounded,
+  // backed-off drain retries), which the old silent waitUntil(send) was not.
   c.executionCtx.waitUntil(
-    c.env.NOTIFY_QUEUE.send({
-      type: 'notification',
-      kind: 'join_notify',
-      postId: post.id,
-      actorName: user.name,
-      itemText: parsed.data.itemText ?? undefined,
-      dedupeSuffix: user.id,
-    }),
+    (async () => {
+      const outcome = await sendOutboxJob(c.env.DB, c.env.NOTIFY_QUEUE, job)
+      if (outcome === 'retry') {
+        console.error('[join] queue send failed; outbox drain will retry', job.outboxId)
+        const stub = c.env.FEED_CHANNELS.get(c.env.FEED_CHANNELS.idFromName(post.lab_id))
+        await stub.wakeSoon().catch((err: unknown) =>
+          console.error('[join] wakeSoon failed', String(err)),
+        )
+      } else if (outcome === 'dead') {
+        console.error('[join] outbox job is dead (in-app notification still exists)', job.outboxId)
+      }
+    })(),
   )
   return c.json({ ok: true })
 })
@@ -490,6 +528,7 @@ async function loadPost(c: { env: Env }, id: string | undefined) {
     .first<{
       id: string
       kind: 'request' | 'offer'
+      lab_id: string
       author_id: string
       status: string
       cutoff_at: number | null
