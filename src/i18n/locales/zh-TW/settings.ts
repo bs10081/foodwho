@@ -31,5 +31,7 @@ export default {
     testOk: '測試信已寄至 {{email}}。',
     testFail: '寄送失敗：{{error}}',
     notConfigured: '尚未設定 SMTP。',
+    transportNote:
+      '目前僅支援 Resend：Host 必須是 smtp.resend.com，密碼欄填 Resend API key（https://api.resend.com）。Port／隱式 TLS／使用者為保留欄位，此路徑不使用；其他 Host 會明確報錯。',
   },
 } as const

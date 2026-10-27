@@ -1,7 +1,15 @@
 import { app } from './app.ts'
 import { FeedChannel } from './durable-objects/feed-channel.ts'
-import { EmailNotConfiguredError, runEmailJob } from './email/send.ts'
-import { markOutboxDelivered, type NotificationJob } from './notify/outbox.ts'
+import {
+  EmailNotConfiguredError,
+  EmailPermanentError,
+  runEmailJob,
+} from './email/send.ts'
+import {
+  markOutboxDelivered,
+  markOutboxDead,
+  type NotificationJob,
+} from './notify/outbox.ts'
 import { ClaimBusyError, processNotification } from './notify/service.ts'
 
 export { FeedChannel }
@@ -49,6 +57,22 @@ export default {
           // unconfigured SMTP must not loop through the retry policy
           // forever. Transient send failures throw elsewhere and retry.
           console.error('[queue:email-not-configured] acked, not retried', job?.type)
+          message.ack()
+        } else if (err instanceof EmailPermanentError) {
+          // Configured-but-invalid provider state (bad key, unverified
+          // domain, unsupported host): retrying the SAME request cannot
+          // help. Stop here with an observable reason — NOT delivered, and
+          // NOT a success. For notification jobs the outbox row moves to
+          // the dead terminal state (drain/alarm never re-send it); for a
+          // magic_link job (no outbox row) the clear failure log IS the
+          // record — the sign-in attempt did not get its email.
+          console.error(
+            '[queue:email-permanent] not retried, not delivered',
+            JSON.stringify({ type: job?.type, reason: err.reason }),
+          )
+          if (job?.type !== 'magic_link') {
+            await markOutboxDead(env.DB, (job as NotificationJob).outboxId, err.reason)
+          }
           message.ack()
         } else if (err instanceof ClaimBusyError) {
           // Claim held elsewhere: retry with a delay (the holder usually

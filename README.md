@@ -9,7 +9,7 @@ Stack: React + Vite + `@cloudflare/vite-plugin`（SPA = Static Assets）· 單�
 - **第一次登入**（尚未設定 SMTP 前）：
   `curl "https://foodwho.bs10081.workers.dev/api/_bootstrap/magic-link?email=you@example.edu&key=$(cut -d= -f2 .bootstrap-prod-secret)"`
   → 開網址即登入。設定好 SMTP 後，一般使用者直接從 /login 收連結信。
-- **設定 SMTP**：登入後開 /settings（**fail-closed**：`ADMIN_EMAILS` 未設定＝沒有人是 admin，管理功能不可用；設定逗號分隔名單後只有名單内的人可用）。Host/Port/username/From 存 D1，密碼以 AES-GCM 加密（金鑰＝secret `SMTP_ENC_KEY`），有連通性測試按鈕。
+- **設定寄信**：登入後開 /settings（**fail-closed**：`ADMIN_EMAILS` 未設定＝沒有人是 admin，管理功能不可用；設定逗號分隔名單後只有名單内的人可用）。**目前仅支援 Resend（HTTPS API，非泛用 SMTP）**：Host 填 `smtp.resend.com`，密碼欄＝Resend API key（以 AES-GCM 加密存 D1，金鑰＝secret `SMTP_ENC_KEY`）；port／隱式 TLS／username 為保留欄位，此路徑不使用；其他 Host 會明確報錯。有連通性測試按鈕。
 - **加 Google Maps enrichment**（選配）：`wrangler secret put GOOGLE_MAPS_API_KEY`。沒設定时店名擷取照常，只是沒有地圖卡。
 - **改代買提醒時間**：feed 發文表單的截止時間就是 DO alarm 的觸發時間（cutoff 到 → 自動結單＋通知所有 +1 與作者；request 到時間無人認領 → 通知作者）。
 - 部署：`npm run deploy`；遠端遷移：`npm run db:apply:remote`；線上日誌：`wrangler tail`。

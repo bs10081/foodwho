@@ -600,13 +600,33 @@ describe('consumer completion + B3 email semantics', () => {
     await env.DB.prepare('UPDATE user SET notifyEmail = 1').run()
   })
 
-  it('transient SMTP failure propagates so the queue retries (in-app row already exists)', async () => {
-    // seeded SMTP test config uses smtp.test.invalid -> a real transient
-    // connection failure, no mocks needed for this direction.
+  it('transient provider failure propagates so the queue retries (in-app row already exists)', async () => {
+    // A′ (Resend HTTPS path): a transient failure is a network/timeout
+    // error to api.resend.com. We seed a Resend config (password encrypted
+    // with the real SMTP_ENC_KEY, fake key value) and stub fetch to fail —
+    // no real email is involved.
+    const { encryptSecret } = await import('../worker/email/config.ts')
+    const encKey = env.SMTP_ENC_KEY as string
+    const enc = await encryptSecret('re_test_fake_key_not_real', await (async () => {
+      const key = await crypto.subtle.importKey(
+        'raw',
+        Uint8Array.from(atob(encKey), (ch) => ch.charCodeAt(0)),
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt'],
+      )
+      return key
+    })())
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO app_config (key,value) VALUES ('smtp.host','smtp.resend.com') ON CONFLICT(key) DO UPDATE SET value='smtp.resend.com'"),
+      env.DB.prepare("INSERT INTO app_config (key,value) VALUES ('smtp.password',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(enc),
+    ])
+    vi.stubGlobal('fetch', () => Promise.reject(new Error('simulated network failure')))
     const postId = await createPostBackdated('B3 失敗重試的測試需求')
-    await expect(
-      processNotification(env, { kind: 'request_unclaimed', postId }),
-    ).rejects.toThrow()
+    try {
+      await expect(
+        processNotification(env, { kind: 'request_unclaimed', postId }),
+      ).rejects.toThrow()
 
     // the in-app notification row IS there (site notification never lost)...
     const note = await env.DB
@@ -641,12 +661,17 @@ describe('consumer completion + B3 email semantics', () => {
     errSpy.mockRestore()
     expect(retried).toBe(1) // B3: a swallowed error used to ack instead
     expect(acked).toBe(0)
-    // the outbox job must NOT be marked delivered on failure either
+    // the outbox job must NOT be marked delivered (nor dead) on a
+    // transient failure - it stays recoverable for the retry path.
     const obRow = await env.DB
-      .prepare('SELECT delivered_at FROM notify_outbox WHERE id = ?')
+      .prepare('SELECT delivered_at, dead_at FROM notify_outbox WHERE id = ?')
       .bind('b3:test')
-      .first<{ delivered_at: number | null }>()
+      .first<{ delivered_at: number | null; dead_at: number | null }>()
     expect(obRow).toBeNull() // never stamped
+    } finally {
+      vi.unstubAllGlobals()
+      await seedSmtpTestConfig(env)
+    }
   })
 
   it('fail -> retry succeeds -> redelivery does NOT resend the email', async () => {

@@ -7,7 +7,7 @@
 export type SmtpConfig = {
   host: string
   port: number
-  secure: boolean // implicit TLS (465). For 587/25 nodemailer will use STARTTLS.
+  secure: boolean // retained admin field; unused on the Resend HTTPS path (see send.ts)
   username: string
   from: string
   password?: string

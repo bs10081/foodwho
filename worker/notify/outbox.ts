@@ -270,3 +270,22 @@ export async function markOutboxDelivered(db: D1Database, outboxId?: string): Pr
     .bind(Date.now(), outboxId)
     .run()
 }
+
+/**
+ * Consumer-side terminal stamp for PERMANENT failures (bad key, unverified
+ * domain, unsupported host): the row becomes dead with a safe reason
+ * instead of burning the retry budget on a request that can never succeed.
+ * NOT delivered — the email was never accepted by the provider. Conditional
+ * on dead_at IS NULL so a concurrent writer cannot double-terminal it.
+ */
+export async function markOutboxDead(db: D1Database, outboxId: string | undefined, reason: string): Promise<void> {
+  if (!outboxId) return
+  await db
+    .prepare(
+      `UPDATE notify_outbox
+       SET dead_at = ?, last_error = ?, next_attempt_at = NULL
+       WHERE id = ? AND dead_at IS NULL AND delivered_at IS NULL`,
+    )
+    .bind(Date.now(), reason.slice(0, 200), outboxId)
+    .run()
+}

@@ -1,6 +1,40 @@
-import { createTransport } from 'nodemailer'
-import { connect } from 'cloudflare:sockets'
-import { loadSmtpConfig } from './config.ts'
+/**
+ * Outbound email transport (A′, 2026-10-27 production activation).
+ *
+ * Why not SMTP: workerd's node:net path fails against CNAME-chained SMTP
+ * hosts ("Invalid IP address: <cname target>" — observed live against
+ * smtp.resend.com), and nodemailer is fundamentally incompatible with
+ * cloudflare:sockets ("this._socket.on is not a function" — observed live).
+ * Both attempts exhausted the first three production sends. The supported
+ * path is therefore the provider's HTTPS API via native fetch, which never
+ * touches node:net/sockets. nodemailer is kept in package.json but unused.
+ *
+ * Scope (PM/Consultant decision): ONLY Resend. smtp.host must be exactly
+ * `smtp.resend.com`; any other configured host fails explicitly with
+ * EmailTransportUnsupportedError (never a silent success). smtp.port /
+ * smtp.secure / smtp.username are retained in the admin config but unused
+ * on this path. The decrypted smtp.password value IS the Resend API key
+ * (Resend's SMTP password is the API key), used here as the Bearer token.
+ *
+ * Failure taxonomy (must line up with the queue/outbox semantics):
+ * - transient (queue retries): HTTP 429 / 5xx / network / timeout,
+ *   409 concurrent_idempotent_requests, and 2xx-without-id (the provider
+ *   likely accepted; resending risks a duplicate more than stopping does,
+ *   but we never claim accepted without an id),
+ * - permanent (stop retrying): 401/403 (key missing/invalid), 400/422
+ *   (invalid payload/domain), 409 invalid_idempotent_request, and a
+ *   configured-but-undecryptable/missing API key. Logged with status +
+ *   provider error NAME ONLY — never the response body, which can carry
+ *   addresses or other sensitive content.
+ *
+ * Provider idempotency (Resend docs "Idempotency Keys"): an Idempotency-Key
+ * header is deduplicated for 24h; a replay returns the ORIGINAL response
+ * without sending again. We derive stable keys (notification row id /
+ * magic-link token), which closes most of the old "sent but crashed before
+ * recording" duplicate window. Exactly-once still cannot be promised:
+ * retries after the 24h window, or a crash between provider-accept and our
+ * bookkeeping outside the same key, can resend.
+ */
 
 export type EmailJob = { type: 'magic_link'; to: string; url: string }
 
@@ -9,13 +43,13 @@ export type MailInput = {
   subject: string
   text: string
   html?: string
+  /** Stable per logical email; reused across retries so Resend dedupes. */
+  idempotencyKey?: string
 }
 
-/**
- * Raised when an email is asked for but SMTP has not been configured.
- * Decision C (2026-10-26): no silent success — callers and the queue must
- * see an explicit, debuggable failure until smtp.* is set in app_config.
- */
+/** Raised when an email is asked for but SMTP has not been configured.
+ *  Decision C (2026-10-26): no silent success — callers and the queue must
+ *  see an explicit, debuggable failure until smtp.* is set in app_config. */
 export class EmailNotConfiguredError extends Error {
   constructor() {
     super(
@@ -24,6 +58,42 @@ export class EmailNotConfiguredError extends Error {
         '開通前可用 GET /api/_bootstrap/magic-link 取登入連結。',
     )
     this.name = 'EmailNotConfiguredError'
+  }
+}
+
+/**
+ * Permanent (non-retryable) send failure: the request is well-formed but the
+ * provider configuration/credentials/domain are wrong, or the transport for
+ * this host is not supported on Workers. Carries ONLY safe details (status,
+ * provider error name) — never the provider response body.
+ */
+export class EmailPermanentError extends Error {
+  readonly reason: string
+  constructor(reason: string) {
+    super(`email_permanent_failure: ${reason}`)
+    this.name = 'EmailPermanentError'
+    this.reason = reason
+  }
+}
+
+/** Configured host that this Workers transport cannot serve. Permanent. */
+export class EmailTransportUnsupportedError extends EmailPermanentError {
+  constructor(host: string) {
+    super(
+      `smtp_transport_unsupported_on_workers: host "${host}" — ` +
+        '目前僅支援 smtp.resend.com（Resend HTTPS API）。',
+    )
+    this.name = 'EmailTransportUnsupportedError'
+  }
+}
+
+/** Transient send failure (429/5xx/network/timeout) — safe to log & retry. */
+export class EmailTransientError extends Error {
+  readonly reason: string
+  constructor(reason: string) {
+    super(`email_send_failed_transient: ${reason}`)
+    this.name = 'EmailTransientError'
+    this.reason = reason
   }
 }
 
@@ -38,56 +108,124 @@ export function redactUrlToken(url: string): string {
   }
 }
 
+/** Stable idempotency key for a magic-link email: the same verify URL token
+ *  is reused across queue retries of the same job, so a replayed request is
+ *  deduplicated by Resend instead of sending a second email. */
+export function magicLinkIdempotencyKey(url: string): string | undefined {
+  try {
+    const token = new URL(url).searchParams.get('token')
+    return token ? `magic-link/${token}` : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const RESEND_HOST = 'smtp.resend.com'
+const RESEND_API_URL = 'https://api.resend.com/emails'
+const RESEND_TIMEOUT_MS = 15_000
+
+// Load lazily so this module has no import cycle pressure and tests can
+// configure app_config rows directly.
+async function loadSmtpConfigLazy(env: Env) {
+  const { loadSmtpConfig } = await import('./config.ts')
+  return loadSmtpConfig(env)
+}
+
 export async function sendMail(env: Env, mail: MailInput): Promise<void> {
-  const cfg = await loadSmtpConfig(env)
+  const cfg = await loadSmtpConfigLazy(env)
   if (!cfg) {
-    // No SMTP -> fail loudly (queue will retry, API returns 502).
+    // No SMTP -> fail loudly (queue will retry, API returns 503 upstream).
     // Log routing metadata ONLY: the body/URL of a magic-link mail
     // carries the sign-in token, which must never reach logs.
     console.warn('[email:not-configured]', JSON.stringify({ to: mail.to, subject: mail.subject }))
     throw new EmailNotConfiguredError()
   }
-
-  // Workers' node:net compat path fails against CNAME-chained SMTP hosts
-  // (workerd: "Invalid IP address: <cname target>") — observed live against
-  // smtp.resend.com on 2026-10-27. Open the socket through cloudflare:sockets
-  // (which resolves hostnames correctly) and hand nodemailer the ALREADY
-  // CONNECTED, ALREADY TLS-SECURED socket: the `connection` + `secured`
-  // options skip nodemailer's own DNS/TLS steps entirely (the `socket`
-  // option would re-resolve `host` → 'localhost' → EDNS ENOTFOUND, also
-  // observed live). Consequence: implicit TLS (secure=true, e.g. 465) is
-  // the supported path here; STARTTLS would need socket.startTls() and is
-  // rejected explicitly rather than half-supported.
-  if (!cfg.secure) {
-    throw new Error('smtp_config_unsupported: this transport only supports implicit TLS (secure=true), e.g. port 465')
+  if (cfg.host.trim().toLowerCase() !== RESEND_HOST) {
+    // Explicit, permanent, observable: never pretend success for a host we
+    // cannot serve from Workers.
+    console.error('[email:transport-unsupported]', JSON.stringify({ host: cfg.host }))
+    throw new EmailTransportUnsupportedError(cfg.host)
   }
-  const sock = connect(
-    { hostname: cfg.host, port: cfg.port },
-    { secureTransport: 'on', allowHalfOpen: false },
-  )
+  if (!cfg.password) {
+    // Configured but the API key is missing or fails to decrypt with
+    // SMTP_ENC_KEY — an invalid configuration, NOT a success and NOT a
+    // silently-skipped email.
+    console.error('[email:key-unavailable]', JSON.stringify({ reason: 'missing-or-undecryptable' }))
+    throw new EmailPermanentError('api_key_missing_or_undecryptable')
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${cfg.password}`,
+    'Content-Type': 'application/json',
+    // Resend rejects requests without User-Agent (403, error 1010). The
+    // Workers runtime supplies one automatically; we set it explicitly so
+    // the contract does not depend on runtime defaults.
+    'User-Agent': 'foodwho/1.0 (cloudflare-worker)',
+  }
+  if (mail.idempotencyKey) headers['Idempotency-Key'] = mail.idempotencyKey
+
+  const body: Record<string, string> = {
+    from: cfg.from,
+    to: mail.to,
+    subject: mail.subject,
+    text: mail.text,
+  }
+  if (mail.html) body.html = mail.html
+
+  let res: Response
   try {
-    await sock.opened
-
-    const transport = createTransport({
-      connection: sock as never,
-      secured: true,
-      auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 15_000,
-    })
-
-    await transport.sendMail({
-      from: cfg.from,
-      to: mail.to,
-      subject: mail.subject,
-      text: mail.text,
-      html: mail.html,
+    res = await fetch(RESEND_API_URL, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     })
   } catch (err) {
-    await sock.close().catch(() => {})
-    throw err
+    // network error / timeout — transient by definition. Message is from
+    // fetch itself and cannot contain the response or the mail contents.
+    throw new EmailTransientError(`network_or_timeout: ${String(err).slice(0, 160)}`)
   }
+
+  if (res.ok) {
+    let id: string | undefined
+    try {
+      const json = (await res.json()) as { id?: string }
+      id = typeof json.id === 'string' && json.id.length > 0 ? json.id : undefined
+    } catch {
+      id = undefined
+    }
+    if (!id) {
+      // 2xx but no provider id: we may NOT claim provider-accepted. The send
+      // probably succeeded, so a retry is the lesser risk (idempotency key
+      // makes the replay a no-op within 24h). Treat as transient.
+      throw new EmailTransientError('provider_accepted_without_id')
+    }
+    // Provider accepted. Only the provider id is logged (safe lookup key in
+    // the Resend dashboard); never the response body.
+    console.log('[email:provider-accepted]', JSON.stringify({ id }))
+    return
+  }
+
+  // Error classification from status + provider error name ONLY.
+  let name: string | undefined
+  try {
+    const j = (await res.json()) as { name?: string }
+    name = typeof j.name === 'string' ? j.name : undefined
+  } catch {
+    name = undefined
+  }
+  const status = res.status
+  if (status === 429 || status >= 500) {
+    throw new EmailTransientError(`http_${status}${name ? `/${name}` : ''}`)
+  }
+  if (status === 409 && name === 'concurrent_idempotent_requests') {
+    // The same request is in flight — retrying later gets the original
+    // response. Transient, and safe thanks to the shared idempotency key.
+    throw new EmailTransientError('concurrent_idempotent_requests')
+  }
+  // 400 (incl. invalid_idempotency_key / invalid_idempotent_request), 401,
+  // 403, 404, 422: permanent configuration or request defects.
+  throw new EmailPermanentError(`http_${status}${name ? `/${name}` : ''}`)
 }
 
 // ---------- templates ----------
@@ -109,6 +247,7 @@ export async function sendLoginEmail(env: Env, to: string, url: string): Promise
     to,
     subject: LOGIN_SUBJECT,
     text: loginEmailText(url),
+    idempotencyKey: magicLinkIdempotencyKey(url),
   })
 }
 

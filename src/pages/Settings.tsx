@@ -100,6 +100,7 @@ function SmtpPanel() {
   return (
     <section className="rounded-lg border border-stone-200 bg-white p-5">
       <h2 className="text-base font-semibold">{t('smtp.title')}</h2>
+      <p className="mt-1 text-sm text-stone-500">{t('smtp.transportNote')}</p>
       {!smtp?.configured && (
         <p className="mt-1 text-sm text-stone-500">{t('smtp.notConfigured')}</p>
       )}

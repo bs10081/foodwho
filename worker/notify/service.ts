@@ -1,6 +1,11 @@
 import type { NotificationKind } from './templates.ts'
 import { renderNotification } from './templates.ts'
-import { EmailNotConfiguredError, sendMail, type MailInput } from '../email/send.ts'
+import {
+  EmailNotConfiguredError,
+  EmailPermanentError,
+  sendMail,
+  type MailInput,
+} from '../email/send.ts'
 
 /**
  * Materializes an in-app notification row (dedupe-protected) for each
@@ -111,6 +116,7 @@ export async function processNotification(
   let emailsSent = 0
   let emailsNotConfigured = 0
   let claimsBusy = 0
+  let permanentFailure: EmailPermanentError | undefined
   const mail = deps?.sendMailFn ?? sendMail
   for (const r of recipients) {
     const dedupe =
@@ -183,6 +189,11 @@ export async function processNotification(
         to: user.email,
         subject: `🍱 ${subject}`,
         text: [body, '', `— Foodwho · post ${post.id}`].join('\n'),
+        // Stable provider idempotency key: the notifications row id is fixed
+        // per logical email, so a queue redelivery of the same job replays
+        // the same request and Resend dedupes it (24h window) instead of
+        // sending twice.
+        idempotencyKey: `notif/${row.id}`,
       })
       await env.DB.prepare(
         `UPDATE notifications
@@ -209,6 +220,25 @@ export async function processNotification(
           .run()
         continue
       }
+      if (err instanceof EmailPermanentError) {
+        // Configured-but-invalid provider state (bad key, unverified domain,
+        // unsupported host): NOT success, NOT delivered, and retrying the
+        // same request cannot help. Release the claim, remember the FIRST
+        // safe reason, finish the loop (in-app rows are already committed
+        // for every recipient), then propagate so the consumer marks the
+        // outbox row dead with that reason instead of burning the budget.
+        permanentFailure ??= err
+        console.error(
+          '[notify:email-permanent]',
+          JSON.stringify({ kind: event.kind, postId: post.id, reason: err.reason }),
+        )
+        await env.DB.prepare(
+          'UPDATE notifications SET email_claim_token = NULL, email_claimed_at = NULL WHERE id = ? AND email_claim_token = ?',
+        )
+          .bind(row.id, claimToken)
+          .run()
+        continue
+      }
       // Transient send failure — release the claim so the Queue retry can
       // claim again immediately, then propagate so the consumer retries the
       // job. In-app rows and already-sent mail are guarded by dedupe_key,
@@ -223,6 +253,8 @@ export async function processNotification(
       throw err
     }
   }
+
+  if (permanentFailure) throw permanentFailure
 
   return { created, emailsSent, emailsNotConfigured, claimsBusy }
 }
