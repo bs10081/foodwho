@@ -1,4 +1,5 @@
 import { createTransport } from 'nodemailer'
+import { connect } from 'cloudflare:sockets'
 import { loadSmtpConfig } from './config.ts'
 
 export type EmailJob = { type: 'magic_link'; to: string; url: string }
@@ -47,24 +48,40 @@ export async function sendMail(env: Env, mail: MailInput): Promise<void> {
     throw new EmailNotConfiguredError()
   }
 
-  const transport = createTransport({
-    host: cfg.host,
-    port: cfg.port,
-    secure: cfg.secure,
-    auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 15_000,
-    tls: { minVersion: 'TLSv1.2' },
-  })
+  // Workers' node:net compat path fails against CNAME-chained SMTP hosts
+  // (workerd: "Invalid IP address: <cname target>") — observed live against
+  // smtp.resend.com on 2026-10-27. Open the socket through cloudflare:sockets
+  // (which resolves hostnames correctly) and hand nodemailer the connected
+  // socket. secure=true → implicit TLS ('on'); otherwise STARTTLS upgrade is
+  // driven by nodemailer over a starttls-capable socket.
+  const sock = connect(
+    { hostname: cfg.host, port: cfg.port },
+    { secureTransport: cfg.secure ? 'on' : 'starttls', allowHalfOpen: false },
+  )
+  try {
+    await sock.opened
 
-  await transport.sendMail({
-    from: cfg.from,
-    to: mail.to,
-    subject: mail.subject,
-    text: mail.text,
-    html: mail.html,
-  })
+    const transport = createTransport({
+      socket: sock as never,
+      secure: cfg.secure,
+      auth: cfg.username ? { user: cfg.username, pass: cfg.password } : undefined,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+      tls: { minVersion: 'TLSv1.2' },
+    })
+
+    await transport.sendMail({
+      from: cfg.from,
+      to: mail.to,
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+    })
+  } catch (err) {
+    await sock.close().catch(() => {})
+    throw err
+  }
 }
 
 // ---------- templates ----------
