@@ -29,7 +29,7 @@ setup_lineage_dir() { # setup_lineage_dir <a|b> [original-0004]
   cp -R "$PROJECT/migrations" "$dir/migrations"
   if [ "${2:-}" = "original-0004" ]; then
     cp "$PROJECT/tests/fixtures/original-0004.sql" "$dir/migrations/0004_request_expired_status.sql"
-    rm "$dir/migrations/0005_posts_expired_status.sql" "$dir/migrations/0006_notify_outbox.sql" "$dir/migrations/0007_delivery_claims.sql" "$dir/migrations/0008_open_marketplace_expand.sql" "$dir/migrations/0009_open_marketplace_guardrails.sql"
+    rm "$dir/migrations/0005_posts_expired_status.sql" "$dir/migrations/0006_notify_outbox.sql" "$dir/migrations/0007_delivery_claims.sql" "$dir/migrations/0008_open_marketplace_expand.sql" "$dir/migrations/0009_open_marketplace_guardrails.sql" "$dir/migrations/0010_orders_core.sql"
   fi
   cat > "$dir/wrangler.jsonc" <<EOF
 {
@@ -88,7 +88,7 @@ auth_stand_in() { # auth_stand_in <a|b>
 echo "--- lineage A: fresh (0004 = superseded no-op) ---"
 setup_lineage_dir a
 # stage it: only 0001-0004 exist at first (the copy, not the project)
-rm "$FIX/a/migrations/0005_posts_expired_status.sql" "$FIX/a/migrations/0006_notify_outbox.sql" "$FIX/a/migrations/0007_delivery_claims.sql" "$FIX/a/migrations/0008_open_marketplace_expand.sql" "$FIX/a/migrations/0009_open_marketplace_guardrails.sql"
+rm "$FIX/a/migrations/0005_posts_expired_status.sql" "$FIX/a/migrations/0006_notify_outbox.sql" "$FIX/a/migrations/0007_delivery_claims.sql" "$FIX/a/migrations/0008_open_marketplace_expand.sql" "$FIX/a/migrations/0009_open_marketplace_guardrails.sql" "$FIX/a/migrations/0010_orders_core.sql"
 auth_stand_in a
 apply a >/dev/null
 d1f a tests/fixtures/seed-fk-data.sql >/dev/null
@@ -96,7 +96,7 @@ d1x a "UPDATE stores SET map_meta = '{\"googleMapsUri\":\"https://legacy.example
 # THE B1 proof: 0005/0006/0007/0008 now become pending WITH child rows present
 # (each file still applies as one batch) — what the original 0004 could
 # not do.
-cp "$PROJECT/migrations/0005_posts_expired_status.sql" "$PROJECT/migrations/0006_notify_outbox.sql" "$PROJECT/migrations/0007_delivery_claims.sql" "$PROJECT/migrations/0008_open_marketplace_expand.sql" "$PROJECT/migrations/0009_open_marketplace_guardrails.sql" "$FIX/a/migrations/"
+cp "$PROJECT/migrations/0005_posts_expired_status.sql" "$PROJECT/migrations/0006_notify_outbox.sql" "$PROJECT/migrations/0007_delivery_claims.sql" "$PROJECT/migrations/0008_open_marketplace_expand.sql" "$PROJECT/migrations/0009_open_marketplace_guardrails.sql" "$PROJECT/migrations/0010_orders_core.sql" "$FIX/a/migrations/"
 apply a >/dev/null
 
 echo "--- lineage B: original 0004 was already applied, then realign ---"
@@ -108,7 +108,7 @@ d1x b "UPDATE stores SET map_meta_json = '{\"googleMapsUri\":\"https://legacy.ex
 d1f b scripts/legacy-0004-realign.sql >/dev/null
 # back to the corrected migration set (in the COPY, never in the project)
 cp "$PROJECT/migrations/0004_request_expired_status.sql" "$FIX/b/migrations/0004_request_expired_status.sql"
-cp "$PROJECT/migrations/0005_posts_expired_status.sql" "$PROJECT/migrations/0006_notify_outbox.sql" "$PROJECT/migrations/0007_delivery_claims.sql" "$PROJECT/migrations/0008_open_marketplace_expand.sql" "$PROJECT/migrations/0009_open_marketplace_guardrails.sql" "$FIX/b/migrations/"
+cp "$PROJECT/migrations/0005_posts_expired_status.sql" "$PROJECT/migrations/0006_notify_outbox.sql" "$PROJECT/migrations/0007_delivery_claims.sql" "$PROJECT/migrations/0008_open_marketplace_expand.sql" "$PROJECT/migrations/0009_open_marketplace_guardrails.sql" "$PROJECT/migrations/0010_orders_core.sql" "$FIX/b/migrations/"
 apply b >/dev/null
 
 echo "--- assertions ---"
@@ -156,6 +156,28 @@ assert_converged() { # assert_converged <a|b>
   check "$1" "SELECT COUNT(*) AS n FROM reports" '"n": *0'
   check "$1" "SELECT COUNT(*) AS n FROM blocks" '"n": *0'
   check "$1" "SELECT COUNT(*) AS n FROM pragma_foreign_key_list('blocks')" '"n": *2'
+  # R2 (0010): orders core exists, expand-only (posts FKs/indexes survive)
+  check "$1" "SELECT COUNT(*) AS n FROM orders" '"n": *2'
+  check "$1" "SELECT COUNT(*) AS n FROM order_events" '"n": *2'
+  # backfill conservation: orders rows == join responses + claims (fixture)
+  check "$1" "SELECT COUNT(*) AS n FROM orders WHERE legacy_ref IS NOT NULL" '"n": *2'
+  # claim order stays accepted (post open); the join row maps to expired
+  # (fixture post is open with a long-past cutoff) - truthful mapping (B-2)
+  check "$1" "SELECT COUNT(*) AS n FROM orders WHERE id='legacy:claim:p-fixture' AND status='accepted'" '"n": *1'
+  check "$1" "SELECT COUNT(*) AS n FROM orders WHERE id='legacy:res:r-fixture' AND status='expired'" '"n": *1'
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_foreign_key_list('orders')" '"n": *3'
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_foreign_key_list('order_events')" '"n": *2'
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_index_list('orders') WHERE name IN ('idx_orders_buyer','idx_orders_runner','idx_orders_post')" '"n": *3'
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_index_list('orders') WHERE name LIKE 'sqlite_autoindex%'" '"n": *2'
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_index_list('order_events') WHERE name='idx_order_events_order'" '"n": *1'
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_table_info('posts') WHERE name='capacity'" '"n": *1'
+  d1x "$1" "UPDATE posts SET capacity = NULL WHERE id='p-fixture'" >/dev/null
+  echo "ok   [$1] posts.capacity is nullable (NULL write accepted)"
+  # posts keeps its original FK/index family (expand-only migration)
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_foreign_key_list('posts')" '"n": *4'
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_index_list('posts') WHERE name IN ('idx_posts_feed','idx_posts_cutoff')" '"n": *2'
+  # full FK check stays clean on both lineages after 0010
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_foreign_key_check()" '"n": *0'
   # lab_id is now OPTIONAL (NULL accepted) while the FK still rejects ghosts
   d1x "$1" "INSERT INTO posts (id, kind, lab_id, author_id, body, lang, created_at) VALUES ('p-nolab','request',NULL,'u-fixture','no community fixture','zh-TW',1)" >/dev/null
   check "$1" "SELECT COUNT(*) AS n FROM posts WHERE id='p-nolab' AND lab_id IS NULL" '"n": *1'

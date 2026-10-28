@@ -295,7 +295,15 @@ describe('failed queue sends are observable and recoverable (not just logged)', 
     cookie = mainCookie
     expect(join.status).toBe(200)
 
-    const row = await outboxRow(outboxIdFor('join_notify', postId, joiner!.id))
+    // R2: join_notify's outbox id now carries the join's event id as the
+    // dedupe suffix (`join_notify:<post>:<event>:<author>`), so the test
+    // finds the row by post+kind instead of the old deterministic id.
+    const row = await env.DB
+      .prepare(
+        "SELECT id, kind, enqueued_at, delivered_at, attempts, last_error FROM notify_outbox WHERE post_id = ? AND kind = 'join_notify'",
+      )
+      .bind(postId)
+      .first<{ id: string; kind: string }>()
     expect(row).toBeTruthy()
     expect(row?.kind).toBe('join_notify')
   })

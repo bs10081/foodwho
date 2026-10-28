@@ -1,9 +1,16 @@
-export type NotificationKind = 'join_notify' | 'offer_cutoff' | 'request_unclaimed'
+export type NotificationKind = 'join_notify' | 'offer_cutoff' | 'request_unclaimed' | 'order_update'
 
 const T: Record<NotificationKind, Record<'zh-TW' | 'en', { subject: string; body: string }>> = {
   join_notify: {
     'zh-TW': { subject: '有人加入你的揪團', body: '{{name}} 加入了「{{preview}}」（{{item}}）。' },
     en: { subject: 'Someone joined your offer', body: '{{name}} joined "{{preview}}" ({{item}}).' },
+  },
+  // R2: order state-machine updates. In-app only (never emailed - the
+  // consumer skips the email path outright so these never consume the
+  // Resend budget). The UI renders the concrete action from payload.event.
+  order_update: {
+    'zh-TW': { subject: '訂單更新', body: '「{{preview}}」的訂單有更新（{{event}}）。' },
+    en: { subject: 'Order update', body: 'The order for "{{preview}}" was updated ({{event}}).' },
   },
   offer_cutoff: {
     'zh-TW': {

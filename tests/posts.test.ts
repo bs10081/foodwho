@@ -167,9 +167,15 @@ describe('posts: offers', () => {
       .run()
   })
 
-  it('bob joins, join then update qty is upsert (still 1 row)', async () => {
+  it('bob joins; re-join is 409; leave + rejoin revives ONE order row (R2)', async () => {
     const join = await call(bobCookie, 'POST', `/api/posts/${postId}/join`, { itemText: '冰咖啡', qty: 1 })
     expect(join.status).toBe(200)
+    const dup = await call(bobCookie, 'POST', `/api/posts/${postId}/join`, { itemText: '冰咖啡', qty: 1 })
+    expect(dup.status).toBe(409)
+
+    // R2 replaced the join-upsert with leave + rejoin (the order keeps its id).
+    const leave = await call(bobCookie, 'POST', `/api/posts/${postId}/leave`)
+    expect(leave.status).toBe(200)
     const again = await call(bobCookie, 'POST', `/api/posts/${postId}/join`, {
       itemText: '冰咖啡大杯',
       qty: 2,
@@ -177,6 +183,12 @@ describe('posts: offers', () => {
       priceEst: 60,
     })
     expect(again.status).toBe(200)
+
+    const rows = await env.DB
+      .prepare('SELECT COUNT(*) AS n FROM orders WHERE post_id = ? AND buyer_id = (SELECT id FROM user WHERE email=?)')
+      .bind(postId, 'bob@example.edu')
+      .first<{ n: number }>()
+    expect(rows?.n).toBe(1)
 
     const detail = await call(aliceCookie, 'GET', `/api/posts/${postId}`)
     const body = await detail.json<{
@@ -305,7 +317,9 @@ describe('order sheet', () => {
     expect(sheet.partial).toBe(true)
   })
 
-  it('carol adds a price -> line subtotal appears', async () => {
+  it('carol leaves + rejoins with a price -> line subtotal appears (R2: no join PATCH)', async () => {
+    const leave = await call(carolCookie, 'POST', `/api/posts/${offerId}/leave`)
+    expect(leave.status).toBe(200)
     await call(carolCookie, 'POST', `/api/posts/${offerId}/join`, {
       itemText: '冰咖啡大杯',
       qty: 1,
@@ -373,6 +387,7 @@ describe('L3 回歸：未知價格小計與加入順序無關', () => {
   }
 
   // join 後明確排定 created_at，確保行內順序與測試意圖一致（未知在前／有價在前）。
+  // R2: the read layer is orders-based, so the backdate moves the ORDER row.
   const joinAt = async (
     cookie: string,
     userName: string,
@@ -383,11 +398,10 @@ describe('L3 回歸：未知價格小計與加入順序無關', () => {
     const j = await call(cookie, 'POST', `/api/posts/${offerId}/join`, body)
     expect(j.status).toBe(200)
     await env.DB.prepare(
-      `UPDATE responses SET created_at = ?
-       WHERE post_id = ? AND kind = 'join'
-         AND user_id = (SELECT id FROM user WHERE name = ?)`,
+      `UPDATE orders SET created_at = ?, updated_at = ?
+       WHERE post_id = ? AND buyer_id = (SELECT id FROM user WHERE name = ?)`,
     )
-      .bind(createdAt, offerId, userName)
+      .bind(createdAt, createdAt, offerId, userName)
       .run()
   }
 
@@ -606,13 +620,13 @@ describe('posts: claim 檢查截止', () => {
   })
 })
 
-describe('posts: leave 檢查截止與結單狀態', () => {
+describe('posts: leave 是訂單操作（R2：只看 order 狀態，不碰 legacy responses）', () => {
   it('對不存在的貼文 leave → 404', async () => {
     const res = await call(bobCookie, 'POST', '/api/posts/p-does-not-exist/leave')
     expect(res.status).toBe(404)
   })
 
-  it('已結單（closed）的 offer 不得退出 → 410，且參與紀錄保留', async () => {
+  it('accepted 訂單退出 → 200、order 轉 cancelled、legacy responses 列保留（expand/contract）', async () => {
     const bob = await firstRow<{ id: string }>(
       env.DB.prepare("SELECT id FROM user WHERE email='bob@example.edu'"),
       'bob 使用者列',
@@ -626,6 +640,13 @@ describe('posts: leave 檢查截止與結單狀態', () => {
       .bind(Date.now() - 3_600_000, Date.now() - 60_000)
       .run()
     await env.DB.prepare(
+      `INSERT INTO orders (id, post_id, buyer_id, runner_id, item_text, qty, fee_amount, status, created_at, updated_at)
+       VALUES ('o-leave-closed', 'p-leave-closed', ?,
+         (SELECT author_id FROM posts WHERE id='p-leave-closed'), '咖啡', 1, 0, 'accepted', ?, ?)`,
+    )
+      .bind(bob.id, Date.now() - 60_000, Date.now() - 60_000)
+      .run()
+    await env.DB.prepare(
       `INSERT INTO responses (id, post_id, user_id, kind, item_text, qty, created_at)
        VALUES ('r-leave-closed', 'p-leave-closed', ?, 'join', '咖啡', 1, ?)`,
     )
@@ -633,14 +654,23 @@ describe('posts: leave 檢查截止與結單狀態', () => {
       .run()
 
     const res = await call(bobCookie, 'POST', '/api/posts/p-leave-closed/leave')
-    expect(res.status).toBe(410)
+    expect(res.status).toBe(200)
+    const order = await firstRow<{ status: string }>(
+      env.DB.prepare("SELECT status FROM orders WHERE id='o-leave-closed'"),
+      'leave 後的訂單列',
+    )
+    expect(order.status).toBe('cancelled')
     const row = await env.DB.prepare(
       "SELECT id FROM responses WHERE id='r-leave-closed'",
     ).first()
     expect(row).toBeTruthy()
   })
 
-  it('cutoff 已過（expired）的 offer 不得退出 → 410', async () => {
+  it('終態訂單（expired）不得再退出 → 409；無訂單者 leave 冪等 200、不建立任何列', async () => {
+    const bob = await firstRow<{ id: string }>(
+      env.DB.prepare("SELECT id FROM user WHERE email='bob@example.edu'"),
+      'bob 使用者列',
+    )
     await env.DB.prepare(
       `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, cutoff_at, status, created_at)
        VALUES ('p-leave-expired', 'offer', 'lab-104',
@@ -649,8 +679,32 @@ describe('posts: leave 檢查截止與結單狀態', () => {
     )
       .bind(Date.now() - 10 * 60_000, Date.now() - 3_600_000)
       .run()
+    await env.DB.prepare(
+      `INSERT INTO orders (id, post_id, buyer_id, runner_id, qty, fee_amount, status, created_at, updated_at)
+       VALUES ('o-leave-expired', 'p-leave-expired', ?,
+         (SELECT author_id FROM posts WHERE id='p-leave-expired'), 1, 0, 'expired', ?, ?)`,
+    )
+      .bind(bob.id, Date.now() - 60_000, Date.now() - 60_000)
+      .run()
+
     const res = await call(bobCookie, 'POST', '/api/posts/p-leave-expired/leave')
-    expect(res.status).toBe(410)
+    expect(res.status).toBe(409)
+    const order = await firstRow<{ status: string }>(
+      env.DB.prepare("SELECT status FROM orders WHERE id='o-leave-expired'"),
+      '終態訂單列',
+    )
+    expect(order.status).toBe('expired')
+
+    // carol 在此團沒有訂單：leave 是 no-op（冪等），不會建立任何列
+    const before = await env.DB
+      .prepare("SELECT COUNT(*) AS n FROM orders WHERE post_id='p-leave-expired'")
+      .first<{ n: number }>()
+    const res2 = await call(carolCookie, 'POST', '/api/posts/p-leave-expired/leave')
+    expect(res2.status).toBe(200)
+    const after = await env.DB
+      .prepare("SELECT COUNT(*) AS n FROM orders WHERE post_id='p-leave-expired'")
+      .first<{ n: number }>()
+    expect(after?.n).toBe(before?.n)
   })
 })
 

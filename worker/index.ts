@@ -35,6 +35,9 @@ export default {
             actorName: job.actorName,
             itemText: job.itemText,
             dedupeSuffix: job.dedupeSuffix,
+            orderId: job.orderId,
+            recipientId: job.recipientId,
+            eventType: job.eventType,
           })
           if (result.claimsBusy > 0) {
             // Another worker holds a live email claim: this job has NOT

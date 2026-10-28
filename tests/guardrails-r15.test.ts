@@ -180,37 +180,56 @@ describe('r1.5 anonymous detail privacy', () => {
     expect(mineRow.pickup_point_id).toBe(annasPrivatePpId)
   })
 
-  it('order-sheet: non-participants get the list without notes/estimates; joined Ben sees his', async () => {
+  it('order-sheet: restricted view (PM decision) - others collapsed, own row kept', async () => {
     const anon = await call('', 'GET', `/api/posts/${annasOfferId}/order-sheet`)
     expect(anon.status).toBe(200)
     const anonBody = await anon.json<{
+      restricted: boolean
       lines: { buyers: { note: unknown; price_est: unknown; user_name: string }[] }[]
+      others: { people: number; qty: number } | null
+      total: unknown
     }>()
+    expect(anonBody.restricted).toBe(true)
     for (const l of anonBody.lines)
       for (const b of l.buyers) {
         expect(b.note).toBeNull()
         expect(b.price_est).toBeNull()
       }
+    // anonymous has no own rows: same-group buyers collapse to a summary
+    expect(anonBody.others).toMatchObject({ people: 1 })
+    expect(anonBody.total).toBeNull()
     const ben = await call(benCookie, 'GET', `/api/posts/${annasOfferId}/order-sheet`)
     const benBody = await ben.json<{
+      restricted: boolean
       lines: { buyers: { note: string | null }[] }[]
+      others: unknown
+      total: unknown
     }>()
+    expect(benBody.restricted).toBe(true)
     const allBuyers = benBody.lines.flatMap((l) => l.buyers)
     expect(allBuyers.some((b) => b.note === 'ben-personal-note-def')).toBe(true)
 
-    // signed-in but not involved (admin Cara): same scrubbing as anonymous,
-    // aggregates (per-line subtotal / total) stay so planning still works
+    // signed-in but not in the run (admin Cara): author rows + collapsed
+    // others only - NO per-line subtotals and NO total (a one-buyer line
+    // would reveal their price estimate via subtotal / qty).
     const cara = await call(caraCookie, 'GET', `/api/posts/${annasOfferId}/order-sheet`)
     const caraBody = await cara.json<{
+      restricted: boolean
       lines: { subtotal: unknown; buyers: { note: unknown; price_est: unknown }[] }[]
+      others: { people: number; qty: number } | null
       total: unknown
     }>()
-    for (const l of caraBody.lines)
+    expect(caraBody.restricted).toBe(true)
+    for (const l of caraBody.lines) {
+      expect(l.subtotal).toBeNull()
       for (const b of l.buyers) {
         expect(b.note).toBeNull()
         expect(b.price_est).toBeNull()
       }
-    expect(caraBody.total).toBe(60)
+    }
+    expect(caraBody.total).toBeNull()
+    expect(caraBody.others!.people).toBe(1)
+    expect(caraBody.others!.qty).toBeGreaterThanOrEqual(1)
   })
 })
 

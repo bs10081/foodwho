@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS user (
   email TEXT
 );
 INSERT OR IGNORE INTO user (id, name, email) VALUES ('u-fixture', 'Fixture', 'fixture@example.invalid');
+-- second user: a join response must not share the (post, buyer) UNIQUE key
+-- with the claim backfill when 0010 runs, so both orders really appear.
+INSERT OR IGNORE INTO user (id, name, email) VALUES ('u-fixture2', 'Fixture Two', 'fixture2@example.invalid');
 INSERT OR IGNORE INTO labs (id, name, created_at) VALUES ('lab-fixture', 'Fixture Lab', 1);
 INSERT OR IGNORE INTO stores (id, canonical_name, aliases, place_id, enriched_at, created_at)
 VALUES ('store-fixture', 'Fixture Store', '[]', 'ChIJ-FIXTURE-ID', 1, 1);
@@ -20,7 +23,7 @@ VALUES ('store-fixture', 'Fixture Store', '[]', 'ChIJ-FIXTURE-ID', 1, 1);
 INSERT OR IGNORE INTO posts (id, kind, lab_id, author_id, body, lang, store_id, cutoff_at, status, created_at)
 VALUES ('p-fixture', 'offer', 'lab-fixture', 'u-fixture', 'fixture parent', 'zh-TW', 'store-fixture', 999, 'open', 1);
 INSERT OR IGNORE INTO responses (id, post_id, user_id, kind, qty, created_at)
-VALUES ('r-fixture', 'p-fixture', 'u-fixture', 'join', 1, 1);
+VALUES ('r-fixture', 'p-fixture', 'u-fixture2', 'join', 1, 1);
 INSERT OR IGNORE INTO claims (post_id, responder_id, created_at) VALUES ('p-fixture', 'u-fixture', 1);
 INSERT OR IGNORE INTO structured (post_id, items, updated_at) VALUES ('p-fixture', '[]', 1);
 INSERT OR IGNORE INTO post_translations (post_id, lang, body_translated, model, created_at)

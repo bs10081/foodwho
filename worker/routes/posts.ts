@@ -6,11 +6,19 @@ import { getSessionUser, requireUser, type AppUser } from '../auth/session.ts'
 import { translatePost } from '../ai/translate.ts'
 import { mapsUrlForPlace } from '../ai/mapslink.ts'
 import {
-  buildOutboxInsert,
+  buildOrderConditionalOutboxInsert,
   outboxIdFor,
   sendOutboxJob,
   type NotificationJob,
 } from '../notify/outbox.ts'
+import {
+  ACTIVE_SQL,
+  MAX_CAPACITY,
+  MEAL_PRICE_MAX,
+  conditionalEventStmt,
+  orderNotifyJob,
+  type OrderStatus,
+} from '../orders/core.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
@@ -40,6 +48,9 @@ const createSchema = z.object({
   area: z.string().trim().min(1).max(40).nullable().optional(),
   pickupPointId: z.string().max(64).nullable().optional(),
   feeOffered: z.number().int().min(0).max(MAX_FEE_OFFERED).nullable().optional(),
+  // R2: offer runs may declare a hard seat cap (enforced at join time by a
+  // single guarded write, see /:id/join). NULL/omitted = unlimited.
+  capacity: z.number().int().min(1).max(MAX_CAPACITY).nullable().optional(),
   items: z
     .array(
       z.object({
@@ -56,7 +67,7 @@ const joinSchema = z.object({
   itemText: z.string().trim().max(200).nullable().optional(),
   qty: z.number().int().min(1).max(10).default(1),
   note: z.string().trim().max(200).nullable().optional(),
-  priceEst: z.number().int().min(0).max(100000).nullable().optional(),
+  priceEst: z.number().int().min(0).max(MEAL_PRICE_MAX).nullable().optional(),
 })
 
 function effectiveStatus(row: { status: string; cutoff_at: number | null }, now: number) {
@@ -215,9 +226,9 @@ posts.get('/feed', async (c) => {
        pp.visibility AS pickup_visibility,
        pp.owner_id AS pickup_owner_id,
        tr.body_translated AS body_translated,
-       (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'join') AS join_count,
+       (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.status NOT IN ('cancelled','expired')) AS join_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
-       (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.user_id = ?${userIdIdx}) AS mine,
+       (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.buyer_id = ?${userIdIdx} AND o.status NOT IN ('cancelled','expired')) AS mine,
        (SELECT c.responder_id FROM claims c WHERE c.post_id = p.id) AS claim_responder_id,
        (SELECT u2.name FROM claims c JOIN user u2 ON u2.id = c.responder_id WHERE c.post_id = p.id) AS claim_name
      FROM posts p JOIN user u ON u.id = p.author_id
@@ -319,10 +330,11 @@ posts.post('/', async (c) => {
   }
 
   const id = crypto.randomUUID()
+  const capacity = parsed.data.kind === 'offer' ? (parsed.data.capacity ?? null) : null
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at, area, pickup_point_id, fee_offered)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at, area, pickup_point_id, fee_offered, capacity)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`,
     ).bind(
       id,
       parsed.data.kind,
@@ -337,6 +349,7 @@ posts.post('/', async (c) => {
       area,
       pickupId,
       parsed.data.feeOffered ?? null,
+      capacity,
     ),
   ]
   if (parsed.data.items?.length) {
@@ -400,9 +413,20 @@ posts.get('/:id', async (c) => {
     return c.json({ error: 'not_found' }, 404)
   }
 
-  const responses = await c.env.DB.prepare(
+  // R2: participation is read from ORDERS - the single authority for who
+  // is in a run (design review B-3). help rows stay responses-only: a
+  // raised hand is not an order. Cancelled/expired orders dropped out.
+  const joinRows = await c.env.DB.prepare(
+    `SELECT o.id, o.buyer_id AS user_id, 'join' AS kind, o.item_text, o.qty, o.note,
+            o.meal_price_est AS price_est, o.created_at, u.name AS user_name
+     FROM orders o JOIN user u ON u.id = o.buyer_id
+     WHERE o.post_id = ?1 AND o.status NOT IN ('cancelled','expired') ORDER BY o.created_at`,
+  )
+    .bind(c.req.param('id'))
+    .all<Record<string, unknown>>()
+  const helpRows = await c.env.DB.prepare(
     `SELECT r.id, r.user_id, r.kind, r.item_text, r.qty, r.note, r.price_est, r.created_at, u.name AS user_name
-     FROM responses r JOIN user u ON u.id = r.user_id WHERE r.post_id = ?1 ORDER BY r.created_at`,
+     FROM responses r JOIN user u ON u.id = r.user_id WHERE r.post_id = ?1 AND r.kind = 'help' ORDER BY r.created_at`,
   )
     .bind(c.req.param('id'))
     .all<Record<string, unknown>>()
@@ -421,18 +445,29 @@ posts.get('/:id', async (c) => {
     .bind(c.req.param('id'))
     .first<{ responder_id: string; created_at: number; responder_name: string }>()
 
-  // R1.5 detail privacy: only involved parties (author, the claimed
-  // buyer, anyone who responded) see per-person ids, personal notes and
-  // per-person price estimates. Everyone else sees the activity shape
-  // (what/qty/when/display name) but not account ids or private text.
+  // R2 detail privacy (PM decision, tighter than R1.5): per-person item
+  // text, personal notes and per-person price estimates belong to the post
+  // author, the claimed runner, and the row's own person ONLY. Same-group
+  // others keep the activity shape (display name / qty / when); anonymous
+  // loses item_text too (it still leaked in R1.5).
+  const canSeeRow = (r: Record<string, unknown>) =>
+    viewer != null &&
+    (post.author_id === viewer.id ||
+      claim?.responder_id === viewer.id ||
+      r.user_id === viewer.id)
+  const merged = [...(joinRows.results ?? []), ...(helpRows.results ?? [])].sort(
+    (a, b) => Number(a.created_at) - Number(b.created_at),
+  )
+  const visibleResponses = merged.map((r) =>
+    canSeeRow(r) ? r : { ...r, user_id: null, item_text: null, note: null, price_est: null },
+  )
+
+  // Coarse involvement (account ids / structured notes) keeps R1.5 rules.
   const involved =
     viewer != null &&
     (post.author_id === viewer.id ||
       claim?.responder_id === viewer.id ||
-      (responses.results ?? []).some((r) => r.user_id === viewer.id))
-  const visibleResponses = (responses.results ?? []).map((r) =>
-    involved ? r : { ...r, user_id: null, note: null, price_est: null },
-  )
+      merged.some((r) => r.user_id === viewer.id))
   let visibleStructured: unknown = null
   if (structured) {
     const items = JSON.parse(structured.items) as {
@@ -471,17 +506,17 @@ posts.post('/:id/translate', async (c) => {
 })
 
 // OFFER: aggregated shopping list (order sheet) for whoever is going to buy.
-// Groups join responses by item text; the author's own structured items are
-// included under their name. Totals are best-effort from price_est hints.
+// Groups active orders by item text; the author's own structured items are
+// included under their name. Totals are best-effort from price hints.
 posts.get('/:id/order-sheet', async (c) => {
   const viewer = c.get('user') as AppUser | undefined
   const post = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
        s.canonical_name AS store_name,
        s.place_id AS store_place_id
-     FROM posts p JOIN user u ON u.id = p.author_id
-     LEFT JOIN stores s ON s.id = p.store_id
-     WHERE p.id = ?1`,
+      FROM posts p JOIN user u ON u.id = p.author_id
+      LEFT JOIN stores s ON s.id = p.store_id
+      WHERE p.id = ?1`,
   )
     .bind(c.req.param('id'))
     .first<{
@@ -502,10 +537,11 @@ posts.get('/:id/order-sheet', async (c) => {
   }
 
   type Buyer = { user_name: string; qty: number; note: string | null; price_est: number | null }
-  const lines = new Map<string, { qty: number; subtotal: number | null; buyers: Buyer[] }>()
-  const addLine = (item: string | null, buyer: Buyer) => {
+  type LineAgg = { qty: number; subtotal: number | null; buyers: Buyer[] }
+  const lines = new Map<string, LineAgg>()
+  const addLine = (target: Map<string, LineAgg>, item: string | null, buyer: Buyer) => {
     const key = (item ?? '').trim()
-    const line = lines.get(key) ?? { qty: 0, subtotal: 0, buyers: [] }
+    const line = target.get(key) ?? { qty: 0, subtotal: 0, buyers: [] }
     line.qty += buyer.qty
     if (buyer.price_est != null) {
       // 行內一旦被未知價格標記為 null 就恆為 null，不因後來者有價而復活（與順序無關）。
@@ -516,29 +552,34 @@ posts.get('/:id/order-sheet', async (c) => {
       line.subtotal = null
     }
     line.buyers.push(buyer)
-    lines.set(key, line)
+    target.set(key, line)
   }
 
   // The author's own confirmed item list (from compose / AI extraction).
   const structured = await c.env.DB.prepare('SELECT items FROM structured WHERE post_id = ?')
     .bind(post.id)
     .first<{ items: string }>()
-  if (structured) {
-    const items = JSON.parse(structured.items) as { name: string; qty?: number; note?: string }[]
-    for (const it of items) {
-      addLine(it.name ?? '', {
-        user_name: post.author_name,
-        qty: it.qty ?? 1,
-        note: it.note ?? null,
-        price_est: null,
-      })
-    }
+  const authorRows: { name: string; qty?: number; note?: string }[] = structured
+    ? (JSON.parse(structured.items) as { name: string; qty?: number; note?: string }[])
+    : []
+  for (const it of authorRows) {
+    addLine(lines, it.name ?? '', {
+      user_name: post.author_name,
+      qty: it.qty ?? 1,
+      note: it.note ?? null,
+      price_est: null,
+    })
   }
 
+  // R2: group members are read from ORDERS in ACTIVE states. Declined,
+  // cancelled and expired buyers left the run and no longer appear here,
+  // in its totals, or in the cutoff notification list (review B-3).
   const joins = await c.env.DB.prepare(
-    `SELECT r.user_id, r.item_text, r.qty, r.note, r.price_est, u.name AS user_name
-     FROM responses r JOIN user u ON u.id = r.user_id
-     WHERE r.post_id = ?1 AND r.kind = 'join' ORDER BY r.created_at`,
+    `SELECT o.buyer_id AS user_id, o.item_text, o.qty, o.note,
+            o.meal_price_est AS price_est, u.name AS user_name
+     FROM orders o JOIN user u ON u.id = o.buyer_id
+     WHERE o.post_id = ?1 AND o.status IN ('accepted','buying','bought','at_pickup','picked_up')
+     ORDER BY o.created_at`,
   )
     .bind(post.id)
     .all<{
@@ -549,8 +590,9 @@ posts.get('/:id/order-sheet', async (c) => {
       price_est: number | null
       user_name: string
     }>()
-  for (const r of joins.results ?? []) {
-    addLine(r.item_text, {
+  const joinList = joins.results ?? []
+  for (const r of joinList) {
+    addLine(lines, r.item_text, {
       user_name: r.user_name,
       qty: r.qty,
       note: r.note,
@@ -558,23 +600,64 @@ posts.get('/:id/order-sheet', async (c) => {
     })
   }
 
-  // R1.5: per-person notes and personal price estimates belong to the
-  // involved parties only (offer author + joined buyers). Others get the
-  // aggregated shopping list (line/qty/subtotal/who display name) with
-  // the private fields scrubbed - the totals stay, per-person hints do
-  // not leak.
-  const involved =
-    viewer != null &&
-    (post.author_id === viewer.id ||
-      (joins.results ?? []).some((r) => r.user_id === viewer.id))
+  const publicSheet = {
+    post_id: post.id,
+    store_name: post.store_name ?? null,
+    store_maps_uri: mapsUrlForStore({ store_place_id: post.store_place_id, store_name: post.store_name }),
+    status: effectiveStatus(post, Date.now()),
+    generated_at: Date.now(),
+  }
+
+  // R2 visibility (PM-approved shape): the full itemized sheet (every
+  // line, per-line subtotals, the total) belongs to the offer author.
+  // Everyone else - same-group buyers, anonymous, signed-in non-members -
+  // gets only their OWN rows plus a collapsed "other N people, X items"
+  // summary: no other buyer's item text and no subtotals that could be
+  // divided back into their price estimate (review F-1).
+  const isAuthor = viewer != null && post.author_id === viewer.id
+  if (!isAuthor) {
+    const mine = viewer ? joinList.filter((r) => r.user_id === viewer.id) : []
+    const others = viewer ? joinList.filter((r) => r.user_id !== viewer.id) : joinList
+    const ownLines = new Map<string, LineAgg>()
+    for (const it of authorRows) {
+      addLine(ownLines, it.name ?? '', {
+        user_name: post.author_name,
+        qty: it.qty ?? 1,
+        note: null,
+        price_est: null,
+      })
+    }
+    for (const r of mine) {
+      // the person's OWN row keeps their own note/price (PM: 回應者本人
+      // 那一筆 always visible to its owner)
+      addLine(ownLines, r.item_text, { user_name: r.user_name, qty: r.qty, note: r.note, price_est: r.price_est })
+    }
+    const myKeys = new Set(mine.map((r) => (r.item_text ?? '').trim()))
+    const ordered = [...ownLines.entries()].map(([item, l]) => ({
+      item: item === '' ? null : item,
+      qty: l.qty,
+      subtotal: null,
+      buyers: l.buyers.map((b) =>
+        myKeys.has(item) ? b : { user_name: b.user_name, qty: b.qty, note: null, price_est: null },
+      ),
+    }))
+    const otherPeople = new Set(others.map((o) => o.user_id)).size
+    const otherQty = others.reduce((s, o) => s + o.qty, 0)
+    return c.json({
+      ...publicSheet,
+      restricted: true,
+      lines: ordered,
+      others: otherPeople > 0 ? { people: otherPeople, qty: otherQty } : null,
+      total: null,
+      partial: false,
+    })
+  }
 
   const ordered = [...lines.entries()].map(([item, l]) => ({
     item: item === '' ? null : item,
     qty: l.qty,
     subtotal: l.subtotal,
-    buyers: involved
-      ? l.buyers
-      : l.buyers.map((b) => ({ user_name: b.user_name, qty: b.qty, note: null, price_est: null })),
+    buyers: l.buyers,
   }))
 
   let total: number | null = null
@@ -585,18 +668,15 @@ posts.get('/:id/order-sheet', async (c) => {
   }
 
   return c.json({
-    post_id: post.id,
-    store_name: post.store_name ?? null,
-    store_maps_uri: mapsUrlForStore({ store_place_id: post.store_place_id, store_name: post.store_name }),
-    status: effectiveStatus(post, Date.now()),
-    generated_at: Date.now(),
+    ...publicSheet,
+    restricted: false,
     lines: ordered,
+    others: null,
     total,
     partial,
   })
 })
 
-// OFFER: other users +1 (join). Author of an offer cannot join their own.
 posts.post('/:id/join', async (c) => {
   const user = c.get('user')
   const post = await loadPost(c, c.req.param('id'))
@@ -613,71 +693,224 @@ posts.post('/:id/join', async (c) => {
   const parsed = joinSchema.safeParse(await c.req.json().catch(() => ({})))
   if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
 
-  // The join row and its notification outbox row are written in ONE batch:
-  // if the queue send later fails, the job is still durable and the
-  // FeedChannel drain (or the next join's wakeSoon) retries it. The
-  // deterministic outbox id equals the notification dedupe shape, so a
-  // retried send never double-notifies.
-  const outboxId = outboxIdFor('join_notify', post.id, user.id)
-  const job: NotificationJob = {
+  // R2: joining CREATES AN ORDER (PM-approved: auto-accepted, runner = the
+  // offer author from creation). Seat capacity is enforced by ONE guarded
+  // statement - the post-status/cutoff/capacity checks and the INSERT are
+  // the same statement, and D1's single serialized writer makes concurrent
+  // joins land one at a time (two racing joins for the last seat: exactly
+  // one sees changes=1). Everything after it in the batch (events, the
+  // author's notification) is itself conditional on the new order really
+  // existing in 'accepted' (review A-1). ON CONFLICT DO NOTHING is
+  // required: a plain INSERT colliding with UNIQUE would roll back the
+  // whole batch.
+  const db = c.env.DB
+  const now = Date.now()
+  const orderId = crypto.randomUUID()
+  const createdEvtId = crypto.randomUUID()
+  const acceptedEvtId = crypto.randomUUID()
+  const notifyJob: NotificationJob = {
     type: 'notification',
     kind: 'join_notify',
     postId: post.id,
     actorName: user.name,
     itemText: parsed.data.itemText ?? undefined,
-    dedupeSuffix: user.id,
-    outboxId,
+    // suffix = this join's event id + the recipient: a rejoin cycle
+    // produces a FRESH notification instead of being deduped away.
+    dedupeSuffix: acceptedEvtId,
+    outboxId: outboxIdFor('join_notify', post.id, `${acceptedEvtId}:${post.author_id}`),
   }
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      `INSERT INTO responses (id, post_id, user_id, kind, item_text, qty, note, price_est, created_at)
-       VALUES (?, ?, ?, 'join', ?, ?, ?, ?, ?)
-       ON CONFLICT (post_id, user_id, kind) DO UPDATE SET item_text = excluded.item_text, qty = excluded.qty, note = excluded.note, price_est = excluded.price_est`,
-    ).bind(
-      crypto.randomUUID(),
+  const guardedInsert = db.prepare(
+    `INSERT INTO orders (id, post_id, buyer_id, runner_id, item_text, note, qty,
+                         meal_price_est, fee_amount, status, created_at, updated_at)
+     SELECT ?, ?, ?, (SELECT author_id FROM posts WHERE id = ?), ?, ?, ?, ?,
+            (SELECT MIN(COALESCE(fee_offered, 0), ?) FROM posts WHERE id = ?),
+            'accepted', ?, ?
+     WHERE (SELECT status FROM posts WHERE id = ?) = 'open'
+       AND ((SELECT cutoff_at FROM posts WHERE id = ?) IS NULL
+            OR (SELECT cutoff_at FROM posts WHERE id = ?) >= ?)
+       AND ((SELECT capacity FROM posts WHERE id = ?) IS NULL
+            OR (SELECT COALESCE(SUM(qty), 0) FROM orders WHERE post_id = ?
+                  AND status IN ${ACTIVE_SQL}) + ? <=
+                (SELECT capacity FROM posts WHERE id = ?))
+     ON CONFLICT (post_id, buyer_id) DO NOTHING`,
+  )
+  const insertRes = await db.batch([
+    guardedInsert.bind(
+      orderId,
       post.id,
       user.id,
+      post.id,
       parsed.data.itemText ?? null,
-      parsed.data.qty,
       parsed.data.note ?? null,
+      parsed.data.qty,
       parsed.data.priceEst ?? null,
-      Date.now(),
+      MAX_FEE_OFFERED,
+      post.id,
+      now,
+      now,
+      post.id,
+      post.id,
+      post.id,
+      now,
+      post.id,
+      post.id,
+      parsed.data.qty,
+      post.id,
     ),
-    buildOutboxInsert(c.env.DB, job),
+    conditionalEventStmt(
+      db,
+      { id: createdEvtId, orderId, type: 'created', actorId: null, at: now },
+      orderId,
+      'accepted',
+    ),
+    conditionalEventStmt(
+      db,
+      { id: acceptedEvtId, orderId, type: 'accepted', actorId: null, at: now },
+      orderId,
+      'accepted',
+    ),
+    buildOrderConditionalOutboxInsert(db, notifyJob, orderId, 'accepted'),
   ])
-  // Best-effort immediate enqueue for low latency; failures are observable
-  // (count + last_error on the outbox row) and recoverable (bounded,
-  // backed-off drain retries), which the old silent waitUntil(send) was not.
-  c.executionCtx.waitUntil(
-    (async () => {
-      const outcome = await sendOutboxJob(c.env.DB, c.env.NOTIFY_QUEUE, job)
-      if (outcome === 'retry') {
-        console.error('[join] queue send failed; outbox drain will retry', job.outboxId)
-        const stub = c.env.FEED_CHANNELS.get(
-          c.env.FEED_CHANNELS.idFromName(post.lab_id ?? OPEN_MARKETPLACE_CHANNEL),
-        )
-        await stub.wakeSoon().catch((err: unknown) =>
-          console.error('[join] wakeSoon failed', String(err)),
-        )
-      } else if (outcome === 'dead') {
-        console.error('[join] outbox job is dead (in-app notification still exists)', job.outboxId)
-      }
-    })(),
-  )
-  return c.json({ ok: true })
+  if ((insertRes[0]?.meta?.changes ?? 0) === 1) {
+    fireOutbox(c, [notifyJob])
+    return c.json({ ok: true, order_id: orderId })
+  }
+
+  // Guard lost. Re-read to tell apart: not open anymore (410), seat taken
+  // (409 capacity_full), already in (409 already_joined), or a cancelled /
+  // expired row of mine -> rejoin (revive it with the same guarded rules).
+  const existing = await db
+    .prepare('SELECT id, status FROM orders WHERE post_id = ? AND buyer_id = ?')
+    .bind(post.id, user.id)
+    .first<{ id: string; status: OrderStatus }>()
+  if (!existing) {
+    const fresh = await loadPost(c, post.id)
+    if (!fresh || effectiveStatus(fresh, Date.now()) !== 'open') {
+      return c.json({ error: 'closed' }, 410)
+    }
+    return c.json({ error: 'capacity_full' }, 409)
+  }
+  if (existing.status !== 'cancelled' && existing.status !== 'expired') {
+    return c.json({ error: 'already_joined' }, 409)
+  }
+
+  const reopenedEvtId = crypto.randomUUID()
+  const rejoinJob: NotificationJob = {
+    ...notifyJob,
+    dedupeSuffix: reopenedEvtId,
+    outboxId: outboxIdFor('join_notify', post.id, `${reopenedEvtId}:${post.author_id}`),
+  }
+  const rejoinUpd = await db
+    .prepare(
+      `UPDATE orders
+         SET status = 'accepted', item_text = ?, note = ?, qty = ?, meal_price_est = ?,
+             fee_amount = (SELECT MIN(COALESCE(fee_offered, 0), ?) FROM posts WHERE id = ?),
+             updated_at = ?
+       WHERE id = ? AND status IN ('cancelled','expired')
+         AND (SELECT status FROM posts WHERE id = ?) = 'open'
+         AND ((SELECT cutoff_at FROM posts WHERE id = ?) IS NULL
+              OR (SELECT cutoff_at FROM posts WHERE id = ?) >= ?)
+         AND ((SELECT capacity FROM posts WHERE id = ?) IS NULL
+              OR (SELECT COALESCE(SUM(qty), 0) FROM orders WHERE post_id = ?
+                    AND status IN ${ACTIVE_SQL}) + ? <=
+                  (SELECT capacity FROM posts WHERE id = ?))`,
+    )
+    .bind(
+      parsed.data.itemText ?? null,
+      parsed.data.note ?? null,
+      parsed.data.qty,
+      parsed.data.priceEst ?? null,
+      MAX_FEE_OFFERED,
+      post.id,
+      now,
+      existing.id,
+      post.id,
+      post.id,
+      post.id,
+      now,
+      post.id,
+      post.id,
+      parsed.data.qty,
+      post.id,
+    )
+    .run()
+  if ((rejoinUpd.meta?.changes ?? 0) === 1) {
+    // Guard won: event + notification (still conditional as defense).
+    await db.batch([
+      conditionalEventStmt(
+        db,
+        { id: reopenedEvtId, orderId: existing.id, type: 'reopened', actorId: user.id, at: now },
+        existing.id,
+        'accepted',
+      ),
+      buildOrderConditionalOutboxInsert(db, rejoinJob, existing.id, 'accepted'),
+    ])
+    fireOutbox(c, [rejoinJob])
+    return c.json({ ok: true, order_id: existing.id })
+  }
+  const cur = await db
+    .prepare('SELECT status FROM orders WHERE id = ?')
+    .bind(existing.id)
+    .first<{ status: OrderStatus }>()
+  if (cur && cur.status === 'accepted') return c.json({ ok: true, order_id: existing.id })
+  const fresh = await loadPost(c, post.id)
+  if (!fresh || effectiveStatus(fresh, Date.now()) !== 'open') {
+    return c.json({ error: 'closed' }, 410)
+  }
+  return c.json({ error: 'capacity_full' }, 409)
 })
 
 posts.post('/:id/leave', async (c) => {
   const user = c.get('user')
   const post = await loadPost(c, c.req.param('id'))
   if (!post) return c.json({ error: 'not_found' }, 404)
-  // Buyer list is frozen after close/cancel/cutoff (same 410 semantics as join).
-  if (effectiveStatus(post, Date.now()) !== 'open') return c.json({ error: 'closed' }, 410)
-  await c.env.DB.prepare(
-    "DELETE FROM responses WHERE post_id = ? AND user_id = ? AND kind = 'join'",
+  // R2: leave is an ORDER operation (winding down my own seat), not a
+  // response-row delete. Only requested/accepted orders may leave; an
+  // order already buying (or past) is in motion and stays as it is
+  // (review B-3). Legacy responses rows are deliberately NOT deleted -
+  // expand/contract keeps old child rows; the read layer is orders-based
+  // (mandatory design-review fix 2a).
+  const order = await c.env.DB.prepare(
+    'SELECT id, status FROM orders WHERE post_id = ? AND buyer_id = ?',
   )
     .bind(post.id, user.id)
+    .first<{ id: string; status: OrderStatus }>()
+  if (!order) return c.json({ ok: true }) // nothing of mine in this run
+  if (order.status === 'cancelled') return c.json({ ok: true, idempotent: true })
+  if (order.status !== 'requested' && order.status !== 'accepted') {
+    return c.json({ error: 'invalid_transition' }, 409)
+  }
+
+  const db = c.env.DB
+  const now = Date.now()
+  const eventId = crypto.randomUUID()
+  const job = orderNotifyJob(post.id, order.id, eventId, post.author_id, 'leave')
+  // Guard first, downstream second (same pattern as /api/orders/:id/
+  // transitions): the conditional UPDATE is the mutex; events/outbox are
+  // only written by the request that actually flipped the order.
+  const res = await db
+    .prepare(
+      "UPDATE orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('requested','accepted')",
+    )
+    .bind(now, order.id)
     .run()
+  if ((res.meta?.changes ?? 0) === 0) {
+    const cur = await db.prepare('SELECT status FROM orders WHERE id = ?')
+      .bind(order.id)
+      .first<{ status: OrderStatus }>()
+    if (cur?.status === 'cancelled') return c.json({ ok: true, idempotent: true })
+    return c.json({ error: 'invalid_transition' }, 409)
+  }
+  await db.batch([
+    conditionalEventStmt(
+      db,
+      { id: eventId, orderId: order.id, type: 'cancel', actorId: user.id, at: now },
+      order.id,
+      'cancelled',
+    ),
+    buildOrderConditionalOutboxInsert(db, job, order.id, 'cancelled'),
+  ])
+  fireOutbox(c, [job])
   return c.json({ ok: true })
 })
 
@@ -741,10 +974,20 @@ posts.post('/:id/claim', async (c) => {
     .first()
   if (!helper) return c.json({ error: 'responder_not_found' }, 404)
 
+  // R2 pre-read: does the author already have an order on this post?
+  // After runner_released that row is 'cancelled' - re-claiming REVIVES it
+  // via the conditional UPDATE below instead of colliding with
+  // UNIQUE(post_id, buyer_id) (mandatory design-review fix 3).
+  const authorOrder = await c.env.DB.prepare(
+    'SELECT id, status FROM orders WHERE post_id = ? AND buyer_id = ?',
+  )
+    .bind(post.id, user.id)
+    .first<{ id: string; status: OrderStatus }>()
+
   // Atomic claim guard: the conditional UPDATE is the single authority for
   // "one buyer per post". SQLite serialises writes, so exactly one concurrent
   // request sees changes=1; everyone else sees changes=0 and cannot touch
-  // claims. (batch() is not used as the mutex — its transaction semantics are
+  // claims. (batch() is not used as the mutex - its transaction semantics are
   // not identical local vs production, and the old last-write-wins
   // ON CONFLICT DO UPDATE let a second claimer silently replace the first.)
   const won = await c.env.DB.prepare(
@@ -764,15 +1007,76 @@ posts.post('/:id/claim', async (c) => {
     if (existing?.responder_id === responderId) return c.json({ ok: true })
     return c.json({ error: 'invalid_state' }, 409)
   }
-  await c.env.DB.prepare(
-    'INSERT INTO claims (post_id, responder_id, created_at) VALUES (?, ?, ?) ON CONFLICT(post_id) DO NOTHING',
-  )
-    .bind(post.id, responderId, Date.now())
-    .run()
+
+  // R2: claiming also creates the author's own order (they are the payer;
+  // the claimed helper becomes runner_id). Same batch as the claims upsert,
+  // all downstream writes conditional on the order really being accepted.
+  const db = c.env.DB
+  const now = Date.now()
+  const reopen =
+    authorOrder != null && (authorOrder.status === 'cancelled' || authorOrder.status === 'expired')
+  const orderId = reopen ? authorOrder!.id : crypto.randomUUID()
+  const createdEvtId = crypto.randomUUID()
+  const acceptedEvtId = crypto.randomUUID()
+  const job = orderNotifyJob(post.id, orderId, acceptedEvtId, responderId, 'claim_accepted')
+  const stmts: D1PreparedStatement[] = [
+    db.prepare(
+      `INSERT INTO claims (post_id, responder_id, created_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(post_id) DO UPDATE SET responder_id = excluded.responder_id, created_at = excluded.created_at`,
+    ).bind(post.id, responderId, now),
+  ]
+  if (reopen) {
+    stmts.push(
+      db
+        .prepare(
+          "UPDATE orders SET runner_id = ?, status = 'accepted', updated_at = ? WHERE id = ? AND status IN ('cancelled','expired')",
+        )
+        .bind(responderId, now, authorOrder!.id),
+      conditionalEventStmt(
+        db,
+        { id: acceptedEvtId, orderId, type: 'reopened', actorId: user.id, at: now },
+        orderId,
+        'accepted',
+      ),
+    )
+  } else if (authorOrder == null) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO orders (id, post_id, buyer_id, runner_id, qty, fee_amount, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 1, (SELECT MIN(COALESCE(fee_offered, 0), ?) FROM posts WHERE id = ?), 'accepted', ?, ?)
+           ON CONFLICT (post_id, buyer_id) DO NOTHING`,
+        )
+        .bind(orderId, post.id, user.id, responderId, MAX_FEE_OFFERED, post.id, now, now),
+      conditionalEventStmt(
+        db,
+        { id: createdEvtId, orderId, type: 'created', actorId: user.id, at: now },
+        orderId,
+        'accepted',
+      ),
+      conditionalEventStmt(
+        db,
+        { id: acceptedEvtId, orderId, type: 'accepted', actorId: user.id, at: now },
+        orderId,
+        'accepted',
+      ),
+    )
+  }
+  stmts.push(buildOrderConditionalOutboxInsert(db, job, orderId, 'accepted'))
+  await db.batch(stmts)
+  fireOutbox(c, [job])
   return c.json({ ok: true })
 })
 
-// Author closes/cancels. Offers normally close via cutoff (M5 alarm); early close allowed.
+// Author closes/cancels. Offers normally close via cutoff (the DO alarm);
+// early close is allowed. R2: winding a post down cascades into its
+// orders - but only orders that were never promised a future transaction:
+//   close/cutoff -> only 'requested' orders expire (B-2: accepted runs
+//     complete normally, exactly like the DO does at cutoff);
+//   cancel (author) -> 'requested' AND 'accepted' orders cancel (PM
+//     decision) with an event + buyer notification; anything at buying or
+//     later is already in motion and the parties finish it themselves.
 posts.post('/:id/close', async (c) => close(c, 'closed'))
 posts.post('/:id/cancel', async (c) => close(c, 'cancelled'))
 
@@ -784,10 +1088,92 @@ async function close(c: Context<AppEnv>, status: 'closed' | 'cancelled') {
   if (post.status !== 'open' && post.status !== 'claimed') {
     return c.json({ error: 'invalid_state' }, 409)
   }
-  await c.env.DB.prepare('UPDATE posts SET status = ?, closed_at = ? WHERE id = ?')
-    .bind(status, Date.now(), post.id)
+  const db = c.env.DB
+  const now = Date.now()
+  const terminal: OrderStatus = status === 'cancelled' ? 'cancelled' : 'expired'
+  const cascadeFrom =
+    status === 'cancelled' ? "IN ('requested','accepted')" : "= 'requested'"
+  // Guarded post close first (a concurrent close/cancel loses here, and
+  // only the winner cascades into orders - otherwise both requests would
+  // each write their own post_cancelled events).
+  const postUpd = await db
+    .prepare("UPDATE posts SET status = ?, closed_at = ? WHERE id = ? AND status IN ('open','claimed')")
+    .bind(status, now, post.id)
     .run()
+  if ((postUpd.meta?.changes ?? 0) === 0) {
+    const cur = await loadPost(c, post.id)
+    if (cur && cur.status === status) return c.json({ ok: true, idempotent: true })
+    return c.json({ error: 'invalid_state' }, 409)
+  }
+  const affected = await db
+    .prepare(`SELECT id, buyer_id FROM orders WHERE post_id = ? AND status ${cascadeFrom}`)
+    .bind(post.id)
+    .all<{ id: string; buyer_id: string }>()
+  if ((affected.results ?? []).length === 0) return c.json({ ok: true })
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `UPDATE orders SET status = ?, updated_at = ? WHERE post_id = ? AND status ${cascadeFrom}`,
+      )
+      .bind(terminal, now, post.id),
+  ]
+  const jobs: NotificationJob[] = []
+  for (const o of affected.results ?? []) {
+    const evId = crypto.randomUUID()
+    const evtType = status === 'cancelled' ? 'post_cancelled' : 'expire'
+    stmts.push(
+      conditionalEventStmt(
+        db,
+        {
+          id: evId,
+          orderId: o.id,
+          type: evtType,
+          actorId: status === 'cancelled' ? user.id : null,
+          at: now,
+          data: { post_status: status },
+        },
+        o.id,
+        terminal,
+      ),
+    )
+    const job = orderNotifyJob(post.id, o.id, evId, o.buyer_id, evtType)
+    jobs.push(job)
+    stmts.push(buildOrderConditionalOutboxInsert(db, job, o.id, terminal))
+  }
+  await db.batch(stmts)
+  fireOutbox(c, jobs)
   return c.json({ ok: true })
+}
+
+/**
+ * Best-effort immediate enqueue for low latency; failures are observable
+ * (attempts + last_error on the outbox row) and recoverable (bounded,
+ * backed-off drain retries from the channel alarm). Any FeedChannel
+ * instance drains the table-wide outbox, so the shared open-marketplace
+ * channel is always a valid wake target.
+ */
+function fireOutbox(
+  c: { env: Env; executionCtx: { waitUntil(promise: Promise<unknown>): void } },
+  jobs: NotificationJob[],
+) {
+  c.executionCtx.waitUntil(
+    (async () => {
+      for (const job of jobs) {
+        const outcome = await sendOutboxJob(c.env.DB, c.env.NOTIFY_QUEUE, job)
+        if (outcome === 'retry') {
+          console.error('[posts] queue send failed; outbox drain will retry', job.outboxId)
+          const stub = c.env.FEED_CHANNELS.get(
+            c.env.FEED_CHANNELS.idFromName(OPEN_MARKETPLACE_CHANNEL),
+          )
+          await stub.wakeSoon().catch((err: unknown) =>
+            console.error('[posts] wakeSoon failed', String(err)),
+          )
+        } else if (outcome === 'dead') {
+          console.error('[posts] outbox job is dead (in-app notification still exists)', job.outboxId)
+        }
+      }
+    })(),
+  )
 }
 
 async function loadPost(c: { env: Env }, id: string | undefined) {

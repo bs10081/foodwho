@@ -1,10 +1,12 @@
 import { DurableObject } from 'cloudflare:workers'
 import {
   buildConditionalOutboxInsert,
+  buildOrderConditionalOutboxInsert,
   drainOutbox,
   outboxIdFor,
   type NotificationJob,
 } from '../notify/outbox.ts'
+import { conditionalEventStmt, orderNotifyJob } from '../orders/core.ts'
 
 /**
  * One FeedChannel instance per lab channel.
@@ -99,12 +101,50 @@ export class FeedChannel extends DurableObject<Env> {
         postId: p.id,
         outboxId: outboxIdFor('offer_cutoff', p.id),
       }
-      const results = await db.batch([
+      // R2 (review B-2): an offer reaching its cutoff becomes 'closed',
+      // NOT 'expired' - and only orders that were never confirmed ('requested',
+      // reserved for a future approval switch) expire here. Accepted orders
+      // keep running: the runner has a seat and the parties finish it.
+      const pendingOrders = await db
+        .prepare("SELECT id, buyer_id FROM orders WHERE post_id = ? AND status = 'requested'")
+        .bind(p.id)
+        .all<{ id: string; buyer_id: string }>()
+      const stmts = [
         db
           .prepare("UPDATE posts SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'open'")
           .bind(now, p.id),
+        db
+          .prepare("UPDATE orders SET status = 'expired', updated_at = ? WHERE post_id = ? AND status = 'requested'")
+          .bind(now, p.id),
         buildConditionalOutboxInsert(db, job, 'closed'),
-      ])
+      ]
+      const results = await db.batch(stmts)
+      // Only the pass whose cascade UPDATE actually flipped rows writes the
+      // per-order events/notifications (two DO instances can processDue the
+      // same post; the conditional INSERT alone cannot tell them apart).
+      if ((results[1]?.meta?.changes ?? 0) > 0) {
+        const evtStmts: D1PreparedStatement[] = []
+        for (const o of pendingOrders.results ?? []) {
+          const evId = crypto.randomUUID()
+          evtStmts.push(
+            conditionalEventStmt(
+              db,
+              { id: evId, orderId: o.id, type: 'expire', actorId: null, at: now, data: { post_cutoff: true } },
+              o.id,
+              'expired',
+            ),
+          )
+          evtStmts.push(
+            buildOrderConditionalOutboxInsert(
+              db,
+              orderNotifyJob(p.id, o.id, evId, o.buyer_id, 'expire'),
+              o.id,
+              'expired',
+            ),
+          )
+        }
+        if (evtStmts.length > 0) await db.batch(evtStmts)
+      }
       if ((results[0]?.meta?.changes ?? 0) > 0) offersClosed++
     }
 
@@ -130,12 +170,46 @@ export class FeedChannel extends DurableObject<Env> {
         postId: p.id,
         outboxId: outboxIdFor('request_unclaimed', p.id),
       }
-      const results = await db.batch([
+      // A request past its deadline without a claim has no orders by
+      // construction (claim only succeeds before the cutoff); the cascade
+      // is here so the rule stays uniform if 'requested' orders ever exist.
+      const pendingOrders = await db
+        .prepare("SELECT id, buyer_id FROM orders WHERE post_id = ? AND status = 'requested'")
+        .bind(p.id)
+        .all<{ id: string; buyer_id: string }>()
+      const stmts = [
         db
           .prepare("UPDATE posts SET status = 'expired', closed_at = ? WHERE id = ? AND status = 'open'")
           .bind(now, p.id),
+        db
+          .prepare("UPDATE orders SET status = 'expired', updated_at = ? WHERE post_id = ? AND status = 'requested'")
+          .bind(now, p.id),
         buildConditionalOutboxInsert(db, job, 'expired'),
-      ])
+      ]
+      const results = await db.batch(stmts)
+      if ((results[1]?.meta?.changes ?? 0) > 0) {
+        const evtStmts: D1PreparedStatement[] = []
+        for (const o of pendingOrders.results ?? []) {
+          const evId = crypto.randomUUID()
+          evtStmts.push(
+            conditionalEventStmt(
+              db,
+              { id: evId, orderId: o.id, type: 'expire', actorId: null, at: now, data: { post_cutoff: true } },
+              o.id,
+              'expired',
+            ),
+          )
+          evtStmts.push(
+            buildOrderConditionalOutboxInsert(
+              db,
+              orderNotifyJob(p.id, o.id, evId, o.buyer_id, 'expire'),
+              o.id,
+              'expired',
+            ),
+          )
+        }
+        if (evtStmts.length > 0) await db.batch(evtStmts)
+      }
       if ((results[0]?.meta?.changes ?? 0) > 0) requestsExpired++
     }
 

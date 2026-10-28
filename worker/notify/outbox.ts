@@ -35,6 +35,14 @@ export type NotificationJob = {
   itemText?: string
   dedupeSuffix?: string
   outboxId: string
+  // R2 order_update only: which order changed, who must be notified, and
+  // which transition happened. The outbox id suffix is
+  // `<order_events.id>:<recipient_id>` so one event with several recipients
+  // (or a rejoin cycle revisiting the same status) never dedupes away a
+  // notification that belongs to someone else.
+  orderId?: string
+  recipientId?: string
+  eventType?: string
 }
 
 export const OUTBOX_MAX_ATTEMPTS = 8
@@ -92,6 +100,35 @@ export function buildConditionalOutboxInsert(
       JSON.stringify(job),
       Date.now(),
       job.postId,
+      requireStatus,
+    )
+}
+
+/** Conditional version keyed on an ORDER instead of a post: insert only if
+ *  the guarded transition in the SAME batch actually won (the order really
+ *  has the expected status now). Used by every orders state-machine write,
+ *  so the loser of a race (two concurrent settles, a lost capacity guard)
+ *  never produces a notification. */
+export function buildOrderConditionalOutboxInsert(
+  db: D1Database,
+  job: NotificationJob,
+  orderId: string,
+  requireStatus: string,
+) {
+  return db
+    .prepare(
+      `INSERT INTO notify_outbox (id, kind, post_id, payload, created_at)
+       SELECT ?, ?, ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM orders WHERE id = ? AND status = ?)
+       ON CONFLICT(id) DO NOTHING`,
+    )
+    .bind(
+      job.outboxId,
+      job.kind,
+      job.postId,
+      JSON.stringify(job),
+      Date.now(),
+      orderId,
       requireStatus,
     )
 }

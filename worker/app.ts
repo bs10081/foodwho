@@ -11,6 +11,7 @@ import { bootstrap } from './routes/bootstrap.ts'
 import { ai } from './routes/ai.ts'
 import { notifications } from './routes/notifications.ts'
 import { posts } from './routes/posts.ts'
+import { orders } from './routes/orders.ts'
 import { pickupPoints } from './routes/pickup-points.ts'
 import { guardrails } from './routes/guardrails.ts'
 
@@ -92,6 +93,7 @@ app.route('/api/admin/settings', adminSettings)
 app.route('/api/ai', ai)
 app.route('/api/notifications', notifications)
 app.route('/api/posts', posts)
+app.route('/api/orders', orders)
 app.route('/api/pickup-points', pickupPoints)
 app.route('/api/guardrails', guardrails)
 

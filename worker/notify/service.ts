@@ -64,6 +64,9 @@ export async function processNotification(
     actorName?: string
     itemText?: string
     dedupeSuffix?: string
+    orderId?: string
+    recipientId?: string
+    eventType?: string
   },
   deps?: { sendMailFn?: (env: Env, mail: MailInput) => Promise<void> },
 ): Promise<{
@@ -84,10 +87,14 @@ export async function processNotification(
   const recipients: Recipient[] = []
 
   if (event.kind === 'offer_cutoff') {
+    // R2: the participant list comes from ORDERS (the single authority for
+    // group membership). Declined / cancelled / expired buyers dropped out
+    // of the run and must not appear here anymore (review B-3).
     const joins = await env.DB.prepare(
-      `SELECT r.user_id, r.item_text, r.qty, u.name AS user_name
-       FROM responses r JOIN user u ON u.id = r.user_id
-       WHERE r.post_id = ? AND r.kind = 'join'`,
+      `SELECT o.buyer_id AS user_id, o.item_text, o.qty, u.name AS user_name
+       FROM orders o JOIN user u ON u.id = o.buyer_id
+       WHERE o.post_id = ?
+         AND o.status IN ('accepted','buying','bought','at_pickup','picked_up')`,
     )
       .bind(post.id)
       .all<{ user_id: string; item_text: string | null; qty: number; user_name: string }>()
@@ -110,6 +117,16 @@ export async function processNotification(
         item: event.itemText ?? '—',
       },
     })
+  } else if (event.kind === 'order_update') {
+    // R2: exactly the counterpart of whoever acted (or the affected buyer
+    // for system transitions). The writer chose recipientId at transition
+    // time; one job per recipient keeps dedupe honest.
+    if (event.recipientId) {
+      recipients.push({
+        userId: event.recipientId,
+        vars: { preview, event: event.eventType ?? 'updated', order: event.orderId ?? '' },
+      })
+    }
   }
 
   let created = 0
@@ -139,6 +156,11 @@ export async function processNotification(
       )
       .run()
     if ((info.meta?.changes ?? 0) > 0) created++
+
+    // R2: order updates are deliberately IN-APP ONLY. Skipping before the
+    // email claim means email_sent_at stays NULL and the Resend budget is
+    // never touched (state-machine churn must not become mail spam).
+    if (event.kind === 'order_update') continue
 
     // Email to this recipient if preferred and not already sent for this event.
     const user = await env.DB.prepare(
