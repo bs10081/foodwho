@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router'
 
 import { FeedList, FilterBar } from '../components/FeedView.tsx'
 import { Compose } from '../components/Compose.tsx'
+import { OrdersView } from '../components/OrdersView.tsx'
 import { api, type PickupPoint } from '../lib/api.ts'
 import { useSession } from '../lib/auth-client.ts'
 import { useAreaList, useFeed } from '../lib/use-feed.ts'
@@ -142,33 +143,13 @@ export function PublishPage() {
   )
 }
 
-/** 訂單: posts you authored, joined, helped or claimed. */
+/** 訂單: my orders in both roles (R2 unified orders state machine). */
 export function OrdersPage() {
   const { t } = useTranslation('feed')
-  const { data: session } = useSession()
-  const uiLang = useUiLang()
-  const feed = useFeed(45_000, {}, uiLang)
-
-  const posts = useMemo(() => {
-    const uid = session?.user?.id ?? ''
-    return feed.posts.filter(
-      (p) => p.author_id === uid || p.mine > 0 || p.claim_responder_id === uid,
-    )
-  }, [feed.posts, session?.user?.id])
-
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">{t('orders.title')}</h1>
-      <FeedList
-        posts={posts}
-        state={feed.state}
-        currentUserId={session?.user?.id ?? ''}
-        signedIn={Boolean(session?.user)}
-        uiLang={uiLang}
-        onChanged={() => void feed.refresh()}
-        empty={t('empty.orders')}
-        emptyCta={{ to: '/', label: t('emptyCta.explore') }}
-      />
+      <OrdersView empty={t('empty.orders')} />
     </div>
   )
 }

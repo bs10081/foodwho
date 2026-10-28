@@ -19,6 +19,7 @@ export default {
     join_notify: '有人加入了你的揪團',
     offer_cutoff: '揪團已截止 — 去買吧！',
     request_unclaimed: '你的需求到時間還沒人認領',
+    order_update: '你的訂單有更新',
   },
   time: {
     loading: '載入中…',

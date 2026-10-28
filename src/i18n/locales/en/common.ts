@@ -19,6 +19,7 @@ export default {
     join_notify: 'Someone joined your offer',
     offer_cutoff: 'Order run closed — time to buy!',
     request_unclaimed: 'Your request was not claimed in time',
+    order_update: 'Your order was updated',
   },
   time: {
     loading: 'Loading…',

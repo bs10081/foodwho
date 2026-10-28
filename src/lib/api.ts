@@ -37,6 +37,54 @@ export type PickupPoint = {
 
 export type AreaEntry = { area: string; posts: number }
 
+// R2 orders (GET /api/orders/mine): rows for one role view + the server's
+// per-row next actions (the state machine lives server-side; the UI only
+// renders what the API says is allowed).
+export type OrderView = {
+  id: string
+  post_id: string
+  buyer_id: string
+  runner_id: string
+  item_text: string | null
+  note: string | null
+  qty: number
+  meal_price_est: number | null
+  meal_price_actual: number | null
+  fee_amount: number
+  status: string
+  created_at: number
+  updated_at: number
+  legacy: boolean
+}
+
+export type OrderEventRow = {
+  id: string
+  type: string
+  actor_id: string | null
+  at: number
+  data: unknown
+}
+
+export type OrderRow = {
+  role: 'buyer' | 'runner'
+  order: OrderView
+  post: {
+    id: string
+    kind: 'request' | 'offer'
+    body: string
+    status: string
+    store_name: string | null
+    author_name: string
+    runner_name: string
+    buyer_name: string
+    pickup_point_name: string | null
+  }
+  next_actions: string[]
+  events: OrderEventRow[]
+}
+
+export type OrdersMine = { buyer: OrderRow[]; runner: OrderRow[] }
+
 export type ProfilePatch = {
   name?: string
   labId?: string | null

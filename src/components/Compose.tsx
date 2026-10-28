@@ -51,6 +51,8 @@ export function Compose({
   const [pickupPointId, setPickupPointId] = useState('')
   const [area, setArea] = useState(defaultArea ?? '')
   const [fee, setFee] = useState('')
+  // R2: optional hard seat cap for offer runs (empty = unlimited).
+  const [capacity, setCapacity] = useState('')
   const [status, setStatus] = useState<'idle' | 'posting' | 'posted'>('idle')
   const [error, setError] = useState<string | null>(null)
 
@@ -103,6 +105,10 @@ export function Compose({
           feeOffered:
             kind === 'request' && fee !== ''
               ? Math.min(500, Math.max(0, Math.floor(Number(fee)) || 0))
+              : null,
+          capacity:
+            kind === 'offer' && capacity !== ''
+              ? Math.min(50, Math.max(1, Math.floor(Number(capacity)) || 1))
               : null,
         },
       })
@@ -282,6 +288,21 @@ export function Compose({
               onChange={(e) => setFee(e.target.value)}
               placeholder="0"
               title={t('compose.feeHint')}
+              className="w-20 rounded-md border border-stone-300 bg-white px-2 py-1"
+            />
+          </label>
+        )}
+        {kind === 'offer' && (
+          <label className="flex items-center gap-2">
+            <span className="text-stone-600">{t('compose.capacityLabel')}</span>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={capacity}
+              onChange={(e) => setCapacity(e.target.value)}
+              placeholder={t('compose.capacityPlaceholder')}
+              title={t('compose.capacityHint')}
               className="w-20 rounded-md border border-stone-300 bg-white px-2 py-1"
             />
           </label>
