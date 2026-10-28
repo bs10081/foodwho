@@ -9,6 +9,7 @@ import sql0005 from '../../migrations/0005_posts_expired_status.sql?raw'
 import sql0006 from '../../migrations/0006_notify_outbox.sql?raw'
 import sql0007 from '../../migrations/0007_delivery_claims.sql?raw'
 import sql0008 from '../../migrations/0008_open_marketplace_expand.sql?raw'
+import sql0009 from '../../migrations/0009_open_marketplace_guardrails.sql?raw'
 
 /** Run each statement separately (fine for plain DDL/DML files). */
 export async function execSql(sql: string): Promise<void> {
@@ -61,4 +62,5 @@ export async function applyAppSchema(): Promise<void> {
   await execSql(sql0006)
   await execSql(sql0007)
   await execBatch(sql0008) // posts rebuild again (defer_foreign_keys) — one transaction like wrangler
+  await execSql(sql0009) // R1.5 reports/blocks tables
 }

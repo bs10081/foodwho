@@ -27,7 +27,56 @@ export function SettingsPage() {
       </section>
 
       <SmtpPanel />
+
+      <AdminReportsPanel />
     </div>
+  )
+}
+
+/**
+ * R1.5 admin-only, READ-ONLY list of user reports. Hidden for everyone
+ * else (the endpoint is requireAdmin; a 403 renders nothing).
+ */
+type ReportRow = {
+  id: string
+  kind: 'post' | 'user'
+  target_id: string
+  reason: string | null
+  created_at: number
+  reporter_name: string
+  target_label: string | null
+}
+
+function AdminReportsPanel() {
+  const { t } = useTranslation('settings')
+  const [rows, setRows] = useState<ReportRow[] | null>(null)
+
+  useEffect(() => {
+    api<{ reports: ReportRow[] }>('/api/guardrails/reports')
+      .then((r) => setRows(r.reports))
+      .catch(() => setRows(null))
+  }, [])
+
+  if (rows === null || rows.length === 0) return null
+  return (
+    <section>
+      <h2 className="text-lg font-semibold">{t('adminReports.title')}</h2>
+      <ul className="mt-3 space-y-2">
+        {rows.map((r) => (
+          <li key={r.id} className="rounded-lg border border-stone-200 bg-white p-3 text-sm">
+            <span className="font-semibold">
+              {t(r.kind === 'post' ? 'adminReports.post' : 'adminReports.user')}
+            </span>{' '}
+            <span className="text-stone-600">{r.target_label ?? r.target_id}</span>
+            <div className="mt-1 text-xs text-stone-500">
+              {t('adminReports.by', { name: r.reporter_name })} ·{' '}
+              {new Date(r.created_at).toLocaleString()}
+            </div>
+            {r.reason && <div className="mt-1 text-stone-700">{r.reason}</div>}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

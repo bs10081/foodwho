@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
 import { api, ApiError, type Lab, type PickupPoint } from '../lib/api.ts'
@@ -100,7 +101,9 @@ export function Compose({
           pickupPointId: pickupPointId || null,
           area: area.trim() || null,
           feeOffered:
-            kind === 'request' && fee !== '' ? Math.max(0, Math.floor(Number(fee)) || 0) : null,
+            kind === 'request' && fee !== ''
+              ? Math.min(500, Math.max(0, Math.floor(Number(fee)) || 0))
+              : null,
         },
       })
       setStatus('posted')
@@ -110,16 +113,19 @@ export function Compose({
       onPosted()
     } catch (err) {
       if (err instanceof ApiError && err.status === 429) {
-        let sec = 120
-        try {
-          const parsed = JSON.parse(err.message.split(': ').slice(1).join(': ')) as {
-            retry_after_ms?: number
+        const bodyText = err.message.split(': ').slice(1).join(': ')
+        if (bodyText.includes('active_posts_limit')) {
+          setError(t('compose.activeLimit'))
+        } else {
+          let sec = 120
+          try {
+            const parsed = JSON.parse(bodyText) as { retry_after_ms?: number }
+            if (parsed.retry_after_ms) sec = Math.ceil(parsed.retry_after_ms / 1000)
+          } catch {
+            /* keep default */
           }
-          if (parsed.retry_after_ms) sec = Math.ceil(parsed.retry_after_ms / 1000)
-        } catch {
-          /* keep default */
+          setError(t('compose.rateLimited', { sec }))
         }
-        setError(t('compose.rateLimited', { sec }))
       } else {
         setError(t('compose.error'))
       }
@@ -271,7 +277,7 @@ export function Compose({
             <input
               type="number"
               min={0}
-              max={100000}
+              max={500}
               value={fee}
               onChange={(e) => setFee(e.target.value)}
               placeholder="0"
@@ -311,6 +317,12 @@ export function Compose({
       {status === 'posted' && (
         <p className="mt-2 text-sm text-emerald-700">{t('compose.posted')}</p>
       )}
+      <p className="mt-2 text-xs text-stone-500">
+        {t('compose.termsBefore')}{' '}
+        <Link to="/terms" className="underline hover:text-stone-700">
+          {t('termsLink', { ns: 'common' })}
+        </Link>
+      </p>
       {error && <p className="mt-2 text-sm text-red-700">{error}</p>}
     </form>
   )

@@ -49,4 +49,10 @@ export default {
     transportNote:
       'Only Resend is supported right now: Host must be smtp.resend.com and the password field holds the Resend API key (https://api.resend.com). Port / implicit TLS / username are retained fields unused by this path; other hosts fail explicitly.',
   },
+  adminReports: {
+    title: 'Reports from users',
+    post: 'Post',
+    user: 'User',
+    by: 'Reported by: {{name}}',
+  },
 } as const

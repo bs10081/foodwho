@@ -12,6 +12,7 @@ import { ai } from './routes/ai.ts'
 import { notifications } from './routes/notifications.ts'
 import { posts } from './routes/posts.ts'
 import { pickupPoints } from './routes/pickup-points.ts'
+import { guardrails } from './routes/guardrails.ts'
 
 export type AppEnv = {
   Bindings: Env
@@ -92,6 +93,7 @@ app.route('/api/ai', ai)
 app.route('/api/notifications', notifications)
 app.route('/api/posts', posts)
 app.route('/api/pickup-points', pickupPoints)
+app.route('/api/guardrails', guardrails)
 
 app.notFound((c) => c.json({ error: 'not_found' }, 404))
 

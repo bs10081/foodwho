@@ -62,10 +62,38 @@ export function PostCard({
   const [detailError, setDetailError] = useState(false)
   const [stale, setStale] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [reported, setReported] = useState(false)
+  const [muted, setMuted] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const claimingRef = useRef(false)
   const isAuthor = post.author_id === currentUserId
   const joined = post.kind === 'offer' && post.mine > 0
+
+  // R1.5 guardrail actions (report / block author). Both are safe to
+  // repeat server-side; the UI hides the card after a block.
+  async function reportPost() {
+    try {
+      await api('/api/guardrails/reports', {
+        method: 'POST',
+        body: { kind: 'post', targetId: post.id },
+      })
+      setReported(true)
+    } catch {
+      setActionError(t('actions.reportFailed'))
+    }
+  }
+  async function blockAuthor() {
+    if (!post.author_id) return
+    try {
+      await api('/api/guardrails/blocks', {
+        method: 'POST',
+        body: { userId: post.author_id },
+      })
+      setMuted(true)
+    } catch {
+      setActionError(t('actions.reportFailed'))
+    }
+  }
 
   const needsTranslation = post.lang !== lang
   const [translation, setTranslation] = useState<string | null>(post.body_translated ?? null)
@@ -196,6 +224,7 @@ export function PostCard({
   const closedish = post.status !== 'open' || (detail != null && detail.post.status !== 'open') || claimed
   const canClaim = isAuthor && post.kind === 'request' && !closedish && !pastCutoff && !stale
 
+  if (muted) return null
   return (
     <article className="rounded-lg border border-stone-200 bg-white p-4">
       <header className="flex flex-wrap items-center gap-2 text-xs">
@@ -398,6 +427,21 @@ export function PostCard({
             </>
           )}
         </footer>
+      )}
+
+      {signedIn && !isAuthor && post.author_id != null && (
+        <div className="mt-2 flex gap-3 text-xs text-stone-400">
+          <button
+            onClick={() => void reportPost()}
+            disabled={reported}
+            className="cursor-pointer hover:text-stone-600 disabled:cursor-default"
+          >
+            {reported ? t('actions.reported') : t('actions.report')}
+          </button>
+          <button onClick={() => void blockAuthor()} className="cursor-pointer hover:text-stone-600">
+            {t('actions.blockAuthor')}
+          </button>
+        </div>
       )}
 
       {(claimError || detailError || actionError) && (

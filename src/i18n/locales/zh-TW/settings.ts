@@ -49,4 +49,10 @@ export default {
     transportNote:
       '目前僅支援 Resend：Host 必須是 smtp.resend.com，密碼欄填 Resend API key（https://api.resend.com）。Port／隱式 TLS／使用者為保留欄位，此路徑不使用；其他 Host 會明確報錯。',
   },
+  adminReports: {
+    title: '使用回饋（檢舉紀錄）',
+    post: '貼文',
+    user: '使用者',
+    by: '檢舉人：{{name}}',
+  },
 } as const

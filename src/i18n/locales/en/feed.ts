@@ -61,6 +61,8 @@ export default {
     posted: 'Posted.',
     error: 'Could not post. Check the content or try again.',
     rateLimited: 'You just posted — wait {{sec}}s.',
+    activeLimit: 'You already have as many live posts as allowed. Close or finish some before posting again.',
+    termsBefore: 'Posting means you understand the',
     aiHint: 'AI extraction (editable, confirmed on post):',
     addItem: '+ add item',
   },
@@ -81,6 +83,14 @@ export default {
     orderSheet: 'Shopping list',
     copyList: 'Copy list',
     copied: 'Copied',
+    report: 'Report',
+    reported: 'Reported',
+    reportFailed: 'Could not report, please try again later.',
+    blockAuthor: 'Block author',
+  },
+  guardrails: {
+    reportSuccess: 'Reported. A moderator will review.',
+    blockedSuccess: 'Blocked. Their posts are hidden and they cannot join your group.',
   },
   actionError: {
     closed: 'That action was rejected: the post is past its cutoff, closed or cancelled.',

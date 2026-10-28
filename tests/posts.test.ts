@@ -53,7 +53,40 @@ async function login(email: string): Promise<string> {
   const token = row!.identifier.slice('magic-link:'.length)
   const verify = await call('', 'GET', `/api/auth/magic-link/verify?token=${token}`)
   const cookies = verify.headers.getSetCookie()
-  return cookies.map((c) => c.split(';')[0]).join('; ')
+  const cookie = cookies.map((c) => c.split(';')[0]).join('; ')
+  const u = await env.DB.prepare('SELECT id FROM user WHERE email = ?')
+    .bind(email)
+    .first<{ id: string }>()
+  if (u) idsByCookie.set(cookie, u.id)
+  return cookie
+}
+
+// R1.5 per-account cap (MAX_ACTIVE_POSTS_PER_USER): legacy tests build
+// many preconditions per author across describes. Before creating a post,
+// retire only as many of the author's OLDEST active posts as needed to
+// stay under the cap. Recent posts (what nearby tests read) are kept;
+// the retired ones belong to describes that already finished with them.
+const idsByCookie = new Map<string, string>()
+async function makeRoomForNewPost(cookie: string): Promise<void> {
+  const uid = idsByCookie.get(cookie)
+  if (!uid) return
+  const row = await env.DB
+    .prepare(`SELECT COUNT(*) AS n FROM posts WHERE author_id = ? AND status IN ('open', 'claimed')`)
+    .bind(uid)
+    .first<{ n: number }>()
+  const excess = Number(row?.n ?? 0) - 4 // leave 4 live + this one < cap of 5
+  if (excess <= 0) return
+  await env.DB
+    .prepare(
+      `UPDATE posts SET status = 'closed'
+        WHERE id IN (
+          SELECT id FROM posts
+           WHERE author_id = ?1 AND status IN ('open', 'claimed')
+           ORDER BY created_at ASC, rowid ASC LIMIT ?2
+        )`,
+    )
+    .bind(uid, excess)
+    .run()
 }
 
 async function createPost(
@@ -61,6 +94,7 @@ async function createPost(
   body: Record<string, unknown>,
   opts: { backdate?: boolean } = {},
 ) {
+  await makeRoomForNewPost(cookie)
   const res = await call(cookie, 'POST', '/api/posts', body)
   if (res.status !== 201) return { id: undefined as string | undefined, res }
   const { id } = await res.json<{ id: string }>()

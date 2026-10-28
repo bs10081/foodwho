@@ -29,7 +29,7 @@ setup_lineage_dir() { # setup_lineage_dir <a|b> [original-0004]
   cp -R "$PROJECT/migrations" "$dir/migrations"
   if [ "${2:-}" = "original-0004" ]; then
     cp "$PROJECT/tests/fixtures/original-0004.sql" "$dir/migrations/0004_request_expired_status.sql"
-    rm "$dir/migrations/0005_posts_expired_status.sql" "$dir/migrations/0006_notify_outbox.sql" "$dir/migrations/0007_delivery_claims.sql" "$dir/migrations/0008_open_marketplace_expand.sql"
+    rm "$dir/migrations/0005_posts_expired_status.sql" "$dir/migrations/0006_notify_outbox.sql" "$dir/migrations/0007_delivery_claims.sql" "$dir/migrations/0008_open_marketplace_expand.sql" "$dir/migrations/0009_open_marketplace_guardrails.sql"
   fi
   cat > "$dir/wrangler.jsonc" <<EOF
 {
@@ -88,7 +88,7 @@ auth_stand_in() { # auth_stand_in <a|b>
 echo "--- lineage A: fresh (0004 = superseded no-op) ---"
 setup_lineage_dir a
 # stage it: only 0001-0004 exist at first (the copy, not the project)
-rm "$FIX/a/migrations/0005_posts_expired_status.sql" "$FIX/a/migrations/0006_notify_outbox.sql" "$FIX/a/migrations/0007_delivery_claims.sql" "$FIX/a/migrations/0008_open_marketplace_expand.sql"
+rm "$FIX/a/migrations/0005_posts_expired_status.sql" "$FIX/a/migrations/0006_notify_outbox.sql" "$FIX/a/migrations/0007_delivery_claims.sql" "$FIX/a/migrations/0008_open_marketplace_expand.sql" "$FIX/a/migrations/0009_open_marketplace_guardrails.sql"
 auth_stand_in a
 apply a >/dev/null
 d1f a tests/fixtures/seed-fk-data.sql >/dev/null
@@ -96,7 +96,7 @@ d1x a "UPDATE stores SET map_meta = '{\"googleMapsUri\":\"https://legacy.example
 # THE B1 proof: 0005/0006/0007/0008 now become pending WITH child rows present
 # (each file still applies as one batch) — what the original 0004 could
 # not do.
-cp "$PROJECT/migrations/0005_posts_expired_status.sql" "$PROJECT/migrations/0006_notify_outbox.sql" "$PROJECT/migrations/0007_delivery_claims.sql" "$PROJECT/migrations/0008_open_marketplace_expand.sql" "$FIX/a/migrations/"
+cp "$PROJECT/migrations/0005_posts_expired_status.sql" "$PROJECT/migrations/0006_notify_outbox.sql" "$PROJECT/migrations/0007_delivery_claims.sql" "$PROJECT/migrations/0008_open_marketplace_expand.sql" "$PROJECT/migrations/0009_open_marketplace_guardrails.sql" "$FIX/a/migrations/"
 apply a >/dev/null
 
 echo "--- lineage B: original 0004 was already applied, then realign ---"
@@ -108,7 +108,7 @@ d1x b "UPDATE stores SET map_meta_json = '{\"googleMapsUri\":\"https://legacy.ex
 d1f b scripts/legacy-0004-realign.sql >/dev/null
 # back to the corrected migration set (in the COPY, never in the project)
 cp "$PROJECT/migrations/0004_request_expired_status.sql" "$FIX/b/migrations/0004_request_expired_status.sql"
-cp "$PROJECT/migrations/0005_posts_expired_status.sql" "$PROJECT/migrations/0006_notify_outbox.sql" "$PROJECT/migrations/0007_delivery_claims.sql" "$PROJECT/migrations/0008_open_marketplace_expand.sql" "$FIX/b/migrations/"
+cp "$PROJECT/migrations/0005_posts_expired_status.sql" "$PROJECT/migrations/0006_notify_outbox.sql" "$PROJECT/migrations/0007_delivery_claims.sql" "$PROJECT/migrations/0008_open_marketplace_expand.sql" "$PROJECT/migrations/0009_open_marketplace_guardrails.sql" "$FIX/b/migrations/"
 apply b >/dev/null
 
 echo "--- assertions ---"
@@ -152,6 +152,10 @@ assert_converged() { # assert_converged <a|b>
   check "$1" "SELECT COUNT(*) AS n FROM pickup_points" '"n": *0'
   check "$1" "SELECT COUNT(*) AS n FROM user_prefs" '"n": *0'
   check "$1" "SELECT COUNT(*) AS n FROM rate_limit_bucket" '"n": *0'
+  # R1.5 guardrail tables exist and start empty in both lineages
+  check "$1" "SELECT COUNT(*) AS n FROM reports" '"n": *0'
+  check "$1" "SELECT COUNT(*) AS n FROM blocks" '"n": *0'
+  check "$1" "SELECT COUNT(*) AS n FROM pragma_foreign_key_list('blocks')" '"n": *2'
   # lab_id is now OPTIONAL (NULL accepted) while the FK still rejects ghosts
   d1x "$1" "INSERT INTO posts (id, kind, lab_id, author_id, body, lang, created_at) VALUES ('p-nolab','request',NULL,'u-fixture','no community fixture','zh-TW',1)" >/dev/null
   check "$1" "SELECT COUNT(*) AS n FROM posts WHERE id='p-nolab' AND lab_id IS NULL" '"n": *1'

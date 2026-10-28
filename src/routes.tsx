@@ -3,6 +3,7 @@ import { Shell } from './components/Shell.tsx'
 import { RequireAuth } from './components/RequireAuth.tsx'
 import { HomePage, OrdersPage, PublishPage, TakePage } from './pages/Market.tsx'
 import { ProfilePage } from './pages/Profile.tsx'
+import { TermsPage } from './pages/Terms.tsx'
 import { LoginPage } from './pages/Login.tsx'
 import { SettingsPage } from './pages/Settings.tsx'
 import { WelcomePage } from './pages/Welcome.tsx'
@@ -16,6 +17,9 @@ export const router = createBrowserRouter([
     ),
     children: [
       { path: '/login', element: <LoginPage /> },
+      // R1.5: public static house-rules page (linked from the footer
+      // and the publish flow).
+      { path: '/terms', element: <TermsPage /> },
       // R1: browsing (探索／接單) is anonymous-capable; acting requires
       // a session (RequireAuth bounces to /login with a next= redirect).
       { path: '/', element: <HomePage /> },

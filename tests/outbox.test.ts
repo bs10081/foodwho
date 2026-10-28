@@ -65,6 +65,30 @@ async function login(email: string): Promise<string> {
   return verify.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
 }
 
+// R1.5 per-account cap (MAX_ACTIVE_POSTS_PER_USER): this file creates
+// many live posts as one author for consumer fixtures. Free room under
+// the cap by retiring the OLDEST active posts (every test only reads
+// what it created, and job rows carry their own payload snapshot).
+async function makeRoomForNewPost(): Promise<void> {
+  const row = await env.DB
+    .prepare(`SELECT COUNT(*) AS n FROM posts WHERE author_id = ?1 AND status IN ('open', 'claimed')`)
+    .bind(userId)
+    .first<{ n: number }>()
+  const excess = Number(row?.n ?? 0) - 4
+  if (excess <= 0) return
+  await env.DB
+    .prepare(
+      `UPDATE posts SET status = 'closed'
+        WHERE id IN (
+          SELECT id FROM posts
+           WHERE author_id = ?1 AND status IN ('open', 'claimed')
+           ORDER BY created_at ASC, rowid ASC LIMIT ?2
+        )`,
+    )
+    .bind(userId, excess)
+    .run()
+}
+
 async function processDue(): Promise<{
   offersClosed: number
   requestsExpired: number
@@ -528,6 +552,7 @@ describe('email claim/lease: no concurrent double-send', () => {
 
 describe('consumer completion + B3 email semantics', () => {
   async function createPostBackdated(body: string): Promise<string> {
+    await makeRoomForNewPost()
     const created = await call('POST', '/api/posts', {
       kind: 'request',
       body,
@@ -763,6 +788,7 @@ describe('consumer completion + B3 email semantics', () => {
 
 describe('consumer claim-busy semantics (B-R2: losing a claim must not ack)', () => {
   async function createPostB2(body: string): Promise<string> {
+    await makeRoomForNewPost()
     const created = await call('POST', '/api/posts', {
       kind: 'request',
       body,

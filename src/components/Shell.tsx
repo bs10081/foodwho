@@ -99,6 +99,12 @@ export function Shell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
+      <footer className="mx-auto max-w-4xl px-4 pb-24 pt-4 text-center text-xs text-stone-400 md:pb-6">
+        <Link to="/terms" className="hover:text-stone-600 hover:underline">
+          {t('termsLink')}
+        </Link>
+      </footer>
+
       {/* Mobile bottom tab bar */}
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 backdrop-blur md:hidden">
         <ul className="mx-auto flex max-w-md items-stretch justify-around">

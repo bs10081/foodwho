@@ -15,6 +15,14 @@ import {
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
 
+// R1.5 abuse caps (constants on purpose — raise deliberately, in one
+// place, if the open marketplace legitimately needs more):
+//   MAX_ACTIVE_POSTS_PER_USER: open/claimed posts one account may hold
+//     at a time. MAX_FEE_OFFERED: sane upper bound for the errand fee
+//     (NTD). Neither is a security boundary; both cap casual spam.
+const MAX_ACTIVE_POSTS_PER_USER = 5
+const MAX_FEE_OFFERED = 500
+
 /** Durable-object channel id used to schedule posts without a community
  *  (R1). The DO scans all due posts from D1 regardless of channel, so
  *  this is scheduling-only and keeps the expired/closed terminal states
@@ -31,7 +39,7 @@ const createSchema = z.object({
   storeId: z.string().nullable().optional(),
   area: z.string().trim().min(1).max(40).nullable().optional(),
   pickupPointId: z.string().max(64).nullable().optional(),
-  feeOffered: z.number().int().min(0).max(100000).nullable().optional(),
+  feeOffered: z.number().int().min(0).max(MAX_FEE_OFFERED).nullable().optional(),
   items: z
     .array(
       z.object({
@@ -72,6 +80,28 @@ async function labExists(env: Env, labId: string): Promise<boolean> {
   return Boolean(row)
 }
 
+/**
+ * R1.5 blocking (0009). A blocks B hides A's posts from B and stops B
+ * acting on A's posts; hiding AND acting are applied BOTH ways (see
+ * migration note) so a blocked pair neither surfaces each other's posts
+ * nor transacts on them (join/help/claim).
+ */
+async function blockedEitherWay(
+  db: D1Database,
+  a: string,
+  b: string,
+): Promise<boolean> {
+  const row = await db
+    .prepare(
+      `SELECT 1 AS ok FROM blocks
+        WHERE (user_id = ?1 AND blocked_user_id = ?2)
+           OR (user_id = ?2 AND blocked_user_id = ?1)`,
+    )
+    .bind(a, b)
+    .first<{ ok: number }>()
+  return Boolean(row)
+}
+
 async function assertRateLimit(env: Env, user: AppUser) {
   const last = await env.DB.prepare(
     'SELECT created_at FROM posts WHERE author_id = ? ORDER BY created_at DESC LIMIT 1',
@@ -87,6 +117,21 @@ async function assertRateLimit(env: Env, user: AppUser) {
   return { limited: false as const }
 }
 
+/** R1.5: count posts of this author that are still live (open and not
+ *  past cutoff, or claimed in-flight). Used for the per-account cap. */
+async function countActivePosts(env: Env, userId: string): Promise<number> {
+  const row = await env.DB
+    .prepare(
+      `SELECT COUNT(*) AS n FROM posts
+        WHERE author_id = ?
+          AND ((status = 'open' AND (cutoff_at IS NULL OR cutoff_at >= ?))
+               OR status = 'claimed')`,
+    )
+    .bind(userId, Date.now())
+    .first<{ n: number }>()
+  return Number(row?.n ?? 0)
+}
+
 export const posts = new Hono<AppEnv>()
 
 /** Feed/order-sheet helper: Google Maps link derived from the place ID we
@@ -98,14 +143,26 @@ function mapsUrlForStore(p: Record<string, unknown>): string | null {
   return mapsUrlForPlace(pid, typeof p.store_name === 'string' ? p.store_name : '')
 }
 
-// R1: browsing is anonymous-capable ONLY on the read endpoints the open
-// marketplace needs (GET /feed, GET /:id, GET /:id/order-sheet). Everything
-// that acts on behalf of a user still requires a session.
+// R1.5: the anonymous surface is an explicit ROUTE WHITELIST (default
+// deny). R1 used suffix matching, which silently made every future GET
+// under /api/posts public. If a new read route must stay anonymous,
+// add it here on purpose - anything else requires a session.
+// CAVEAT (review C): the post-detail rule matches ANY single-segment
+// path, so a future one-segment GET (e.g. /mine) would slip through as
+// if it were a post id. Post ids are not one fixed format (legacy ids
+// exist), so the match stays broad; when adding a one-segment GET route
+// under /api/posts, decide its public/private status on purpose.
+const PUBLIC_GET_ROUTES: RegExp[] = [
+  /^\/api\/posts\/feed$/,
+  /^\/api\/posts\/areas$/,
+  /^\/api\/posts\/[^/]+$/,
+  /^\/api\/posts\/[^/]+\/order-sheet$/,
+]
 posts.use('*', async (c, next) => {
   const p = new URL(c.req.url).pathname
   const isPublicRead =
     (c.req.method === 'GET' || c.req.method === 'HEAD') &&
-    (p.endsWith('/feed') || /\/[^/]+$/.test(p) || p.includes('/order-sheet'))
+    PUBLIC_GET_ROUTES.some((re) => re.test(p))
   if (isPublicRead) {
     const session = await getSessionUser(c.env, c.req.raw.headers)
     if (session?.user) c.set('user', session.user as unknown as AppUser)
@@ -144,11 +201,19 @@ posts.get('/feed', async (c) => {
   const userIdIdx = binds.length
   binds.push(uiLang)
   const langIdx = binds.length
+  // R1.5: a mutual block hides each side's posts from the other (see
+  // blocks table). Anonymous binds '' and matches nothing, so nothing
+  // is hidden for anonymous browsing.
+  where.push(
+    `(NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = p.author_id AND b.blocked_user_id = ?${userIdIdx}) OR (b.user_id = ?${userIdIdx} AND b.blocked_user_id = p.author_id)))`,
+  )
   const res = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
        s.canonical_name AS store_name,
        s.place_id AS store_place_id,
        pp.name AS pickup_point_name,
+       pp.visibility AS pickup_visibility,
+       pp.owner_id AS pickup_owner_id,
        tr.body_translated AS body_translated,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'join') AS join_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
@@ -166,15 +231,36 @@ posts.get('/feed', async (c) => {
     .all<Record<string, unknown>>()
 
   const now = Date.now()
-  const items = (res.results ?? []).map((p) => ({
-    ...p,
-    // Maps links are derived at display time from the place ID we are
-    // allowed to keep plus our own store name; legacy display JSON in
-    // map_meta / map_meta_json is no longer rendered (B4) and its stored
-    // values remain untouched pending an approved cleanup.
-    store_maps_uri: mapsUrlForStore(p),
-    status: effectiveStatus(p as never, now),
-  }))
+  const items = (res.results ?? []).map((p) => {
+    const item: Record<string, unknown> = {
+      ...p,
+      // Maps links are derived at display time from the place ID we are
+      // allowed to keep plus our own store name; legacy display JSON in
+      // map_meta / map_meta_json is no longer rendered (B4) and its stored
+      // values remain untouched pending an approved cleanup.
+      store_maps_uri: mapsUrlForStore(p),
+      status: effectiveStatus(p as never, now),
+    }
+    // R1.5 privacy: a PRIVATE pickup point never travels with the post
+    // except to the post author or the point's own owner; everyone else
+    // (anonymous included) only sees the coarse area.
+    const isAuthor = user != null && p.author_id === user.id
+    const isPickupOwner = user != null && p.pickup_owner_id === user.id
+    if (p.pickup_visibility !== 'public' && !isAuthor && !isPickupOwner) {
+      item.pickup_point_name = null
+      item.pickup_point_id = null
+    }
+    // Account ids travel only with signed-in viewers (the UI uses them
+    // to mark my posts / claim state). Anonymous keeps display names.
+    if (!user) {
+      item.author_id = null
+      item.claim_responder_id = null
+      item.pickup_point_id = null
+    }
+    delete item.pickup_visibility
+    delete item.pickup_owner_id
+    return item
+  })
   return c.json({ posts: items })
 })
 
@@ -214,6 +300,15 @@ posts.post('/', async (c) => {
   const rl = await assertRateLimit(c.env, user)
   if (rl.limited) {
     return c.json({ error: 'rate_limited', retry_after_ms: rl.retryAfterMs }, 429)
+  }
+
+  // R1.5: cap how many live posts one account may hold at a time. The
+  // constant is the dial; 429 carries it so the UI can explain.
+  if ((await countActivePosts(c.env, user.id)) >= MAX_ACTIVE_POSTS_PER_USER) {
+    return c.json(
+      { error: 'active_posts_limit', limit: MAX_ACTIVE_POSTS_PER_USER },
+      429,
+    )
   }
 
   const now = Date.now()
@@ -293,19 +388,24 @@ posts.get('/areas', async (c) => {
 })
 
 posts.get('/:id', async (c) => {
+  const viewer = c.get('user') as AppUser | undefined
   const post = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name FROM posts p JOIN user u ON u.id = p.author_id WHERE p.id = ?1`,
   )
     .bind(c.req.param('id'))
     .first<Record<string, unknown>>()
   if (!post) return c.json({ error: 'not_found' }, 404)
+  // R1.5: mutually blocked pairs do not see each other's posts at all.
+  if (viewer && post.author_id != null && (await blockedEitherWay(c.env.DB, viewer.id, String(post.author_id)))) {
+    return c.json({ error: 'not_found' }, 404)
+  }
 
   const responses = await c.env.DB.prepare(
     `SELECT r.id, r.user_id, r.kind, r.item_text, r.qty, r.note, r.price_est, r.created_at, u.name AS user_name
      FROM responses r JOIN user u ON u.id = r.user_id WHERE r.post_id = ?1 ORDER BY r.created_at`,
   )
     .bind(c.req.param('id'))
-    .all()
+    .all<Record<string, unknown>>()
 
   const structured = await c.env.DB.prepare(
     'SELECT items FROM structured WHERE post_id = ?',
@@ -321,11 +421,42 @@ posts.get('/:id', async (c) => {
     .bind(c.req.param('id'))
     .first<{ responder_id: string; created_at: number; responder_name: string }>()
 
+  // R1.5 detail privacy: only involved parties (author, the claimed
+  // buyer, anyone who responded) see per-person ids, personal notes and
+  // per-person price estimates. Everyone else sees the activity shape
+  // (what/qty/when/display name) but not account ids or private text.
+  const involved =
+    viewer != null &&
+    (post.author_id === viewer.id ||
+      claim?.responder_id === viewer.id ||
+      (responses.results ?? []).some((r) => r.user_id === viewer.id))
+  const visibleResponses = (responses.results ?? []).map((r) =>
+    involved ? r : { ...r, user_id: null, note: null, price_est: null },
+  )
+  let visibleStructured: unknown = null
+  if (structured) {
+    const items = JSON.parse(structured.items) as {
+      name?: string
+      qty?: number
+      note?: string | null
+    }[]
+    visibleStructured = involved
+      ? items
+      : items.map((it) => ({ ...it, note: null }))
+  }
+
   return c.json({
-    post: { ...post, status: effectiveStatus(post as never, Date.now()) },
-    responses: responses.results ?? [],
-    structured: structured ? JSON.parse(structured.items) : null,
-    claim: claim ?? null,
+    post: {
+      ...post,
+      author_id: involved ? post.author_id : null,
+      pickup_point_id: involved ? post.pickup_point_id : null,
+      status: effectiveStatus(post as never, Date.now()),
+    },
+    responses: visibleResponses,
+    structured: visibleStructured,
+    claim: claim
+      ? { ...claim, responder_id: involved ? claim.responder_id : null }
+      : null,
   })
 })
 
@@ -343,6 +474,7 @@ posts.post('/:id/translate', async (c) => {
 // Groups join responses by item text; the author's own structured items are
 // included under their name. Totals are best-effort from price_est hints.
 posts.get('/:id/order-sheet', async (c) => {
+  const viewer = c.get('user') as AppUser | undefined
   const post = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
        s.canonical_name AS store_name,
@@ -356,6 +488,7 @@ posts.get('/:id/order-sheet', async (c) => {
       id: string
       kind: 'request' | 'offer'
       status: string
+      author_id: string
       cutoff_at: number | null
       author_name: string
       store_name: string | null
@@ -363,6 +496,10 @@ posts.get('/:id/order-sheet', async (c) => {
     }>()
   if (!post) return c.json({ error: 'not_found' }, 404)
   if (post.kind !== 'offer') return c.json({ error: 'not_an_offer' }, 409)
+  // R1.5: mutually blocked pairs do not reach each other's sheets.
+  if (viewer && (await blockedEitherWay(c.env.DB, viewer.id, post.author_id))) {
+    return c.json({ error: 'not_found' }, 404)
+  }
 
   type Buyer = { user_name: string; qty: number; note: string | null; price_est: number | null }
   const lines = new Map<string, { qty: number; subtotal: number | null; buyers: Buyer[] }>()
@@ -399,12 +536,13 @@ posts.get('/:id/order-sheet', async (c) => {
   }
 
   const joins = await c.env.DB.prepare(
-    `SELECT r.item_text, r.qty, r.note, r.price_est, u.name AS user_name
+    `SELECT r.user_id, r.item_text, r.qty, r.note, r.price_est, u.name AS user_name
      FROM responses r JOIN user u ON u.id = r.user_id
      WHERE r.post_id = ?1 AND r.kind = 'join' ORDER BY r.created_at`,
   )
     .bind(post.id)
     .all<{
+      user_id: string
       item_text: string | null
       qty: number
       note: string | null
@@ -420,11 +558,23 @@ posts.get('/:id/order-sheet', async (c) => {
     })
   }
 
+  // R1.5: per-person notes and personal price estimates belong to the
+  // involved parties only (offer author + joined buyers). Others get the
+  // aggregated shopping list (line/qty/subtotal/who display name) with
+  // the private fields scrubbed - the totals stay, per-person hints do
+  // not leak.
+  const involved =
+    viewer != null &&
+    (post.author_id === viewer.id ||
+      (joins.results ?? []).some((r) => r.user_id === viewer.id))
+
   const ordered = [...lines.entries()].map(([item, l]) => ({
     item: item === '' ? null : item,
     qty: l.qty,
     subtotal: l.subtotal,
-    buyers: l.buyers,
+    buyers: involved
+      ? l.buyers
+      : l.buyers.map((b) => ({ user_name: b.user_name, qty: b.qty, note: null, price_est: null })),
   }))
 
   let total: number | null = null
@@ -454,6 +604,11 @@ posts.post('/:id/join', async (c) => {
   if (post.kind !== 'offer') return c.json({ error: 'not_an_offer' }, 409)
   if (post.author_id === user.id) return c.json({ error: 'cannot_join_own' }, 409)
   if (effectiveStatus(post, Date.now()) !== 'open') return c.json({ error: 'closed' }, 410)
+  // R1.5: blocking applies BOTH ways on actions too - if either side
+  // blocked the other, the actor cannot join the group they cannot see.
+  if (await blockedEitherWay(c.env.DB, post.author_id, user.id)) {
+    return c.json({ error: 'blocked' }, 403)
+  }
 
   const parsed = joinSchema.safeParse(await c.req.json().catch(() => ({})))
   if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
@@ -534,6 +689,10 @@ posts.post('/:id/help', async (c) => {
   if (post.kind !== 'request') return c.json({ error: 'not_a_request' }, 409)
   if (post.author_id === user.id) return c.json({ error: 'cannot_help_self' }, 409)
   if (effectiveStatus(post, Date.now()) !== 'open') return c.json({ error: 'closed' }, 410)
+  // R1.5: same both-way block rule as join.
+  if (await blockedEitherWay(c.env.DB, post.author_id, user.id)) {
+    return c.json({ error: 'blocked' }, 403)
+  }
 
   await c.env.DB.prepare(
     `INSERT INTO responses (id, post_id, user_id, kind, created_at)
@@ -555,6 +714,11 @@ posts.post('/:id/claim', async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { responderId?: string }
   const responderId = body.responderId
   if (!responderId) return c.json({ error: 'responder_required' }, 400)
+  // R1.5: a mutually-blocked pair cannot transact - the author may not
+  // hand the job to someone who can no longer see the post.
+  if (await blockedEitherWay(c.env.DB, post.author_id, responderId)) {
+    return c.json({ error: 'blocked' }, 403)
+  }
 
   if (post.kind !== 'request' || effectiveStatus(post, Date.now()) !== 'open') {
     // Idempotent replay: same author re-claims the same responder on a post

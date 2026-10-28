@@ -61,6 +61,8 @@ export default {
     posted: '已發布。',
     error: '發布失敗，請檢查內容或稍後再試。',
     rateLimited: '剛發過一篇了，請等 {{sec}} 秒。',
+    activeLimit: '你進行中的委託／揪團已達上限，先結束或完成一部份再來發。',
+    termsBefore: '發布代表你了解',
     aiHint: 'AI 辨識（可修改，發布時一併確認）：',
     addItem: '＋ 加入品項',
   },
@@ -81,6 +83,14 @@ export default {
     orderSheet: '採購清單',
     copyList: '複製清單',
     copied: '已複製',
+    report: '檢舉',
+    reported: '已檢舉',
+    reportFailed: '檢舉失敗，請稍後再試。',
+    blockAuthor: '封鎖作者',
+  },
+  guardrails: {
+    reportSuccess: '已檢舉，管理員會處理。',
+    blockedSuccess: '已封鎖。对方的貼文不再出現，也無法加入你的團。',
   },
   actionError: {
     closed: '這個動作已被拒絕：貼文已截止、已結束或已取消。',

@@ -139,6 +139,23 @@ export class FeedChannel extends DurableObject<Env> {
       if ((results[0]?.meta?.changes ?? 0) > 0) requestsExpired++
     }
 
+    // R1.5 housekeeping: magic-link rate buckets are keyed by clock
+    // window, so a row whose window is long over is dead weight. Prune
+    // anything not touched for more than two days. This runs from every
+    // channel alarm; the DELETE is idempotent and cheap. Best-effort on
+    // purpose: a transient D1 error here must NOT abort the same pass
+    // that drains the notification outbox (the next alarm retries).
+    // (Notification emails deliberately do NOT go through this limiter
+    // - noted in the delivery report.)
+    try {
+      await db
+        .prepare('DELETE FROM rate_limit_bucket WHERE updated_at < ?')
+        .bind(now - 2 * 24 * 3600_000)
+        .run()
+    } catch (err) {
+      console.error('[feed-channel] rate bucket prune failed', String(err))
+    }
+
     // Retry anything due (never-enqueued rows, or rows whose queue cycle
     // AND backoff window have passed). Dead rows are terminal and never
     // re-sent here or by any later alarm.
