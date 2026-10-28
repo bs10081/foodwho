@@ -12,7 +12,9 @@ export function ProfileForm(props: {
     labId: string | null
     lang: string
     notifyEmail: boolean
+    defaultArea?: string | null
   }
+  suggestedAreas?: string[]
   onSaved?: () => void
 }) {
   const { t, i18n } = useTranslation('settings')
@@ -20,6 +22,7 @@ export function ProfileForm(props: {
   const [isAdmin, setIsAdmin] = useState(false)
   const [name, setName] = useState(props.initial.name)
   const [labId, setLabId] = useState(props.initial.labId ?? '')
+  const [defaultArea, setDefaultArea] = useState(props.initial.defaultArea ?? '')
   const [newLabName, setNewLabName] = useState('')
   const [lang, setLang] = useState(props.initial.lang)
   const [notifyEmail, setNotifyEmail] = useState(props.initial.notifyEmail)
@@ -81,6 +84,7 @@ export function ProfileForm(props: {
           ? (lang as AppLang)
           : 'zh-TW',
         notifyEmail,
+        defaultArea: defaultArea.trim() || null,
       }
       await api('/api/me', { method: 'PATCH', body })
       if (body.lang && body.lang !== i18n.language) {
@@ -154,6 +158,23 @@ export function ProfileForm(props: {
           </button>
         </div>
       )}
+
+      <label className="block">
+        <span className="text-sm font-medium">{t('profile.defaultArea')}</span>
+        <input
+          value={defaultArea}
+          list="profile-areas"
+          maxLength={40}
+          onChange={(e) => setDefaultArea(e.target.value)}
+          placeholder={t('profile.defaultAreaPlaceholder')}
+          className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
+        />
+        <datalist id="profile-areas">
+          {(props.suggestedAreas ?? []).map((a) => (
+            <option key={a} value={a} />
+          ))}
+        </datalist>
+      </label>
 
       <label className="block">
         <span className="text-sm font-medium">{t('profile.lang')}</span>

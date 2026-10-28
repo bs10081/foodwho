@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { AppUser } from './auth/session.ts'
 import { getAuth } from './auth/auth.ts'
+import { magicLinkRateLimited } from './auth/magic-rate-limit.ts'
 import { loadSmtpConfig } from './email/config.ts'
 import { health } from './routes/health.ts'
 import { me } from './routes/me.ts'
@@ -10,6 +11,7 @@ import { bootstrap } from './routes/bootstrap.ts'
 import { ai } from './routes/ai.ts'
 import { notifications } from './routes/notifications.ts'
 import { posts } from './routes/posts.ts'
+import { pickupPoints } from './routes/pickup-points.ts'
 
 export type AppEnv = {
   Bindings: Env
@@ -26,17 +28,56 @@ export const app = new Hono<AppEnv>()
 const MAGIC_LINK_SIGN_IN = '/api/auth/sign-in/magic-link'
 
 app.all('/api/auth/*', async (c) => {
-  if (
+  const isMagicSignIn =
     c.req.method === 'POST' &&
-    new URL(c.req.url).pathname === MAGIC_LINK_SIGN_IN &&
-    !(await loadSmtpConfig(c.env))
-  ) {
+    new URL(c.req.url).pathname === MAGIC_LINK_SIGN_IN
+  if (isMagicSignIn && !(await loadSmtpConfig(c.env))) {
     return c.json(
       {
         code: 'EMAIL_NOT_CONFIGURED',
         message: '發信未啟用（SMTP 未設定），請聯絡管理員開啟後再試。',
       },
       503,
+    )
+  }
+  if (isMagicSignIn) {
+    // R1 quota guard (open signup makes magic-link emails the abuse
+    // surface): per-IP / per-email hourly plus a global daily cap that
+    // stays under the Resend Free daily limit. Body is re-streamed for
+    // better-auth unchanged.
+    let email = ''
+    let bodyText = ''
+    try {
+      bodyText = await c.req.text()
+      const parsed = JSON.parse(bodyText) as { email?: unknown }
+      if (typeof parsed?.email === 'string') email = parsed.email
+    } catch {
+      /* better-auth will produce its own validation error */
+    }
+    if (email) {
+      const ip = c.req.raw.headers.get('cf-connecting-ip') ?? 'unknown'
+      const rl = await magicLinkRateLimited(c.env.DB, ip, email)
+      if (rl.limited) {
+        return c.json(
+          {
+            code: 'EMAIL_RATE_LIMITED',
+            message: '登入信寄太多次了，請稍後再試或直接檢查信箱（含垃圾信）。',
+          },
+          429,
+        )
+      }
+    }
+    return getAuth(c.env).handler(
+      // Body was already read for the email check. Rebuild the request
+      // with that exact string body (no stream re-read: Hono locks the
+      // raw body, and clone() after c.req.text() throws). The cast keeps
+      // `duplex` (WHATWG RequestInit) out of the Workers type error.
+      new Request(c.req.raw.url, {
+        method: c.req.raw.method,
+        headers: c.req.raw.headers,
+        body: bodyText,
+        duplex: 'half',
+      } as RequestInit),
     )
   }
   return getAuth(c.env).handler(c.req.raw)
@@ -50,6 +91,7 @@ app.route('/api/admin/settings', adminSettings)
 app.route('/api/ai', ai)
 app.route('/api/notifications', notifications)
 app.route('/api/posts', posts)
+app.route('/api/pickup-points', pickupPoints)
 
 app.notFound((c) => c.json({ error: 'not_found' }, 404))
 

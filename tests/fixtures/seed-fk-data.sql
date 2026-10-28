@@ -27,3 +27,8 @@ INSERT OR IGNORE INTO post_translations (post_id, lang, body_translated, model, 
 VALUES ('p-fixture', 'en', 'fixture parent (en)', 'fixture', 1);
 INSERT OR IGNORE INTO notifications (id, user_id, dedupe_key, kind, post_id, payload, created_at)
 VALUES ('n-fixture', 'u-fixture', 'fixture:1', 'join_notify', 'p-fixture', '{}', 1);
+-- notify_outbox only exists after 0006, and the seed runs BEFORE the later
+-- migrations in both lineages (that staging is the point). scripts/
+-- verify-migrations.sh inserts a matching row after every migration is
+-- applied, so the "child rows survive every posts rebuild" proof covers
+-- notify_outbox too.

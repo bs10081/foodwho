@@ -14,13 +14,33 @@ const profilePatch = z.object({
     .optional(),
   lang: z.enum(LANGS).optional(),
   notifyEmail: z.boolean().optional(),
+  // R1: default browsing area (coarse). Stored in user_prefs (0008), not
+  // in the better-auth user table.
+  defaultArea: z.string().trim().min(1).max(40).nullable().optional(),
 })
 
 export const me = new Hono<AppEnv>()
 
-me.get('/', requireUser, (c) =>
-  c.json({ user: c.get('user'), isAdmin: isAdminEmail(c.env, c.get('user').email) }),
-)
+me.get('/', requireUser, async (c) => {
+  const user = c.get('user')
+  // user_prefs comes from 0008; on a pre-0008 database (or a transient
+  // D1 error) report empty prefs instead of failing the profile read.
+  let defaultArea: string | null = null
+  try {
+    const prefs = await c.env.DB
+      .prepare('SELECT default_area FROM user_prefs WHERE user_id = ?')
+      .bind(user.id)
+      .first<{ default_area: string | null }>()
+    defaultArea = prefs?.default_area ?? null
+  } catch {
+    /* pre-0008 schema */
+  }
+  return c.json({
+    user: c.get('user'),
+    isAdmin: isAdminEmail(c.env, user.email),
+    prefs: { defaultArea },
+  })
+})
 
 me.patch('/', requireUser, async (c) => {
   const parsed = profilePatch.safeParse(await c.req.json().catch(() => null))
@@ -38,6 +58,15 @@ me.patch('/', requireUser, async (c) => {
   )
     .bind(name, labId, lang, notifyEmail ? 1 : 0, Date.now(), user.id)
     .run()
+
+  if (parsed.data.defaultArea !== undefined) {
+    await c.env.DB.prepare(
+      `INSERT INTO user_prefs (user_id, default_area, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET default_area = excluded.default_area, updated_at = excluded.updated_at`,
+    )
+      .bind(user.id, parsed.data.defaultArea, Date.now())
+      .run()
+  }
 
   return c.json({
     user: { ...user, name, labId, lang, notifyEmail },

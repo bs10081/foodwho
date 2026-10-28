@@ -3,9 +3,22 @@ import { Link, useLocation } from 'react-router'
 import i18next from 'i18next'
 import { useTranslation } from 'react-i18next'
 
-import { authClient, useSession } from '../lib/auth-client.ts'
+import { useSession } from '../lib/auth-client.ts'
 import { api } from '../lib/api.ts'
 import { rememberLang } from '../i18n/index.ts'
+
+/**
+ * R1 shell: mobile bottom tab bar (探索／接單／＋發布／訂單／我的) and a
+ * desktop left sidebar. Anonymous users browse 探索／接單 read-only; the
+ * act tabs bounce to /login via RequireAuth.
+ */
+const TABS = [
+  { to: '/', icon: '🧭', labelKey: 'nav.tab.explore' },
+  { to: '/take', icon: '🙋', labelKey: 'nav.tab.take' },
+  { to: '/publish', icon: '＋', labelKey: 'nav.tab.publish', primary: true },
+  { to: '/orders', icon: '🧾', labelKey: 'nav.tab.orders' },
+  { to: '/me', icon: '🙂', labelKey: 'nav.tab.me' },
+] as const
 
 export function Shell({ children }: { children: ReactNode }) {
   const { t, i18n } = useTranslation()
@@ -47,52 +60,116 @@ export function Shell({ children }: { children: ReactNode }) {
             {session?.user ? (
               <>
                 <NotificationsBell />
-                <NavLink to="/settings">{t('nav.settings')}</NavLink>
                 <button
                   onClick={toggleLang}
                   className="cursor-pointer text-stone-600 hover:text-stone-900"
                 >
                   {i18n.language === 'en' ? '中文' : 'English'}
                 </button>
-                <button
-                  onClick={async () => {
-                    await authClient.signOut()
-                    window.location.href = '/login'
-                  }}
-                  className="cursor-pointer text-stone-600 hover:text-stone-900"
-                >
-                  {t('nav.logout')}
-                </button>
               </>
             ) : (
-              <NavLink to="/login">{t('nav.login')}</NavLink>
+              <Link
+                to="/login"
+                className="cursor-pointer rounded-md bg-orange-600 px-3 py-1.5 font-semibold text-white hover:bg-orange-700"
+              >
+                {t('nav.login')}
+              </Link>
             )}
           </nav>
         </div>
       </header>
-      <main
-        key={location.pathname}
-        className="mx-auto max-w-3xl px-4 py-6"
-      >
-        {children}
-      </main>
+
+      <div className="mx-auto flex max-w-4xl gap-6 px-0 sm:px-4">
+        {/* Desktop sidebar */}
+        <aside className="sticky top-6 hidden h-fit w-44 py-6 md:block">
+          <ul className="space-y-1 text-sm">
+            {TABS.map((tab) => (
+              <li key={tab.to}>
+                <SidebarLink to={tab.to} icon={tab.icon} label={t(tab.labelKey)} />
+              </li>
+            ))}
+          </ul>
+        </aside>
+
+        <main
+          key={location.pathname}
+          className="min-w-0 flex-1 px-4 py-6 pb-24 md:pb-6"
+        >
+          {children}
+        </main>
+      </div>
+
+      {/* Mobile bottom tab bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 backdrop-blur md:hidden">
+        <ul className="mx-auto flex max-w-md items-stretch justify-around">
+          {TABS.map((tab) => (
+            <li key={tab.to} className="flex-1">
+              <TabLink to={tab.to} icon={tab.icon} label={t(tab.labelKey)} primary={'primary' in tab} />
+            </li>
+          ))}
+        </ul>
+      </nav>
     </div>
   )
 }
 
-function NavLink({ to, children }: { to: string; children: string }) {
+function isActive(pathname: string, to: string): boolean {
+  return to === '/' ? pathname === '/' : pathname.startsWith(to)
+}
+
+function SidebarLink({ to, icon, label }: { to: string; icon: string; label: string }) {
   const { pathname } = useLocation()
-  const active = pathname === to
+  const active = isActive(pathname, to)
   return (
     <Link
       to={to}
       className={
         active
-          ? 'font-semibold text-stone-900 underline underline-offset-4'
-          : 'text-stone-600 hover:text-stone-900'
+          ? 'flex items-center gap-2 rounded-md bg-stone-200 px-3 py-2 font-semibold text-stone-900'
+          : 'flex items-center gap-2 rounded-md px-3 py-2 text-stone-600 hover:bg-stone-100'
       }
     >
-      {children}
+      <span aria-hidden>{icon}</span>
+      {label}
+    </Link>
+  )
+}
+
+function TabLink({
+  to,
+  icon,
+  label,
+  primary,
+}: {
+  to: string
+  icon: string
+  label: string
+  primary: boolean
+}) {
+  const { pathname } = useLocation()
+  const active = isActive(pathname, to)
+  if (primary) {
+    return (
+      <Link
+        to={to}
+        className="mx-auto -mt-3 flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-orange-600 text-xl font-bold text-white shadow-md hover:bg-orange-700"
+        aria-label={label}
+      >
+        {icon}
+      </Link>
+    )
+  }
+  return (
+    <Link
+      to={to}
+      className={
+        active
+          ? 'flex flex-col items-center gap-0.5 py-2 text-xs font-semibold text-orange-700'
+          : 'flex flex-col items-center gap-0.5 py-2 text-xs text-stone-500 hover:text-stone-800'
+      }
+    >
+      <span aria-hidden>{icon}</span>
+      {label}
     </Link>
   )
 }

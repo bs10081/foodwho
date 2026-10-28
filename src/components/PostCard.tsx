@@ -39,11 +39,13 @@ const STATUS_STYLE: Record<string, string> = {
 export function PostCard({
   post,
   currentUserId,
+  signedIn = true,
   lang,
   onChanged,
 }: {
   post: FeedPost
   currentUserId: string
+  signedIn?: boolean
   lang: string
   onChanged: () => void
 }) {
@@ -290,7 +292,21 @@ export function PostCard({
         )}
       </div>
 
-      {!closedish && (joinable || helpable || joined || isAuthor) && (
+      {post.kind === 'request' && post.fee_offered != null && (
+        <div className="mt-2">
+          <span className="inline-block rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+            {t('feeBadge', { fee: post.fee_offered })}
+          </span>
+        </div>
+      )}
+      {(post.area || post.pickup_point_name) && (
+        <p className="mt-2 text-xs text-stone-500">
+          {post.pickup_point_name && <span className="mr-2">📍 {post.pickup_point_name}</span>}
+          {post.area && <span>🗺 {post.area}</span>}
+        </p>
+      )}
+
+      {signedIn && !closedish && (joinable || helpable || joined || isAuthor) && (
         <footer className="mt-3 flex flex-wrap items-center gap-2">
           {joined && post.status === 'open' && (
             <>

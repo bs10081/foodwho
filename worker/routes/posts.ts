@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
-import { requireUser, type AppUser } from '../auth/session.ts'
+import { getSessionUser, requireUser, type AppUser } from '../auth/session.ts'
 import { translatePost } from '../ai/translate.ts'
 import { mapsUrlForPlace } from '../ai/mapslink.ts'
 import {
@@ -15,14 +15,23 @@ import {
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
 
+/** Durable-object channel id used to schedule posts without a community
+ *  (R1). The DO scans all due posts from D1 regardless of channel, so
+ *  this is scheduling-only and keeps the expired/closed terminal states
+ *  for community-less posts too. */
+const OPEN_MARKETPLACE_CHANNEL = 'open-marketplace'
+
 const createSchema = z.object({
   kind: z.enum(['request', 'offer']),
   body: z.string().trim().min(5).max(500),
   lang: z.enum(['zh-TW', 'en']).default('zh-TW'),
-  labId: z.string().regex(/^lab-[a-z0-9-]+$/).optional(),
+  labId: z.string().regex(/^lab-[a-z0-9-]+$/).nullable().optional(),
   meetAt: z.number().int().positive().nullable().optional(),
   cutoffAt: z.number().int().positive().nullable().optional(),
   storeId: z.string().nullable().optional(),
+  area: z.string().trim().min(1).max(40).nullable().optional(),
+  pickupPointId: z.string().max(64).nullable().optional(),
+  feeOffered: z.number().int().min(0).max(100000).nullable().optional(),
   items: z
     .array(
       z.object({
@@ -89,33 +98,71 @@ function mapsUrlForStore(p: Record<string, unknown>): string | null {
   return mapsUrlForPlace(pid, typeof p.store_name === 'string' ? p.store_name : '')
 }
 
-posts.use('*', requireUser)
+// R1: browsing is anonymous-capable ONLY on the read endpoints the open
+// marketplace needs (GET /feed, GET /:id, GET /:id/order-sheet). Everything
+// that acts on behalf of a user still requires a session.
+posts.use('*', async (c, next) => {
+  const p = new URL(c.req.url).pathname
+  const isPublicRead =
+    (c.req.method === 'GET' || c.req.method === 'HEAD') &&
+    (p.endsWith('/feed') || /\/[^/]+$/.test(p) || p.includes('/order-sheet'))
+  if (isPublicRead) {
+    const session = await getSessionUser(c.env, c.req.raw.headers)
+    if (session?.user) c.set('user', session.user as unknown as AppUser)
+    await next()
+    return
+  }
+  return requireUser(c, next)
+})
 
 posts.get('/feed', async (c) => {
-  const user = c.get('user')
-  const labId = c.req.query('lab') ?? user.labId
-  if (!labId) return c.json({ error: 'lab_required' }, 400)
-  if (!(await labExists(c.env, labId))) return c.json({ error: 'invalid_lab' }, 400)
+  const user = c.get('user') as AppUser | undefined
+  const labParam = c.req.query('lab')
+  const areaParam = c.req.query('area')
+  if (labParam != null && !(await labExists(c.env, labParam))) {
+    return c.json({ error: 'invalid_lab' }, 400)
+  }
   const uiLang = ['zh-TW', 'en'].includes(c.req.query('lang') ?? '')
     ? (c.req.query('lang') as string)
-    : (user.lang ?? 'zh-TW')
+    : (user?.lang ?? 'zh-TW')
   const since = Date.now() - FEED_WINDOW_MS
 
+  // Scope filter: ?lab= (optional community tag) and/or ?area= (coarse
+  // region). No parameters = the open marketplace feed (all recent posts,
+  // community-less posts visible). The old lab-scoped call keeps working.
+  const where = ['p.created_at > ?1']
+  const binds: (string | number)[] = [since]
+  if (labParam != null) {
+    binds.push(labParam)
+    where.push(`p.lab_id = ?${binds.length}`)
+  }
+  if (areaParam != null && areaParam !== 'all') {
+    binds.push(areaParam)
+    where.push(`p.area = ?${binds.length}`)
+  }
+  binds.push(user?.id ?? '')
+  const userIdIdx = binds.length
+  binds.push(uiLang)
+  const langIdx = binds.length
   const res = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
        s.canonical_name AS store_name,
        s.place_id AS store_place_id,
+       pp.name AS pickup_point_name,
        tr.body_translated AS body_translated,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'join') AS join_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
-       (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.user_id = ?2) AS mine
+       (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.user_id = ?${userIdIdx}) AS mine,
+       (SELECT c.responder_id FROM claims c WHERE c.post_id = p.id) AS claim_responder_id,
+       (SELECT u2.name FROM claims c JOIN user u2 ON u2.id = c.responder_id WHERE c.post_id = p.id) AS claim_name
      FROM posts p JOIN user u ON u.id = p.author_id
      LEFT JOIN stores s ON s.id = p.store_id
-     LEFT JOIN post_translations tr ON tr.post_id = p.id AND tr.lang = ?4
-     WHERE p.lab_id = ?1 AND p.created_at > ?3
+     LEFT JOIN pickup_points pp ON pp.id = p.pickup_point_id
+     LEFT JOIN post_translations tr ON tr.post_id = p.id AND tr.lang = ?${langIdx}
+     WHERE ${where.join(' AND ')}
      ORDER BY p.created_at DESC LIMIT 50`,
   )
-    .bind(labId, user.id, since, uiLang)
+    .bind(...binds)
     .all<Record<string, unknown>>()
 
   const now = Date.now()
@@ -136,9 +183,33 @@ posts.post('/', async (c) => {
   const parsed = createSchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'invalid_body', issues: parsed.error.issues }, 400)
 
-  const labId = parsed.data.labId ?? user.labId
-  if (!labId) return c.json({ error: 'lab_required' }, 400)
-  if (!(await labExists(c.env, labId))) return c.json({ error: 'invalid_lab' }, 400)
+  // R1: the community tag is OPTIONAL. Explicit null = no community (open
+  // marketplace). Omitted = fall back to the account's tag when present.
+  const labId =
+    parsed.data.labId === null ? null : (parsed.data.labId ?? user.labId ?? null)
+  if (labId && !(await labExists(c.env, labId))) {
+    return c.json({ error: 'invalid_lab' }, 400)
+  }
+
+  // Pickup point: only the owner's own (un-archived) points or points
+  // marked public may be referenced. The post's coarse area is then the
+  // point's area (D4: coarse areas only, no GPS).
+  let area = parsed.data.area ?? null
+  let pickupId = parsed.data.pickupPointId ?? null
+  if (pickupId) {
+    const pp = await c.env.DB
+      .prepare('SELECT owner_id, area, visibility, archived_at FROM pickup_points WHERE id = ?')
+      .bind(pickupId)
+      .first<{ owner_id: string; area: string | null; visibility: string; archived_at: number | null }>()
+    if (!pp || pp.archived_at != null) return c.json({ error: 'invalid_pickup_point' }, 400)
+    if (pp.owner_id !== user.id && pp.visibility !== 'public') {
+      return c.json({ error: 'pickup_point_not_available' }, 403)
+    }
+    if (area == null) area = pp.area
+  }
+  if (area !== null && (area.length > 40 || area.trim() === '')) {
+    return c.json({ error: 'invalid_area' }, 400)
+  }
 
   const rl = await assertRateLimit(c.env, user)
   if (rl.limited) {
@@ -155,8 +226,8 @@ posts.post('/', async (c) => {
   const id = crypto.randomUUID()
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at, area, pickup_point_id, fee_offered)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
     ).bind(
       id,
       parsed.data.kind,
@@ -168,6 +239,9 @@ posts.post('/', async (c) => {
       parsed.data.meetAt ?? null,
       parsed.data.cutoffAt ?? null,
       now,
+      area,
+      pickupId,
+      parsed.data.feeOffered ?? null,
     ),
   ]
   if (parsed.data.items?.length) {
@@ -180,14 +254,42 @@ posts.post('/', async (c) => {
   await c.env.DB.batch(stmts)
 
   if (parsed.data.cutoffAt) {
-    // durable wake-up for cutoff/claim reminders (per-lab channel DO)
-    const stub = c.env.FEED_CHANNELS.get(
-      c.env.FEED_CHANNELS.idFromName(labId),
-    )
+    // durable wake-up for cutoff/claim reminders. Community-less posts are
+    // scheduled on the shared open-marketplace channel (the DO scans all
+    // due posts from D1 regardless of channel id — scheduling only).
+    const channelName = labId ?? OPEN_MARKETPLACE_CHANNEL
+    const stub = c.env.FEED_CHANNELS.get(c.env.FEED_CHANNELS.idFromName(channelName))
     c.executionCtx.waitUntil(stub.scheduleWake(parsed.data.cutoffAt))
   }
 
   return c.json({ id }, 201)
+})
+
+// Area selector for the explore UI (D1 manual area filter): distinct
+// coarse areas that currently appear on recent posts or public pickup
+// points. Anonymous-capable (it is a GET under the shared middleware).
+posts.get('/areas', async (c) => {
+  const since = Date.now() - FEED_WINDOW_MS
+  const res = await c.env.DB
+    .prepare(
+      `SELECT area, COUNT(*) AS n FROM posts
+        WHERE area IS NOT NULL AND created_at > ?1
+        GROUP BY area
+        UNION ALL
+        SELECT area, 0 AS n FROM pickup_points
+         WHERE visibility = 'public' AND archived_at IS NULL AND area IS NOT NULL
+        ORDER BY 1`,
+    )
+    .bind(since)
+    .all<{ area: string; n: number }>()
+  const seen = new Set<string>()
+  const areas: { area: string; posts: number }[] = []
+  for (const r of res.results ?? []) {
+    if (!r.area || seen.has(r.area)) continue
+    seen.add(r.area)
+    areas.push({ area: r.area, posts: r.n })
+  }
+  return c.json({ areas })
 })
 
 posts.get('/:id', async (c) => {
@@ -396,7 +498,9 @@ posts.post('/:id/join', async (c) => {
       const outcome = await sendOutboxJob(c.env.DB, c.env.NOTIFY_QUEUE, job)
       if (outcome === 'retry') {
         console.error('[join] queue send failed; outbox drain will retry', job.outboxId)
-        const stub = c.env.FEED_CHANNELS.get(c.env.FEED_CHANNELS.idFromName(post.lab_id))
+        const stub = c.env.FEED_CHANNELS.get(
+          c.env.FEED_CHANNELS.idFromName(post.lab_id ?? OPEN_MARKETPLACE_CHANNEL),
+        )
         await stub.wakeSoon().catch((err: unknown) =>
           console.error('[join] wakeSoon failed', String(err)),
         )
@@ -528,7 +632,7 @@ async function loadPost(c: { env: Env }, id: string | undefined) {
     .first<{
       id: string
       kind: 'request' | 'offer'
-      lab_id: string
+      lab_id: string | null
       author_id: string
       status: string
       cutoff_at: number | null

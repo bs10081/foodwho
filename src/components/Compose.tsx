@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { api, ApiError, type Lab } from '../lib/api.ts'
+import { api, ApiError, type Lab, type PickupPoint } from '../lib/api.ts'
 import type { PostKind } from '../lib/feed-types.ts'
 
 type AiItem = { name: string; qty: number; note?: string | null }
@@ -25,10 +25,16 @@ function defaultCutoff(): Date {
 export function Compose({
   labs,
   defaultLabId,
+  defaultArea,
+  pickupPoints = [],
+  suggestedAreas = [],
   onPosted,
 }: {
   labs: Lab[]
-  defaultLabId: string
+  defaultLabId: string | null
+  defaultArea?: string | null
+  pickupPoints?: PickupPoint[]
+  suggestedAreas?: string[]
   onPosted: () => void
 }) {
   const { t } = useTranslation('feed')
@@ -36,10 +42,14 @@ export function Compose({
   const [body, setBody] = useState('')
   const [cutoffAt, setCutoffAt] = useState(() => toLocalInputValue(defaultCutoff()))
   const [meetAt, setMeetAt] = useState('')
-  // The post goes to the lab you are currently viewing (your own lab by
-  // default); the select below lets the author override it.
+  // R1: the community tag is OPTIONAL — the empty choice (开放媒合) is the
+  // default; picking a community posts to that tag as well.
   const [labOverride, setLabOverride] = useState<string | null>(null)
   const labId = labOverride ?? defaultLabId
+  // R1 pickup point + coarse area (D4) and self-set errand fee (D3).
+  const [pickupPointId, setPickupPointId] = useState('')
+  const [area, setArea] = useState(defaultArea ?? '')
+  const [fee, setFee] = useState('')
   const [status, setStatus] = useState<'idle' | 'posting' | 'posted'>('idle')
   const [error, setError] = useState<string | null>(null)
 
@@ -82,11 +92,15 @@ export function Compose({
         body: {
           kind,
           body,
-          labId: labId || undefined,
+          labId: labId || null,
           cutoffAt: kind === 'offer' || cutoffAt ? new Date(cutoffAt).getTime() : null,
           meetAt: meetAt ? new Date(meetAt).getTime() : null,
           storeId: aiStore?.id ?? null,
           items: aiItems.length ? aiItems : undefined,
+          pickupPointId: pickupPointId || null,
+          area: area.trim() || null,
+          feeOffered:
+            kind === 'request' && fee !== '' ? Math.max(0, Math.floor(Number(fee)) || 0) : null,
         },
       })
       setStatus('posted')
@@ -196,20 +210,74 @@ export function Compose({
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
-        {labs.length > 0 && (
+        <label className="flex items-center gap-2">
+          <span className="text-stone-600">{t('filter.community')}</span>
+          <select
+            value={labId ?? ''}
+            onChange={(e) => setLabOverride(e.target.value)}
+            className="rounded-md border border-stone-300 bg-white px-2 py-1"
+          >
+            <option value="">{t('filter.noCommunity')}</option>
+            {labs.map((lab) => (
+              <option key={lab.id} value={lab.id}>
+                {lab.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-2">
+          <span className="text-stone-600">{t('compose.areaLabel')}</span>
+          <input
+            value={area}
+            list="compose-areas"
+            maxLength={40}
+            onChange={(e) => setArea(e.target.value)}
+            placeholder={t('compose.areaPlaceholder')}
+            className="w-32 rounded-md border border-stone-300 bg-white px-2 py-1"
+          />
+          <datalist id="compose-areas">
+            {[...new Set([...suggestedAreas, area].filter(Boolean))].map((a) => (
+              <option key={a} value={a} />
+            ))}
+          </datalist>
+        </label>
+        {pickupPoints.length > 0 && (
           <label className="flex items-center gap-2">
-            <span className="text-stone-600">{t('labsLabel')}</span>
+            <span className="text-stone-600">{t('compose.pickupLabel')}</span>
             <select
-              value={labId}
-              onChange={(e) => setLabOverride(e.target.value)}
+              value={pickupPointId}
+              onChange={(e) => {
+                setPickupPointId(e.target.value)
+                const pp = pickupPoints.find((x) => x.id === e.target.value)
+                if (pp?.area) setArea(pp.area)
+              }}
               className="rounded-md border border-stone-300 bg-white px-2 py-1"
             >
-              {labs.map((lab) => (
-                <option key={lab.id} value={lab.id}>
-                  {lab.name}
-                </option>
-              ))}
+              <option value="">{t('compose.pickupNone')}</option>
+              {pickupPoints
+                .filter((pp) => !pp.archived_at)
+                .map((pp) => (
+                  <option key={pp.id} value={pp.id}>
+                    {pp.name}
+                    {pp.area ? `（${pp.area}）` : ''}
+                  </option>
+                ))}
             </select>
+          </label>
+        )}
+        {kind === 'request' && (
+          <label className="flex items-center gap-2">
+            <span className="text-stone-600">{t('compose.feeLabel')}</span>
+            <input
+              type="number"
+              min={0}
+              max={100000}
+              value={fee}
+              onChange={(e) => setFee(e.target.value)}
+              placeholder="0"
+              title={t('compose.feeHint')}
+              className="w-20 rounded-md border border-stone-300 bg-white px-2 py-1"
+            />
           </label>
         )}
         <label className="flex items-center gap-2">

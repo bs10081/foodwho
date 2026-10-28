@@ -2,6 +2,13 @@ export default {
   brand: 'Foodwho',
   nav: {
     home: '首頁',
+    tab: {
+      explore: '探索',
+      take: '接單',
+      publish: '發布',
+      orders: '訂單',
+      me: '我的',
+    },
     settings: '設定',
     login: '登入',
     logout: '登出',

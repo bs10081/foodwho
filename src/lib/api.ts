@@ -25,11 +25,24 @@ export class ApiError extends Error {
 
 export type Lab = { id: string; name: string }
 
+export type PickupPoint = {
+  id: string
+  name: string
+  area: string | null
+  visibility: 'private' | 'public'
+  owner: 'me' | 'other'
+  created_at: number
+  archived_at: number | null
+}
+
+export type AreaEntry = { area: string; posts: number }
+
 export type ProfilePatch = {
   name?: string
   labId?: string | null
   lang?: 'zh-TW' | 'en'
   notifyEmail?: boolean
+  defaultArea?: string | null
 }
 
 export type SmtpSettings = {

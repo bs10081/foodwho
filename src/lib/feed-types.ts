@@ -6,7 +6,7 @@ export type PostStatus = 'open' | 'claimed' | 'closed' | 'cancelled' | 'expired'
 export type FeedPost = {
   id: string
   kind: PostKind
-  lab_id: string
+  lab_id: string | null
   author_id: string
   author_name: string
   body: string
@@ -18,6 +18,11 @@ export type FeedPost = {
   join_count: number
   help_count: number
   mine: number
+  claim_name?: string | null
+  claim_responder_id?: string | null
+  area?: string | null
+  pickup_point_name?: string | null
+  fee_offered?: number | null
   store_name?: string | null
   store_maps_uri?: string | null
   body_translated?: string | null

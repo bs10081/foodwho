@@ -2,6 +2,13 @@ export default {
   brand: 'Foodwho',
   nav: {
     home: 'Home',
+    tab: {
+      explore: 'Explore',
+      take: 'Take',
+      publish: 'Post',
+      orders: 'Orders',
+      me: 'Me',
+    },
     settings: 'Settings',
     login: 'Sign in',
     logout: 'Sign out',

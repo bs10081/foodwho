@@ -1,8 +1,45 @@
 export default {
   labsLabel: 'Labs',
+  filter: {
+    area: 'Area',
+    allAreas: 'All areas',
+    community: 'Community tag',
+    allCommunities: 'All',
+    noCommunity: '(no community tag)',
+  },
+  loadError: 'Failed to load. Check your connection and retry.',
+  retry: 'Retry',
+  signInCta: 'Sign in to join, help or post',
+  feeBadge: 'Errand fee ${{fee}}',
+  empty: {
+    open: 'No open requests or runs here yet. What are you craving? Start one.',
+    take: 'No requests in this area are waiting for a helper right now.',
+    orders: 'You have no running requests or offers yet.',
+  },
+  emptyCta: {
+    publish: '+ New post',
+    offer: '+ Start a run',
+    explore: 'Browse',
+  },
+  orders: {
+    title: 'My orders',
+  },
+  profile: {
+    title: 'Me',
+    settingsLink: 'Advanced settings (language / email notifications / SMTP admin)',
+    privacyNote: 'Public pages only show your name, coarse area and pickup points you made public — never your email or home address.',
+    signOut: 'Sign out',
+  },
+  compose: {
+    areaLabel: 'Coarse area (optional)',
+    areaPlaceholder: 'e.g. Gongguan / NTU',
+    pickupLabel: 'Pickup point',
+    pickupNone: '(none)',
+    feeLabel: 'Errand fee (0 ok)',
+    feeHint: 'You set it for the buyer; the platform neither charges nor collects.',
+    safetyNote: 'The platform does not handle payments: meal cost and errand fee are settled between the two parties; amounts are records only.',
   refresh: 'Refresh',
   refreshed: 'Updated at {{time}}',
-  empty: 'No posts for this lab yet. What are you craving? Start one.',
   kind: {
     request: 'Ask for a run',
     offer: 'Going to buy',
@@ -14,7 +51,6 @@ export default {
     cancelled: 'Cancelled',
     expired: 'Cutoff passed',
   },
-  compose: {
     title: 'New post',
     kindLabel: 'Type',
     bodyPlaceholder:

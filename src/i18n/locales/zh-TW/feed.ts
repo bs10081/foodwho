@@ -1,8 +1,45 @@
 export default {
   labsLabel: '實驗室',
+  filter: {
+    area: '地區',
+    allAreas: '全部地區',
+    community: '社群標籤',
+    allCommunities: '全部',
+    noCommunity: '（不放社群標籤）',
+  },
+  loadError: '載入失敗，請檢查網路後重試。',
+  retry: '重新載入',
+  signInCta: '登入後即可 +1、幫忙或發布',
+  feeBadge: '跑腿費 ${{fee}}',
+  empty: {
+    open: '這裡還沒有公開的委託或揪團。想吃什麼？開一個吧。',
+    take: '目前這個地區還沒有等人接單的委託。',
+    orders: '你還沒有進行中的委託或揪團。',
+  },
+  emptyCta: {
+    publish: '＋ 發一篇',
+    offer: '＋ 開一個順路團',
+    explore: '去探索',
+  },
+  orders: {
+    title: '我的訂單',
+  },
+  profile: {
+    title: '我的',
+    settingsLink: '進階設定（語言／Email 通知／SMTP 管理）',
+    privacyNote: '公開頁面只顯示你的名字、粗略地區與你選擇公開的取貨點；不會顯示 Email 或住址。',
+    signOut: '登出',
+  },
+  compose: {
+    areaLabel: '粗略地區（選填）',
+    areaPlaceholder: '例：公館／台電大樓',
+    pickupLabel: '取貨點',
+    pickupNone: '（不指定）',
+    feeLabel: '跑腿費（可 0）',
+    feeHint: '由你自訂，給代買人；平台不收、也不代收。',
+    safetyNote: '平台不代收款：餐費與跑腿費由雙方自行收付，金額只用于記錄。',
   refresh: '更新',
   refreshed: '更新於 {{time}}',
-  empty: '這個 lab 還沒有帖子。中午想吃什麼？開一個吧。',
   kind: {
     request: '求代買',
     offer: '我要去買',
@@ -14,7 +51,6 @@ export default {
     cancelled: '已取消',
     expired: '已截止',
   },
-  compose: {
     title: '發一篇',
     kindLabel: '類型',
     bodyPlaceholder:
