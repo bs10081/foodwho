@@ -17,9 +17,16 @@ export async function api<T = unknown>(
 
 export class ApiError extends Error {
   status: number
+  code: string | null
   constructor(status: number, body: string) {
     super(`HTTP ${status}: ${body}`)
     this.status = status
+    try {
+      const parsed = JSON.parse(body) as { error?: string }
+      this.code = typeof parsed?.error === 'string' ? parsed.error : null
+    } catch {
+      this.code = null
+    }
   }
 }
 

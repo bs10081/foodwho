@@ -8,11 +8,14 @@ import {
   type NotificationJob,
 } from '../notify/outbox.ts'
 import {
+  BUYER_CANCEL_FROM,
   MEAL_PRICE_MAX,
+  OFFER_HOST_CANCEL_FROM,
   TRANSITIONS,
   cancelAllowed,
   conditionalEventStmt,
   counterpartRecipients,
+  isHostDecline,
   nextActionsFor,
   orderNotifyJob,
   roleOf,
@@ -240,6 +243,7 @@ orders.get('/mine', async (c) => {
           r.status as OrderStatus,
           isClaimOrder,
           String(r.author_id) === user.id,
+          r.post_kind as 'request' | 'offer',
         ),
         events: (eventsByOrder.get(String(r.id)) ?? []).map((e) => {
           const ev = e as Record<string, unknown>
@@ -303,29 +307,51 @@ orders.post('/:id/transitions', async (c) => {
   const { action, mealPriceActual } = parsed.data
 
   // A block between participants freezes an existing order: only winding it
-  // down (cancel) remains (PM decision, R1.5 block semantics).
-  if (action !== 'cancel' && (await blockedAmongParticipants(c.env.DB, order, order.author_id))) {
+  // down (cancel, or the offer host's decline — same winding-down
+  // semantics, P0) remains (PM decision, R1.5 block semantics).
+  if (
+    action !== 'cancel' &&
+    action !== 'decline' &&
+    (await blockedAmongParticipants(c.env.DB, order, order.author_id))
+  ) {
     return c.json({ error: 'blocked' }, 403)
   }
 
-  // Resolve the transition (role + from -> to). `cancel` has role-specific
-  // status sets; everything else is the table in orders/core.ts. The post
-  // author keeps cancel authority on their own post's orders (up to
-  // at_pickup) even when their resolved role is runner (offer runs).
+  // Resolve the transition (role + from -> to). `cancel`/`decline` have
+  // post-kind and role-specific status sets (P0); everything else is the
+  // table in orders/core.ts. The request author (who IS the buyer of
+  // their post's order) may only cancel before buying starts; the offer
+  // group host keeps wide cancel authority, and their pre-buying cancel
+  // is recorded as an explicit `decline` (P0-2).
   const isPostAuthor = order.author_id === user.id
+  const postKind = order.post_kind
   let fromList: OrderStatus[]
   let to: OrderStatus
-  if (action === 'cancel') {
+  let eventType = action
+  if (action === 'cancel' || action === 'decline') {
+    const decline = isHostDecline(postKind, isPostAuthor, role, order.status)
     if (order.status === 'cancelled') return c.json({ ok: true, idempotent: true })
-    if (!cancelAllowed(role, order.status, isPostAuthor)) {
-      return c.json({ error: 'invalid_transition' }, 409)
+    if (action === 'decline') {
+      if (!decline) return c.json({ error: 'invalid_transition' }, 409)
+      fromList = BUYER_CANCEL_FROM
+    } else {
+      const declineAlias = decline && ['requested', 'accepted'].includes(order.status)
+      if (
+        !declineAlias &&
+        !cancelAllowed(postKind, isPostAuthor, role, order.status)
+      ) {
+        return c.json({ error: 'invalid_transition' }, 409)
+      }
+      fromList = declineAlias
+        ? BUYER_CANCEL_FROM
+        : postKind === 'offer' && isPostAuthor
+          ? OFFER_HOST_CANCEL_FROM
+          : role === 'buyer'
+            ? BUYER_CANCEL_FROM
+            : []
     }
-    fromList = isPostAuthor
-      ? ['requested', 'accepted', 'buying', 'bought', 'at_pickup']
-      : role === 'buyer'
-        ? ['requested', 'accepted']
-        : []
     if (fromList.length === 0) return c.json({ error: 'invalid_transition' }, 409)
+    if (decline && action === 'cancel') eventType = 'decline'
     to = 'cancelled'
   } else {
     const rule = TRANSITIONS[action]
@@ -396,7 +422,7 @@ orders.post('/:id/transitions', async (c) => {
       {
         id: eventId,
         orderId: order.id,
-        type: action,
+        type: eventType,
         actorId: user.id,
         at: now,
         data: action === 'mark_bought' ? { meal_price_actual: mealPriceActual } : undefined,
@@ -437,7 +463,7 @@ orders.post('/:id/transitions', async (c) => {
 
   const jobs: NotificationJob[] = []
   for (const recipientId of participants) {
-    const job = orderNotifyJob(order.post_id, order.id, eventId, recipientId, action)
+    const job = orderNotifyJob(order.post_id, order.id, eventId, recipientId, eventType)
     jobs.push(job)
     stmts.push(buildOrderConditionalOutboxInsert(db, job, order.id, to))
   }

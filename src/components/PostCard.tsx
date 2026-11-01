@@ -137,7 +137,11 @@ export function PostCard({
         setActionError(t('actionError.closed'))
         setNow(Date.now())
       } else if (status === 409 || status === 404) {
-        setActionError(t('actionError.stale'))
+        setActionError(
+          e instanceof ApiError && e.code === 'declined_by_host'
+            ? t('actionError.declinedByHost')
+            : t('actionError.stale'),
+        )
       } else {
         setActionError(t('actionError.failed'))
       }

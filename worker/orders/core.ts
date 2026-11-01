@@ -148,8 +148,10 @@ export function roleOf(
 
 /**
  * The transition table (role x status x action), design §3.
- * `cancel` is intentionally absent: buyer and author may cancel from
- * different status sets, handled explicitly in the route.
+ * `cancel` is intentionally absent: cancel authority is post-kind and
+ * role specific (P0), resolved in the route via cancelAllowed.
+ * `decline` is likewise not a table rule: it is the offer host's
+ * pre-buying cancel, resolved by isHostDecline.
  */
 export const TRANSITIONS: Record<
   string,
@@ -160,41 +162,74 @@ export const TRANSITIONS: Record<
   arrived: { from: ['bought'], to: 'at_pickup', roles: ['runner'] },
   picked_up: { from: ['at_pickup'], to: 'picked_up', roles: ['buyer'] },
   settle: { from: ['at_pickup', 'picked_up'], to: 'settled', roles: ['buyer', 'runner'] },
-  decline: { from: ['requested'], to: 'cancelled', roles: ['author'] },
   // The claimed helper steps back before buying (B non-blocking-2): the
   // request returns to the author (or expires if past its cutoff).
   runner_released: { from: ['accepted'], to: 'cancelled', roles: ['runner'] },
 }
 
-/** Buyer cancel: only before buying started. The POST AUTHOR may cancel
- *  orders of their own post up to at_pickup (after handoff only settle
- *  remains - B non-blocking-1). Note for offer runs the author IS the
- *  runner, so the author flag - not the resolved role - carries that
- *  authority. Claim-order runners have no plain cancel: they step back
- *  via runner_released. */
-export function cancelAllowed(
-  role: OrderActorRole,
-  status: OrderStatus,
-  isPostAuthor = false,
-): boolean {
-  if (isPostAuthor)
-    return ['requested', 'accepted', 'buying', 'bought', 'at_pickup'].includes(status)
-  if (role === 'buyer') return status === 'requested' || status === 'accepted'
-  return false
-}
+// Cancel authority sets (P0, see cancelAllowed below). The offer host's
+// pre-buying exits are surfaced as `decline`, so `cancel` starts at
+// buying for the host.
+export const BUYER_CANCEL_FROM: OrderStatus[] = ['requested', 'accepted']
+export const OFFER_HOST_CANCEL_FROM: OrderStatus[] = [
+  'buying',
+  'bought',
+  'at_pickup',
+]
 
-/** What the UI may offer this role for this order right now. */
+/** What the UI may offer this role for this order right now. P0: the
+ *  action set is post-kind aware — the request author's cancel narrows
+ *  to pre-buying, and on offer runs the group host's pre-buying cancel
+ *  is surfaced as `decline` (explicit rejection, re-entry locked). */
 export function nextActionsFor(
   role: OrderActorRole,
   status: OrderStatus,
   isClaimOrder: boolean,
   isPostAuthor = false,
+  postKind: 'request' | 'offer' = 'request',
 ): string[] {
   const actions: string[] = []
   for (const [action, rule] of Object.entries(TRANSITIONS)) {
     if (action === 'runner_released' && (!isClaimOrder || role !== 'runner')) continue
     if (rule.roles.includes(role) && rule.from.includes(status)) actions.push(action)
   }
-  if (cancelAllowed(role, status, isPostAuthor)) actions.push('cancel')
+  if (isHostDecline(postKind, isPostAuthor, role, status)) actions.push('decline')
+  if (cancelAllowed(postKind, isPostAuthor, role, status)) actions.push('cancel')
   return actions
+}
+
+/** P0-1 (Beta hotfix, RegChien decision 2026-11-01): the AUTHOR of a
+ *  REQUEST post is the buyer — once the helper has entered `buying` the
+ *  buyer may no longer cancel (the helper may already have paid out of
+ *  pocket). Only the group host of an OFFER run keeps the wide cancel
+ *  authority. Buyer self-cancel stays requested/accepted everywhere.
+ *  (`decline` is not in TRANSITIONS: the dead `author`-role rule was
+ *  removed in P0-2 — offer hosts resolve to role `runner` first, so it
+ *  could never match. The host's pre-buying cancel IS the decline.) */
+export function cancelAllowed(
+  postKind: 'request' | 'offer',
+  isPostAuthor: boolean,
+  role: OrderActorRole,
+  status: OrderStatus,
+): boolean {
+  if (postKind === 'offer' && isPostAuthor) return OFFER_HOST_CANCEL_FROM.includes(status)
+  if (role === 'buyer') return BUYER_CANCEL_FROM.includes(status)
+  return false
+}
+
+/** The explicit decline: offer group host removes a not-yet-moving order
+ *  (requested/accepted). The buyer is locked out of rejoining that run
+ *  (checked in the join/rejoin guard). */
+export function isHostDecline(
+  postKind: 'request' | 'offer',
+  isPostAuthor: boolean,
+  role: OrderActorRole,
+  status: OrderStatus,
+): boolean {
+  return (
+    postKind === 'offer' &&
+    isPostAuthor &&
+    role !== 'buyer' &&
+    (status === 'requested' || status === 'accepted')
+  )
 }

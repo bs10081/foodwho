@@ -73,6 +73,7 @@ export default {
       picked_up: 'Picked up',
       settle: 'Settled',
       cancel: 'Order cancelled',
+      decline: 'Declined by the host',
       leave: 'Left the run',
       reopened: 'Reopened',
       expire: 'Expired at cutoff',
@@ -156,6 +157,7 @@ export default {
   actionError: {
     closed: 'That action was rejected: the post is past its cutoff, closed or cancelled.',
     stale: 'State changed, please re-check before acting again.',
+    declinedByHost: 'The group host declined your join, so you cannot join this run again.',
     failed: 'Action failed, please try again.',
   },
   claimedBuyer: 'Selected buyer: {{name}}',

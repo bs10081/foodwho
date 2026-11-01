@@ -801,6 +801,23 @@ posts.post('/:id/join', async (c) => {
     return c.json({ error: 'already_joined' }, 409)
   }
 
+  // P0-2 same-run re-entry lock: a buyer whose seat the group host
+  // explicitly DECLINED (host cancel before buying, event type 'decline')
+  // may not rejoin this run. Detected from order_events (no new column):
+  // a decline event written by the run's own runner on this buyer's order.
+  const declined = await db
+    .prepare(
+      `SELECT 1 AS ok
+         FROM order_events e
+         JOIN orders o ON o.id = e.order_id
+        WHERE o.post_id = ? AND o.buyer_id = ? AND e.type = 'decline'
+          AND e.actor_id = o.runner_id
+        LIMIT 1`,
+    )
+    .bind(post.id, user.id)
+    .first()
+  if (declined) return c.json({ error: 'declined_by_host' }, 409)
+
   const reopenedEvtId = crypto.randomUUID()
   const rejoinJob: NotificationJob = {
     ...notifyJob,

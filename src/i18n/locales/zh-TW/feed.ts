@@ -73,6 +73,7 @@ export default {
       picked_up: '已取貨',
       settle: '確認結清',
       cancel: '訂單取消',
+      decline: '團主婉拒',
       leave: '退出揪團',
       reopened: '重新成立',
       expire: '因截止失效',
@@ -156,6 +157,7 @@ export default {
   actionError: {
     closed: '這個動作已被拒絕：貼文已截止、已結束或已取消。',
     stale: '狀態已更新，請重新確認後再操作。',
+    declinedByHost: '團主已婉拒你加入這一團，無法再加入。',
     failed: '操作失敗，請稍後再試。',
   },
   claimedBuyer: '已選定代買人：{{name}}',

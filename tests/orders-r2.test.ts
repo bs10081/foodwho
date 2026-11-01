@@ -657,9 +657,10 @@ describe('R2 orders API: visibility, mine + next_actions, block freeze', () => {
     }>()
     const runnerRow = annaBody.runner.find((x) => x.order.id === orderId)
     expect(runnerRow).toBeTruthy()
-    // offer runner == author: may advance the run AND cancel it (author
-    // authority), but never runner_released
-    expect(runnerRow!.next_actions).toEqual(['start_buying', 'cancel'])
+    // offer runner == author: may advance the run; P0-2: the pre-buying
+    // cancel is surfaced as `decline` (not plain cancel), and never
+    // runner_released
+    expect(runnerRow!.next_actions).toEqual(['start_buying', 'decline'])
   })
 
   it('blocked pair: existing order freezes except cancel', async () => {
