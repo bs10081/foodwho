@@ -619,13 +619,20 @@ posts.get('/:id/order-sheet', async (c) => {
     const mine = viewer ? joinList.filter((r) => r.user_id === viewer.id) : []
     const others = viewer ? joinList.filter((r) => r.user_id !== viewer.id) : joinList
     const ownLines = new Map<string, LineAgg>()
-    for (const it of authorRows) {
-      addLine(ownLines, it.name ?? '', {
-        user_name: post.author_name,
-        qty: it.qty ?? 1,
-        note: null,
-        price_est: null,
-      })
+    // The author's structured list stays visible to signed-in viewers
+    // (same exposure as the public GET /:id for signed-in users), but is
+    // masked for ANONYMOUS viewers too - the anonymous GET /:id masks
+    // item_text, so the sheet must not leak it via structured items
+    // (P0: R2 non-blocking-5).
+    if (viewer) {
+      for (const it of authorRows) {
+        addLine(ownLines, it.name ?? '', {
+          user_name: post.author_name,
+          qty: it.qty ?? 1,
+          note: null,
+          price_est: null,
+        })
+      }
     }
     for (const r of mine) {
       // the person's OWN row keeps their own note/price (PM: 回應者本人

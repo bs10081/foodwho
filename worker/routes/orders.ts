@@ -216,6 +216,7 @@ orders.get('/mine', async (c) => {
     const now = Date.now()
     return rows.map((r) => {
       const isClaimOrder = r.post_kind === 'request'
+      const terminal = r.status === 'cancelled' || r.status === 'expired'
       return {
         role,
         order: toPublicOrder(r as never),
@@ -228,9 +229,11 @@ orders.get('/mine', async (c) => {
           author_name: r.author_name,
           runner_name: r.runner_name,
           buyer_name: r.buyer_name,
-          // participants of an active order can always see the pickup point
-          // (an accepted buyer must be able to find where to collect).
-          pickup_point_name: r.pickup_point_name ?? null,
+          // participants of an ACTIVE order can always see the pickup
+          // point (an accepted buyer must be able to find where to
+          // collect). Terminal orders no longer expose it (P0: R2
+          // non-blocking-4).
+          pickup_point_name: terminal ? null : (r.pickup_point_name ?? null),
         },
         next_actions: nextActionsFor(
           role,
@@ -409,23 +412,26 @@ orders.post('/:id/transitions', async (c) => {
     // only fire when our order really moved to 'cancelled'. A post past
     // its cutoff does NOT sit in 'claimed' occupying the author's cap -
     // it goes to its terminal 'expired' state instead.
-    const bound = `EXISTS (SELECT 1 FROM orders WHERE id = '${order.id}' AND status = 'cancelled' AND runner_id = '${user.id}')`
+    // (P0: the bound condition's ids are parameter-bound, not interpolated.)
+    const bound =
+      "EXISTS (SELECT 1 FROM orders WHERE id = ? AND status = 'cancelled' AND runner_id = ?)"
+    const boundArgs = [order.id, user.id]
     stmts.push(
       db.prepare(
         `DELETE FROM claims WHERE post_id = ? AND responder_id = ? AND ${bound}`,
-      ).bind(order.post_id, user.id),
+      ).bind(order.post_id, user.id, ...boundArgs),
       db.prepare(
         `UPDATE posts SET status = 'open'
           WHERE id = ? AND status = 'claimed'
             AND (cutoff_at IS NULL OR cutoff_at >= ?)
             AND ${bound}`,
-      ).bind(order.post_id, now),
+      ).bind(order.post_id, now, ...boundArgs),
       db.prepare(
         `UPDATE posts SET status = 'expired', closed_at = ?
           WHERE id = ? AND status = 'claimed'
             AND cutoff_at IS NOT NULL AND cutoff_at < ?
             AND ${bound}`,
-      ).bind(now, order.post_id, now),
+      ).bind(now, order.post_id, now, ...boundArgs),
     )
   }
 
