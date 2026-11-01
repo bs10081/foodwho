@@ -95,6 +95,7 @@ export function Shell({ children }: { children: ReactNode }) {
           key={location.pathname}
           className="min-w-0 flex-1 px-4 py-6 pb-24 md:pb-6"
         >
+          {session?.user && <TermsGate />}
           {children}
         </main>
       </div>
@@ -177,6 +178,87 @@ function TabLink({
       <span aria-hidden>{icon}</span>
       {label}
     </Link>
+  )
+}
+
+/**
+ * P0-4 terms-consent gate. Shown to every signed-in user whose
+ * user_prefs.terms_accepted_at is NULL: new accounts right after
+ * registration (the /welcome page) and existing accounts at their next
+ * login. Accepting records the consent timestamp server-side
+ * (POST /api/me/accept-terms) including the adult declaration.
+ */
+function TermsGate() {
+  const { t } = useTranslation('common')
+  const [needed, setNeeded] = useState<boolean | null>(null)
+  const [checked, setChecked] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    void api<{ prefs: { termsAccepted: boolean } }>('/api/me')
+      .then((r) => alive && setNeeded(!r.prefs.termsAccepted))
+      .catch(() => alive && setNeeded(false))
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  if (!needed) return null
+
+  async function accept() {
+    setBusy(true)
+    setFailed(false)
+    try {
+      await api('/api/me/accept-terms', { method: 'POST', body: {} })
+      setNeeded(false)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div
+      role="region"
+      aria-label={t('termsGate.title')}
+      className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4"
+    >
+      <h2 className="text-sm font-bold text-amber-900">{t('termsGate.title')}</h2>
+      <p className="mt-2 text-sm text-amber-900">{t('termsGate.body')}</p>
+      <Link
+        to="/terms"
+        className="mt-2 inline-block text-sm font-semibold text-orange-700 underline"
+      >
+        {t('termsGate.view')}
+      </Link>
+      <label className="mt-3 flex items-start gap-2 text-sm text-stone-800">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => setChecked(e.target.checked)}
+          className="mt-0.5"
+        />
+        <span>{t('termsGate.adult')}</span>
+      </label>
+      <div className="mt-3 flex items-center gap-3">
+        <button
+          type="button"
+          disabled={!checked || busy}
+          onClick={() => void accept()}
+          className="cursor-pointer rounded-md bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+        >
+          {t('termsGate.accept')}
+        </button>
+        {failed && (
+          <span role="alert" className="text-sm text-red-700">
+            {t('termsGate.failed')}
+          </span>
+        )}
+      </div>
+    </div>
   )
 }
 
