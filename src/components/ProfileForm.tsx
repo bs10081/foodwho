@@ -1,15 +1,15 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { api, ApiError, type Lab, type ProfilePatch } from '../lib/api.ts'
+import { api, type ProfilePatch } from '../lib/api.ts'
 import { rememberLang, type AppLang, SUPPORTED_LANGS } from '../i18n/index.ts'
 
-const NEW_LAB = '__new'
-
+// The lab-affiliation field was removed (2026-11-02, PM: unnecessary for the
+// open marketplace). user.labId stays in the schema untouched - legacy values
+// simply stop being edited anywhere; post community tags remain separate.
 export function ProfileForm(props: {
   initial: {
     name: string
-    labId: string | null
     lang: string
     notifyEmail: boolean
     defaultArea?: string | null
@@ -18,68 +18,18 @@ export function ProfileForm(props: {
   onSaved?: () => void
 }) {
   const { t, i18n } = useTranslation('settings')
-  const [labs, setLabs] = useState<Lab[]>([])
-  const [isAdmin, setIsAdmin] = useState(false)
   const [name, setName] = useState(props.initial.name)
-  const [labId, setLabId] = useState(props.initial.labId ?? '')
   const [defaultArea, setDefaultArea] = useState(props.initial.defaultArea ?? '')
-  const [newLabName, setNewLabName] = useState('')
   const [lang, setLang] = useState(props.initial.lang)
   const [notifyEmail, setNotifyEmail] = useState(props.initial.notifyEmail)
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const [labError, setLabError] = useState<string | null>(null)
-
-  useEffect(() => {
-    api<{ labs: Lab[] }>('/api/labs')
-      .then((r) => setLabs(r.labs))
-      .catch(() => setLabs([]))
-    api<{ isAdmin: boolean }>('/api/me')
-      .then((r) => setIsAdmin(r.isAdmin))
-      .catch(() => setIsAdmin(false))
-  }, [])
-
-  async function createLab(labName: string): Promise<Lab | null> {
-    try {
-      const lab = await api<Lab & { existed: boolean }>('/api/labs', {
-        method: 'POST',
-        body: { name: labName },
-      })
-      setLabs((prev) => (prev.some((l) => l.id === lab.id) ? prev : [...prev, lab]))
-      setLabId(lab.id)
-      setNewLabName('')
-      setLabError(null)
-      return lab
-    } catch (err) {
-      // Non-admins get 403 from POST /api/labs; say so instead of failing silently.
-      setLabError(
-        err instanceof ApiError && err.status === 403
-          ? t('profile.labForbidden')
-          : t('profile.labCreateFailed'),
-      )
-      return null
-    }
-  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     setStatus('saving')
     try {
-      let finalLabId = labId
-      if (finalLabId === NEW_LAB) {
-        if (!isAdmin) {
-          setLabError(t('profile.labForbidden'))
-          setStatus('error')
-          return
-        }
-        finalLabId = newLabName.trim() ? ((await createLab(newLabName.trim()))?.id ?? '') : ''
-        if (!finalLabId && newLabName.trim()) {
-          setStatus('error')
-          return
-        }
-      }
       const body: ProfilePatch = {
         name,
-        labId: finalLabId || null,
         lang: (SUPPORTED_LANGS as readonly string[]).includes(lang)
           ? (lang as AppLang)
           : 'zh-TW',
@@ -110,54 +60,6 @@ export function ProfileForm(props: {
           className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
         />
       </label>
-
-      <label className="block">
-        <span className="text-sm font-medium">{t('profile.lab')}</span>
-        <select
-          value={labId}
-          onChange={(e) => setLabId(e.target.value)}
-          className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
-        >
-          <option value="">{t('profile.labNone')}</option>
-          {labs.map((lab) => (
-            <option key={lab.id} value={lab.id}>
-              {lab.name}
-            </option>
-          ))}
-          {/* Lab creation is admin-only server-side; hide the option unless
-              the server reports this user as admin (403 otherwise). */}
-          {isAdmin && <option value={NEW_LAB}>{t('profile.labCreate')}</option>}
-        </select>
-      </label>
-
-      {labError && (
-        <p role="alert" className="text-sm text-red-700">
-          {labError}
-        </p>
-      )}
-
-      {labId === NEW_LAB && (
-        <div className="flex items-end gap-2">
-          <label className="block flex-1">
-            <span className="text-sm font-medium">{t('profile.labNewName')}</span>
-            <input
-              value={newLabName}
-              maxLength={40}
-              placeholder={t('profile.labNewPlaceholder')}
-              onChange={(e) => setNewLabName(e.target.value)}
-              className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
-            />
-          </label>
-          <button
-            type="button"
-            disabled={!newLabName.trim()}
-            onClick={() => void createLab(newLabName.trim())}
-            className="cursor-pointer rounded-md border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50 disabled:opacity-50"
-          >
-            {t('profile.labCreateBtn')}
-          </button>
-        </div>
-      )}
 
       <label className="block">
         <span className="text-sm font-medium">{t('profile.defaultArea')}</span>

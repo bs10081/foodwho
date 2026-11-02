@@ -18,7 +18,6 @@ export function WelcomePage() {
         <ProfileForm
           initial={{
             name: session.user.name ?? '',
-            labId: session.user.labId ?? null,
             lang: session.user.lang ?? 'zh-TW',
             notifyEmail: session.user.notifyEmail ?? true,
           }}

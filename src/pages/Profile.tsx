@@ -32,7 +32,6 @@ export function ProfilePage() {
         <ProfileForm
           initial={{
             name: session.user.name ?? '',
-            labId: session.user.labId ?? null,
             lang: session.user.lang ?? 'zh-TW',
             notifyEmail: session.user.notifyEmail ?? true,
             defaultArea: prefs?.defaultArea ?? null,

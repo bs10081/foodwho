@@ -94,7 +94,6 @@ export type OrdersMine = { buyer: OrderRow[]; runner: OrderRow[] }
 
 export type ProfilePatch = {
   name?: string
-  labId?: string | null
   lang?: 'zh-TW' | 'en'
   notifyEmail?: boolean
   defaultArea?: string | null
