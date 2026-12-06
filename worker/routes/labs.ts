@@ -14,7 +14,9 @@ function normalizeName(name: string): string {
 
 export const labs = new Hono<AppEnv>()
 
-labs.get('/', requireUser, async (c) => {
+// Public: the community (college) list is a browse filter for the public
+// feed, same visibility as /api/posts/feed. Creation stays admin-only below.
+labs.get('/', async (c) => {
   const res = await c.env.DB.prepare(
     'SELECT id, name FROM labs ORDER BY id',
   ).all<{ id: string; name: string }>()
