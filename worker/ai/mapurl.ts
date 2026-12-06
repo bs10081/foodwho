@@ -63,18 +63,25 @@ function slugFrom(url: URL): string | null {
   return slug.length > 0 ? slug.slice(0, 200) : null
 }
 
+const SHORT_HOSTS = new Set(['goo.gl', 'maps.app.goo.gl', 'maps.app.link'])
+
 /**
  * Resolve short links by following redirects once, then parse. Only the final
- * URL string is kept; response bodies are discarded unread.
+ * URL string is kept; response bodies are discarded unread. Full Google Maps
+ * URLs are parsed as-is — fetching them redirects to consent/home pages that
+ * carry no place data, and shorteners are the only hosts that need it.
  */
 export async function resolveMapsUrl(raw: string): Promise<MapsLinkInfo> {
   const trimmed = raw.trim()
   if (!trimmed) return EMPTY
   let final = trimmed
   try {
-    const res = await fetch(trimmed, { redirect: 'follow' })
-    // res.url is the final URL after redirects; nothing else is read.
-    if (res.url) final = res.url
+    const host = new URL(trimmed).hostname.toLowerCase()
+    if (SHORT_HOSTS.has(host)) {
+      const res = await fetch(trimmed, { redirect: 'follow' })
+      // res.url is the final URL after redirects; nothing else is read.
+      if (res.url) final = res.url
+    }
   } catch {
     /* offline / blocked shortener: parse what we were given */
   }

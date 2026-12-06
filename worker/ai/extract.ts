@@ -46,7 +46,7 @@ export async function extractDraft(env: Env, text: string): Promise<PostDraft> {
     const raw = await complete(env, [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: prompt },
-    ])
+    ], { jsonMode: true, maxTokens: 2048 })
     const parsed = draftSchema.safeParse(JSON.parse(raw))
     if (parsed.success) draft = parsed.data
   } catch (err) {
