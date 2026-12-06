@@ -37,6 +37,11 @@ export function LoginPage() {
     <div className="mx-auto max-w-sm pt-10">
       <h1 className="text-xl font-bold">{t('title')}</h1>
       <p className="mt-2 text-sm text-stone-600">{t('subtitle')}</p>
+      {/* R3: encourage school-email registration (more assurance + marked as
+          NCNU student / member). */}
+      <p className="mt-3 rounded-md bg-indigo-50 p-3 text-xs leading-relaxed text-indigo-900">
+        🏫 {t('schoolRegisterNote')}
+      </p>
 
       <form onSubmit={onSubmit} className="mt-6 space-y-4">
         <label className="block">

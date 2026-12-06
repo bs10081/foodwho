@@ -2,6 +2,8 @@ export default {
   title: 'Sign in with email',
   subtitle:
     'Enter your email and we will send a one-time sign-in link (valid for 15 minutes).',
+  schoolRegisterNote:
+    'Registering with your school email (@ncnu.edu.tw) gives you more assurance, and you will be marked as an NCNU student.',
   emailLabel: 'Email',
   submit: 'Send sign-in link',
   sent: 'Request accepted. If the email is registered, check your inbox for the sign-in link; it may take a moment to arrive.',

@@ -1,6 +1,7 @@
 export default {
   title: '以電子郵件登入',
   subtitle: '輸入 email，我們會寄出一次性的登入連結（15 分鐘內有效）。',
+  schoolRegisterNote: '使用學校 Email（@ncnu.edu.tw）註冊更有保障，並會標記為暨大學生。',
   emailLabel: 'Email',
   submit: '寄送登入連結',
   sent: '已受理寄送要求。若該 email 已註冊，請到信箱查看登入連結；信件可能需要一點時間。',
