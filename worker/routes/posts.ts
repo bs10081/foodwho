@@ -51,6 +51,9 @@ const createSchema = z.object({
   meetAt: z.number().int().positive().nullable().optional(),
   cutoffAt: z.number().int().positive().nullable().optional(),
   storeId: z.string().nullable().optional(),
+  // R3 AI enhancement: sync the post's structured items into the store's
+  // shared menu (any signed-in user may update; provenance in store_menu).
+  updateMenu: z.boolean().optional(),
   area: z.string().trim().min(1).max(40).nullable().optional(),
   pickupPointId: z.string().max(64).nullable().optional(),
   feeOffered: z.number().int().min(0).max(MAX_FEE_OFFERED).nullable().optional(),
@@ -403,6 +406,19 @@ posts.post('/', async (c) => {
         'INSERT INTO structured (post_id, items, updated_at) VALUES (?, ?, ?)',
       ).bind(id, JSON.stringify(parsed.data.items), now),
     )
+    // R3 AI enhancement: optional shared-menu sync (compose checkbox).
+    if (parsed.data.updateMenu && parsed.data.storeId) {
+      stmts.push(
+        c.env.DB.prepare(
+          `INSERT INTO store_menu (store_id, items, updated_at, updated_by)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT (store_id) DO UPDATE SET
+             items = excluded.items,
+             updated_at = excluded.updated_at,
+             updated_by = excluded.updated_by`,
+        ).bind(parsed.data.storeId, JSON.stringify(parsed.data.items), now, user.id),
+      )
+    }
   }
   await c.env.DB.batch(stmts)
 

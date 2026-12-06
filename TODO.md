@@ -44,3 +44,5 @@
       `POST /api/me/verify-school`（產生代碼）、個人頁「學生認證」區塊、i18n。
       前置：Cloudflare dashboard 為 shareby.cc 開 Email Routing＋把 verify@ 路由到 foodwho worker。
 - [ ] Web Push 實際送達驗證（需 VAPID keys＋真機）。
+- [ ] 专用店家菜單編輯頁（defer：目前更新入口＝Compose 勾選同步＋OCR 存檔；
+      等需求出現再做 Profile 內的菜單編輯）。

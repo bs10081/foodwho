@@ -7,8 +7,22 @@ import type { PostKind } from '../lib/feed-types.ts'
 
 type AiItem = { name: string; qty: number; note?: string | null }
 type AiResult = {
-  draft: { storeName: string | null; items: AiItem[] }
+  draft: {
+    storeName: string | null
+    items: AiItem[]
+    cutoffAt: number | null
+    runAt: number | null
+  }
   store: { id: string; canonical_name: string } | null
+  menu: { items: AiItem[]; updated_at: number } | null
+}
+
+/** Compare item chips against a stored menu (name/qty/note). */
+function menuItemsEqual(a: AiItem[], b: AiItem[] | null): boolean {
+  if (!b) return false
+  if (a.length !== b.length) return false
+  const norm = (it: AiItem) => `${it.name.trim()}|${it.qty}|${it.note ?? ''}`
+  return a.map(norm).sort().join('\n') === b.map(norm).sort().join('\n')
 }
 
 function toLocalInputValue(d: Date): string {
@@ -66,23 +80,78 @@ export function Compose({
   const [aiStore, setAiStore] = useState<AiResult['store']>(null)
   const [aiItems, setAiItems] = useState<AiItem[]>([])
   const [aiBusy, setAiBusy] = useState(false)
+  // R3 AI enhancement: pasted Google Maps link → resolve to a known store and
+  // reuse its saved menu; sync checkbox writes the post's items back.
+  const [mapsUrl, setMapsUrl] = useState('')
+  const [menu, setMenu] = useState<AiResult['menu']>(null)
+  const [syncMenu, setSyncMenu] = useState(true)
+  const cutoffTouched = useRef(false)
+  const meetTouched = useRef(false)
+  const linkTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // R3 Phase 6: menu photo OCR (own local AI preferred, Workers AI fallback).
   const [ocrBusy, setOcrBusy] = useState(false)
   const aiTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  /** Apply a resolved store + menu: prefill store chip and (empty) items. */
+  function applyResolved(store: AiResult['store'], menu: AiResult['menu']) {
+    setAiStore(store)
+    setMenu(menu)
+    if (store && menu) {
+      setAiItems((prev) => (prev.length > 0 ? prev : menu.items))
+    } else if (!store) {
+      setMenu(null)
+    }
+  }
+
+  function scheduleLinkResolve() {
+    if (linkTimer.current) clearTimeout(linkTimer.current)
+    const url = mapsUrl.trim()
+    if (!url) {
+      setMenu(null)
+      return
+    }
+    linkTimer.current = setTimeout(async () => {
+      try {
+        const r = await api<{ store: AiResult['store']; menu: AiResult['menu'] }>(
+          '/api/stores/resolve-link',
+          { method: 'POST', body: { mapsUrl: url } },
+        )
+        applyResolved(r.store, r.menu)
+      } catch {
+        /* link resolution is advisory only */
+      }
+    }, 600)
+  }
+
   function scheduleParse(text: string) {
     if (aiTimer.current) clearTimeout(aiTimer.current)
     if (text.trim().length < 5) {
-      setAiStore(null)
-      setAiItems([])
+      if (!mapsUrl.trim()) {
+        setAiStore(null)
+        setAiItems([])
+        setMenu(null)
+      }
       return
     }
     aiTimer.current = setTimeout(async () => {
       setAiBusy(true)
       try {
-        const r = await api<AiResult>('/api/ai/parse', { method: 'POST', body: { text } })
+        const r = await api<AiResult>('/api/ai/parse', {
+          method: 'POST',
+          body: { text, mapsUrl: mapsUrl.trim() || undefined },
+        })
         setAiStore(r.store)
-        setAiItems((prev) => (prev.length > 0 ? prev : r.draft.items))
+        setMenu(r.menu)
+        setAiItems((prev) =>
+          prev.length > 0 ? prev : r.draft.items.length > 0 ? r.draft.items : (r.menu?.items ?? []),
+        )
+        // Advisory time prefill: only until the author touches the fields.
+        if (r.draft.cutoffAt && !cutoffTouched.current) {
+          setCutoffAt(toLocalInputValue(new Date(r.draft.cutoffAt)))
+        }
+        if (r.draft.runAt && !meetTouched.current) {
+          setMeetAt(toLocalInputValue(new Date(r.draft.runAt)))
+        }
       } catch {
         /* AI is advisory only */
       } finally {
@@ -91,7 +160,13 @@ export function Compose({
     }, 800)
   }
 
-  useEffect(() => () => void (aiTimer.current && clearTimeout(aiTimer.current)), [])
+  useEffect(
+    () => () => {
+      if (aiTimer.current) clearTimeout(aiTimer.current)
+      if (linkTimer.current) clearTimeout(linkTimer.current)
+    },
+    [],
+  )
 
   // R3 Phase 6: read a menu photo, OCR it, and prefill the item chips.
   // Best-effort: a failure just means manual entry (the textarea still works).
@@ -145,6 +220,10 @@ export function Compose({
           meetAt: meetAt ? new Date(meetAt).getTime() : null,
           storeId: aiStore?.id ?? null,
           items: aiItems.length ? aiItems : undefined,
+          updateMenu:
+            aiStore && aiItems.length > 0 && syncMenu && !menuItemsEqual(aiItems, menu?.items ?? null)
+              ? true
+              : undefined,
           pickupPointId: pickupPointId || null,
           area: area.trim() || null,
           feeOffered:
@@ -161,6 +240,11 @@ export function Compose({
       setBody('')
       setAiStore(null)
       setAiItems([])
+      setMapsUrl('')
+      setMenu(null)
+      setSyncMenu(true)
+      cutoffTouched.current = false
+      meetTouched.current = false
       onPosted()
     } catch (err) {
       if (err instanceof ApiError && err.status === 429) {
@@ -234,6 +318,18 @@ export function Compose({
         />
       </label>
 
+      {/* R3 AI enhancement: paste a Google Maps link → resolve store + menu. */}
+      <input
+        type="url"
+        value={mapsUrl}
+        onChange={(e) => {
+          setMapsUrl(e.target.value)
+          scheduleLinkResolve()
+        }}
+        placeholder={t('compose.mapsLinkPlaceholder')}
+        className="mt-2 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
+      />
+
       {(aiStore || aiItems.length > 0 || aiBusy) && (
         <div className="mt-2 rounded-md bg-stone-50 p-2 text-xs">
           <span className="text-stone-500">
@@ -277,6 +373,16 @@ export function Compose({
                 className="w-32 rounded border border-stone-300 bg-white px-2 py-0.5"
               />
             </div>
+          )}
+          {aiStore && menu && !menuItemsEqual(aiItems, menu.items) && (
+            <label className="mt-2 flex items-center gap-2 text-xs text-stone-600">
+              <input
+                type="checkbox"
+                checked={syncMenu}
+                onChange={(e) => setSyncMenu(e.target.checked)}
+              />
+              {t('compose.syncMenuLabel')}
+            </label>
           )}
         </div>
       )}
@@ -388,7 +494,10 @@ export function Compose({
             type="datetime-local"
             value={cutoffAt}
             required={kind === 'offer'}
-            onChange={(e) => setCutoffAt(e.target.value)}
+            onChange={(e) => {
+              cutoffTouched.current = true
+              setCutoffAt(e.target.value)
+            }}
             className="rounded-md border border-stone-300 bg-white px-2 py-1"
           />
         </label>
@@ -397,7 +506,10 @@ export function Compose({
           <input
             type="datetime-local"
             value={meetAt}
-            onChange={(e) => setMeetAt(e.target.value)}
+            onChange={(e) => {
+              meetTouched.current = true
+              setMeetAt(e.target.value)
+            }}
             className="rounded-md border border-stone-300 bg-white px-2 py-1"
           />
         </label>

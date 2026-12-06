@@ -5,8 +5,14 @@ import { requireUser } from '../auth/session.ts'
 import { extractDraft, resolveStore } from '../ai/extract.ts'
 import { enrichStore, needsEnrichment } from '../ai/places.ts'
 import { completeVision } from '../ai/complete.ts'
+import { resolveStoreFromMapsUrl, getMenu } from '../ai/storelink.ts'
 
-const parseSchema = z.object({ text: z.string().trim().min(5).max(500) })
+const parseSchema = z.object({
+  text: z.string().trim().min(5).max(500),
+  // R3 AI enhancement: optional Google Maps link the author pasted; resolved
+  // to a known store (place-ID match) or a new one (name slug) server-side.
+  mapsUrl: z.string().trim().max(500).optional(),
+})
 
 // R3 Phase 6 menu OCR: base64 image in, structured items out. The image is
 // never persisted (only the extraction result is used to prefill the compose
@@ -32,9 +38,23 @@ ai.post('/parse', async (c) => {
 
   const draft = await extractDraft(c.env, parsed.data.text)
   let store = null
-  if (draft.storeName) {
+  let menu = null
+
+  // R3 AI enhancement: a pasted Maps link is authoritative when present —
+  // place-ID match first, slug find-or-create second (see storelink.ts).
+  if (parsed.data.mapsUrl) {
+    const linked = await resolveStoreFromMapsUrl(c.env, parsed.data.mapsUrl)
+    if (linked) {
+      store = linked.store
+      menu = linked.menu
+      if (!draft.storeName) draft.storeName = linked.store.canonical_name
+    }
+  }
+
+  if (!store && draft.storeName) {
     const resolved = await resolveStore(c.env, draft.storeName)
     store = resolved
+    menu = await getMenu(c.env, resolved.id)
     // New stores and display caches older than ENRICH_FRESH_MS get a
     // refresh; the place_id itself is kept permanently. Enrichment is
     // best-effort: when it fails or GOOGLE_MAPS_API_KEY is unset the
@@ -43,7 +63,7 @@ ai.post('/parse', async (c) => {
       c.executionCtx.waitUntil(enrichStore(c.env, resolved))
     }
   }
-  return c.json({ draft, store })
+  return c.json({ draft, store, menu })
 })
 
 /**

@@ -134,6 +134,8 @@ export default {
     addItem: '+ add item',
     ocrButton: 'Menu photo OCR',
     ocrBusy: 'Reading…',
+    mapsLinkPlaceholder: 'Paste a Google Maps link (optional, resolves store + menu)',
+    syncMenuLabel: 'Sync-update the store menu with the items in this post',
   },
   refresh: 'Refresh',
   refreshed: 'Updated at {{time}}',
