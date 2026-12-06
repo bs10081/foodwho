@@ -41,7 +41,7 @@ async function completeCustom(
   messages: ChatMessage[],
   opts: { jsonMode?: boolean; maxTokens?: number },
 ): Promise<string> {
-  const res = await fetch(`${env.AI_CUSTOM_URL}/chat/completions`, {
+  const res = await fetchWithRetry(`${env.AI_CUSTOM_URL}/chat/completions`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -63,6 +63,30 @@ async function completeCustom(
 }
 
 /**
+ * Retry transient failures (5xx / network) with backoff. The admin's local AI
+ * is fronted by a Cloudflare Worker forwarding to a possibly-flaky origin
+ * (tunnel), so a single 530/5xx shouldn't kill an AI call.
+ */
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  attempts = 3,
+): Promise<Response> {
+  let lastErr: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url, init)
+      if (res.status < 500) return res
+      lastErr = new Error(`custom AI endpoint ${res.status}`)
+    } catch (err) {
+      lastErr = err
+    }
+    if (i < attempts - 1) await new Promise((r) => setTimeout(r, 300 * (i + 1)))
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('custom AI fetch failed')
+}
+
+/**
  * R3 Phase 6 vision completion (menu OCR). Prefers the admin's own local AI
  * (AI_CUSTOM_URL, OpenAI-compatible multimodal) to cut cost; falls back to
  * the Workers AI vision model when no custom endpoint is configured. The
@@ -80,7 +104,7 @@ export async function completeVision(
 ): Promise<string> {
   if (env.AI_CUSTOM_URL && env.AI_CUSTOM_MODEL) {
     // OpenAI-compatible multimodal content array.
-    const res = await fetch(`${env.AI_CUSTOM_URL}/chat/completions`, {
+    const res = await fetchWithRetry(`${env.AI_CUSTOM_URL}/chat/completions`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
