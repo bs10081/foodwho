@@ -4,7 +4,7 @@
 -- Email Worker matches code + sender and flips school_members automatically.
 -- This avoids relying on outbound magic-link delivery to school domains.
 --
--- One pending row per (user, school); a new request supersedes the old one.
+-- One pending row per (user, school), a new request supersedes the old one.
 -- code is a unique random token searched for in the inbound email body.
 
 CREATE TABLE IF NOT EXISTS student_verifications (

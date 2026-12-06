@@ -26,6 +26,19 @@
 
 ## 其他待辦
 
+- [ ] **測試套件全跑 hang（既有問題，2026-12-07 發現）**：`npm test` 全跑（21 檔）會 hang
+      （即使 `--no-file-parallelism`、`remoteBindings: false` 也 hang）；但單一檔案、或小型
+      批次（如 {health, labs, migrations}、{email, guardrails}）都正常通過。特定组合
+      （如 {email, guardrails, health, labs, migrations}）穩定 hang。 Hang 時出现
+      `EnvironmentTeardownError: Closing rpc while "resolve" was pending` 與
+      `Network connection lost`（AI binding 的 remote proxy client）。疑似
+      @cloudflare/vitest-plugin × miniflare × remote AI binding 的 dispose/teardown 互動，
+      或共用 `.wrangler/state/v3/d1/` 持久化 D1 的鎖競爭——尚未確認。
+      現況：各測試檔 individually 通過（ai/auth/health/translation 等已驗）；
+      全跑 green 需要獨立排查（可試：升級 plugin、给 AI binding 加測試用 mock、
+      或 `vitest --hang-retries`/hanging-process reporter 定位）。
+      另：0019 migration 註解含 `;` 已修（測試 harness 以 `;` 切句，註解內不可有分號——
+      AGENTS.md 既有慣例）。
 - [ ] 學生認證（inbound email）：migration 0019 已建表 `student_verifications`；
       待補：Email Worker（verify@shareby.cc 入站比對代碼＋From→自動標記）、
       `POST /api/me/verify-school`（產生代碼）、個人頁「學生認證」區塊、i18n。

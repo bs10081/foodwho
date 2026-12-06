@@ -55,7 +55,7 @@ async function completeCustom(
       temperature: 0,
     }),
   })
-  if (!res.ok) throw new Error(`custom AI endpoint ${res.status}`)
+  if (!res.ok) throw new Error(`custom AI endpoint ${res.status} ${await describeFailure(res)}`)
   const body = (await res.json()) as { choices?: { message?: { content?: string } }[] }
   const content = body.choices?.[0]?.message?.content
   if (!content) throw new Error('empty custom AI response')
@@ -63,9 +63,13 @@ async function completeCustom(
 }
 
 /**
- * Retry transient failures (5xx / network) with backoff. The admin's local AI
- * is fronted by a Cloudflare Worker forwarding to a possibly-flaky origin
- * (tunnel), so a single 530/5xx shouldn't kill an AI call.
+ * Retry transient failures (5xx / network) with backoff — a single blip at
+ * the admin's local-AI endpoint shouldn't kill an AI call.
+ *
+ * On non-ok we capture edge/origin diagnostics (cf-ray, server, body snippet)
+ * so failures are traceable in `wrangler tail` — e.g. a 530 with body
+ * "error code: 1016" means the endpoint hostname didn't resolve at the edge
+ * (check the AI_CUSTOM_URL secret!).
  */
 async function fetchWithRetry(
   url: string,
@@ -77,13 +81,25 @@ async function fetchWithRetry(
     try {
       const res = await fetch(url, init)
       if (res.status < 500) return res
-      lastErr = new Error(`custom AI endpoint ${res.status}`)
+      lastErr = new Error(`custom AI endpoint ${res.status} ${await describeFailure(res)}`)
     } catch (err) {
       lastErr = err
     }
     if (i < attempts - 1) await new Promise((r) => setTimeout(r, 300 * (i + 1)))
   }
   throw lastErr instanceof Error ? lastErr : new Error('custom AI fetch failed')
+}
+
+async function describeFailure(res: Response): Promise<string> {
+  const ray = res.headers.get('cf-ray') ?? '?'
+  const server = res.headers.get('server') ?? '?'
+  let snippet = ''
+  try {
+    snippet = (await res.text()).replace(/\s+/g, ' ').trim().slice(0, 200)
+  } catch {
+    /* body unreadable */
+  }
+  return `(ray=${ray} server=${server} body=${snippet || '<empty>'})`
 }
 
 /**
@@ -126,7 +142,7 @@ export async function completeVision(
         temperature: 0,
       }),
     })
-    if (!res.ok) throw new Error(`custom AI endpoint ${res.status}`)
+    if (!res.ok) throw new Error(`custom AI endpoint ${res.status} ${await describeFailure(res)}`)
     const body = (await res.json()) as { choices?: { message?: { content?: string } }[] }
     const content = body.choices?.[0]?.message?.content
     if (!content) throw new Error('empty custom AI response')
