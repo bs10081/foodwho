@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { isAdminEmail, requireUser } from '../auth/session.ts'
+import { ensureSchoolMembership, listUserSchools } from '../auth/school.ts'
 
 const LANGS = ['zh-TW', 'en'] as const
 
@@ -37,10 +38,21 @@ me.get('/', requireUser, async (c) => {
   } catch {
     /* pre-0008 (or pre-0011) schema */
   }
+  // R3: backstop for accounts that predate the school era (or whose
+  // create-hook membership write failed): re-check the email domain here.
+  // Idempotent, and failures must not break the profile read.
+  let schools: { id: string; name: string; source: string; verifiedAt: number }[] = []
+  try {
+    await ensureSchoolMembership(c.env.DB, user.id, user.email)
+    schools = await listUserSchools(c.env.DB, user.id)
+  } catch {
+    /* pre-0012 schema or transient D1 error */
+  }
   return c.json({
     user: c.get('user'),
     isAdmin: isAdminEmail(c.env, user.email),
     prefs: { defaultArea, termsAcceptedAt, termsAccepted: termsAcceptedAt != null },
+    schools,
   })
 })
 

@@ -19,6 +19,7 @@ import {
   orderNotifyJob,
   type OrderStatus,
 } from '../orders/core.ts'
+import { listUserSchools } from '../auth/school.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
@@ -42,6 +43,11 @@ const createSchema = z.object({
   body: z.string().trim().min(5).max(500),
   lang: z.enum(['zh-TW', 'en']).default('zh-TW'),
   labId: z.string().regex(/^lab-[a-z0-9-]+$/).nullable().optional(),
+  // R3: school scope. 'school' tags the post with the author's primary
+  // school membership (403 without one); 'open' is the community-less
+  // open-marketplace post. Omitted = legacy behavior (no school tag),
+  // kept so old clients keep working during rollout.
+  scope: z.enum(['school', 'open']).optional(),
   meetAt: z.number().int().positive().nullable().optional(),
   cutoffAt: z.number().int().positive().nullable().optional(),
   storeId: z.string().nullable().optional(),
@@ -87,6 +93,15 @@ async function labExists(env: Env, labId: string): Promise<boolean> {
   const row = await env.DB
     .prepare('SELECT 1 AS ok FROM labs WHERE id = ?')
     .bind(labId)
+    .first<{ ok: number }>()
+  return Boolean(row)
+}
+
+/** R3: inbound school validation (same spirit as labExists). */
+async function schoolExists(env: Env, schoolId: string): Promise<boolean> {
+  const row = await env.DB
+    .prepare('SELECT 1 AS ok FROM schools WHERE id = ?')
+    .bind(schoolId)
     .first<{ ok: number }>()
   return Boolean(row)
 }
@@ -187,22 +202,38 @@ posts.get('/feed', async (c) => {
   const user = c.get('user') as AppUser | undefined
   const labParam = c.req.query('lab')
   const areaParam = c.req.query('area')
+  const schoolParam = c.req.query('school')
   if (labParam != null && !(await labExists(c.env, labParam))) {
     return c.json({ error: 'invalid_lab' }, 400)
+  }
+  if (
+    schoolParam != null &&
+    schoolParam !== 'open' &&
+    !(await schoolExists(c.env, schoolParam))
+  ) {
+    return c.json({ error: 'invalid_school' }, 400)
   }
   const uiLang = ['zh-TW', 'en'].includes(c.req.query('lang') ?? '')
     ? (c.req.query('lang') as string)
     : (user?.lang ?? 'zh-TW')
   const since = Date.now() - FEED_WINDOW_MS
 
-  // Scope filter: ?lab= (optional community tag) and/or ?area= (coarse
-  // region). No parameters = the open marketplace feed (all recent posts,
-  // community-less posts visible). The old lab-scoped call keeps working.
+  // Scope filter: ?lab= (optional community tag), ?school= (R3: school id
+  // or 'open' for community-less posts), and/or ?area= (coarse region).
+  // No parameters = the open marketplace feed (all recent posts).
   const where = ['p.created_at > ?1']
   const binds: (string | number)[] = [since]
   if (labParam != null) {
     binds.push(labParam)
     where.push(`p.lab_id = ?${binds.length}`)
+  }
+  if (schoolParam != null) {
+    if (schoolParam === 'open') {
+      where.push('p.school_id IS NULL')
+    } else {
+      binds.push(schoolParam)
+      where.push(`p.school_id = ?${binds.length}`)
+    }
   }
   if (areaParam != null && areaParam !== 'all') {
     binds.push(areaParam)
@@ -225,6 +256,7 @@ posts.get('/feed', async (c) => {
        pp.name AS pickup_point_name,
        pp.visibility AS pickup_visibility,
        pp.owner_id AS pickup_owner_id,
+       sch.name AS school_name,
        tr.body_translated AS body_translated,
        (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.status NOT IN ('cancelled','expired')) AS join_count,
        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
@@ -234,6 +266,7 @@ posts.get('/feed', async (c) => {
      FROM posts p JOIN user u ON u.id = p.author_id
      LEFT JOIN stores s ON s.id = p.store_id
      LEFT JOIN pickup_points pp ON pp.id = p.pickup_point_id
+     LEFT JOIN schools sch ON sch.id = p.school_id
      LEFT JOIN post_translations tr ON tr.post_id = p.id AND tr.lang = ?${langIdx}
      WHERE ${where.join(' AND ')}
      ORDER BY p.created_at DESC LIMIT 50`,
@@ -288,6 +321,17 @@ posts.post('/', async (c) => {
     return c.json({ error: 'invalid_lab' }, 400)
   }
 
+  // R3: school scope. 'school' requires a verified membership (primary =
+  // earliest); 'open' (and omitted, for old clients) leaves school_id NULL.
+  let schoolId: string | null = null
+  if (parsed.data.scope === 'school') {
+    const memberships = await listUserSchools(c.env.DB, user.id)
+    if (memberships.length === 0) {
+      return c.json({ error: 'no_school_membership' }, 403)
+    }
+    schoolId = memberships[0].id
+  }
+
   // Pickup point: only the owner's own (un-archived) points or points
   // marked public may be referenced. The post's coarse area is then the
   // point's area (D4: coarse areas only, no GPS).
@@ -333,8 +377,8 @@ posts.post('/', async (c) => {
   const capacity = parsed.data.kind === 'offer' ? (parsed.data.capacity ?? null) : null
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at, area, pickup_point_id, fee_offered, capacity)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`,
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at, area, pickup_point_id, fee_offered, capacity, school_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`,
     ).bind(
       id,
       parsed.data.kind,
@@ -350,6 +394,7 @@ posts.post('/', async (c) => {
       pickupId,
       parsed.data.feeOffered ?? null,
       capacity,
+      schoolId,
     ),
   ]
   if (parsed.data.items?.length) {

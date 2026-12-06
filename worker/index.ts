@@ -1,5 +1,6 @@
 import { app } from './app.ts'
 import { FeedChannel } from './durable-objects/feed-channel.ts'
+import { RealtimeHub } from './durable-objects/realtime-hub.ts'
 import {
   EmailNotConfiguredError,
   EmailPermanentError,
@@ -12,7 +13,7 @@ import {
 } from './notify/outbox.ts'
 import { ClaimBusyError, processNotification } from './notify/service.ts'
 
-export { FeedChannel }
+export { FeedChannel, RealtimeHub }
 
 type QueueJob =
   | { type: 'magic_link'; to: string; url: string }

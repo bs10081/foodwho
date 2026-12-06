@@ -1,0 +1,52 @@
+export default {
+  title: 'Private requests',
+  compose: {
+    title: 'Send a private request',
+    to: 'To: {{name}}',
+    needRecipient: 'Please enter a recipient',
+    rateLimited: "You've sent too many requests today. Try again tomorrow.",
+    duplicate: 'You already sent this request. Wait for a reply.',
+    blocked: 'One of you blocked the other; the request cannot be sent.',
+    userNotFound: 'User not found.',
+    failed: 'Send failed. Please try again later.',
+    recipientPlaceholder: 'Recipient ID',
+    bodyPlaceholder: 'e.g. Are you grabbing lunch today? Can you bring me a chicken leg rice? Errand fee 30.',
+    feeLabel: 'Errand fee',
+    submit: 'Send',
+    needLogin: 'Sign in first',
+  },
+  kind: {
+    ask_buy: 'Help me buy',
+    offer_run: 'Join my run',
+  },
+  card: {
+    from: 'From {{name}}',
+    to: 'To {{name}}',
+    fee: 'Errand fee ${{fee}}',
+    expires: 'expires {{time}}',
+    acceptedNote: 'Agreed — contact each other to arrange pickup and payment.',
+  },
+  status: {
+    pending: 'Awaiting reply',
+    accepted: 'Accepted',
+    declined: 'Declined',
+    cancelled: 'Cancelled',
+    expired: 'Expired',
+  },
+  actions: {
+    accept: 'Accept',
+    decline: 'Decline',
+    cancel: 'Withdraw',
+    newRequest: '+ New request',
+    closeCompose: 'Close',
+  },
+  tabs: {
+    inbox: 'Received',
+    sent: 'Sent',
+  },
+  loadError: 'Failed to load. Please try again later.',
+  empty: {
+    inbox: 'No requests received yet.',
+    sent: "You haven't sent any private requests.",
+  },
+} as const

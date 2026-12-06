@@ -6,6 +6,7 @@ import { loadSmtpConfig } from './email/config.ts'
 import { health } from './routes/health.ts'
 import { me } from './routes/me.ts'
 import { labs } from './routes/labs.ts'
+import { schools } from './routes/schools.ts'
 import { adminSettings } from './routes/admin-settings.ts'
 import { bootstrap } from './routes/bootstrap.ts'
 import { ai } from './routes/ai.ts'
@@ -14,6 +15,11 @@ import { posts } from './routes/posts.ts'
 import { orders } from './routes/orders.ts'
 import { pickupPoints } from './routes/pickup-points.ts'
 import { guardrails } from './routes/guardrails.ts'
+import { privateRequests } from './routes/private-requests.ts'
+import { reviews } from './routes/reviews.ts'
+import { chat } from './routes/chat.ts'
+import { adminStats } from './routes/admin-stats.ts'
+import { push } from './routes/push.ts'
 
 export type AppEnv = {
   Bindings: Env
@@ -89,6 +95,7 @@ app.route('/api/health', health)
 app.route('/api/_bootstrap', bootstrap)
 app.route('/api/me', me)
 app.route('/api/labs', labs)
+app.route('/api/schools', schools)
 app.route('/api/admin/settings', adminSettings)
 app.route('/api/ai', ai)
 app.route('/api/notifications', notifications)
@@ -96,6 +103,23 @@ app.route('/api/posts', posts)
 app.route('/api/orders', orders)
 app.route('/api/pickup-points', pickupPoints)
 app.route('/api/guardrails', guardrails)
+app.route('/api/private-requests', privateRequests)
+app.route('/api/reviews', reviews)
+app.route('/api/chat', chat)
+app.route('/api/admin/stats', adminStats)
+app.route('/api/push', push)
+
+// R3 Phase 3: WebSocket endpoint for realtime signals. The browser connects
+// here; the upgrade request is forwarded to the singleton RealtimeHub DO,
+// which accepts the socket (Hibernation) and fans out "something changed"
+// signals. Non-upgrade requests get 426.
+app.all('/api/realtime', async (c) => {
+  if (c.req.header('Upgrade')?.toLowerCase() === 'websocket') {
+    const stub = c.env.REALTIME.get(c.env.REALTIME.idFromName('hub'))
+    return stub.fetch(c.req.raw)
+  }
+  return c.json({ error: 'websocket_required' }, 426)
+})
 
 app.notFound((c) => c.json({ error: 'not_found' }, 404))
 

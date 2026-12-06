@@ -21,6 +21,7 @@ import {
   roleOf,
   type OrderStatus,
 } from '../orders/core.ts'
+import { broadcastRealtime } from '../durable-objects/realtime-hub.ts'
 
 /**
  * R2 my-orders timeline API (design §8). Login-only by construction: this
@@ -77,18 +78,27 @@ async function blockedAmongParticipants(
 async function loadOrderWithPost(db: D1Database, orderId: string) {
   return db
     .prepare(
-      `SELECT o.id, o.post_id, o.buyer_id, o.runner_id, o.item_text, o.note, o.qty,
+      `SELECT o.id, o.post_id, o.private_request_id, o.source, o.buyer_id, o.runner_id, o.item_text, o.note, o.qty,
               o.meal_price_est, o.meal_price_actual, o.fee_amount, o.status,
               o.created_at, o.updated_at, o.legacy_ref,
-              p.author_id, p.kind AS post_kind, p.status AS post_status, p.cutoff_at
-       FROM orders o JOIN posts p ON p.id = o.post_id
+              CASE WHEN p.author_id IS NOT NULL THEN p.author_id
+                   WHEN pr.kind = 'ask_buy' THEN o.buyer_id
+                   ELSE o.runner_id END AS author_id,
+              COALESCE(p.kind, CASE WHEN pr.kind = 'ask_buy' THEN 'request' ELSE 'offer' END) AS post_kind,
+              COALESCE(p.status, 'open') AS post_status, p.cutoff_at,
+              pr.kind AS pr_kind, pr.body AS pr_body
+       FROM orders o
+       LEFT JOIN posts p ON p.id = o.post_id
+       LEFT JOIN private_requests pr ON pr.id = o.private_request_id
        WHERE o.id = ?`,
     )
     .bind(orderId)
     .first<
       {
         id: string
-        post_id: string
+        post_id: string | null
+        private_request_id: string | null
+        source: string
         buyer_id: string
         runner_id: string
         item_text: string | null
@@ -105,6 +115,8 @@ async function loadOrderWithPost(db: D1Database, orderId: string) {
         post_kind: 'request' | 'offer'
         post_status: string
         cutoff_at: number | null
+        pr_kind: 'ask_buy' | 'offer_run' | null
+        pr_body: string | null
       }
     >()
 }
@@ -143,6 +155,8 @@ function toPublicOrder(o: OrderWithPost) {
   return {
     id: o.id,
     post_id: o.post_id,
+    private_request_id: o.private_request_id,
+    source: o.source,
     buyer_id: o.buyer_id,
     runner_id: o.runner_id,
     item_text: o.item_text,
@@ -172,16 +186,22 @@ orders.get('/mine', async (c) => {
   const selectOrders = async (column: 'buyer_id' | 'runner_id') => {
     const res = await db
       .prepare(
-        `SELECT o.id, o.post_id, o.buyer_id, o.runner_id, o.item_text, o.note, o.qty,
+        `SELECT o.id, o.post_id, o.private_request_id, o.source, o.buyer_id, o.runner_id, o.item_text, o.note, o.qty,
                 o.meal_price_est, o.meal_price_actual, o.fee_amount, o.status,
                 o.created_at, o.updated_at, o.legacy_ref,
-                p.author_id, p.kind AS post_kind, p.status AS post_status, p.cutoff_at,
-                p.body AS post_body, s.canonical_name AS store_name,
-                au.name AS author_name, ru.name AS runner_name, bu.name AS buyer_name,
+                CASE WHEN p.author_id IS NOT NULL THEN p.author_id
+                     WHEN pr.kind = 'ask_buy' THEN o.buyer_id
+                     ELSE o.runner_id END AS author_id,
+                COALESCE(p.kind, CASE WHEN pr.kind = 'ask_buy' THEN 'request' ELSE 'offer' END) AS post_kind,
+                COALESCE(p.status, 'open') AS post_status, p.cutoff_at,
+                COALESCE(p.body, pr.body) AS post_body, s.canonical_name AS store_name,
+                COALESCE(au.name, sender.name) AS author_name, ru.name AS runner_name, bu.name AS buyer_name,
                 pp.name AS pickup_point_name
          FROM orders o
-         JOIN posts p ON p.id = o.post_id
-         JOIN user au ON au.id = p.author_id
+         LEFT JOIN posts p ON p.id = o.post_id
+         LEFT JOIN private_requests pr ON pr.id = o.private_request_id
+         LEFT JOIN user au ON au.id = p.author_id
+         LEFT JOIN user sender ON sender.id = pr.from_user_id
          JOIN user ru ON ru.id = o.runner_id
          JOIN user bu ON bu.id = o.buyer_id
          LEFT JOIN stores s ON s.id = p.store_id
@@ -462,14 +482,22 @@ orders.post('/:id/transitions', async (c) => {
   }
 
   const jobs: NotificationJob[] = []
-  for (const recipientId of participants) {
-    const job = orderNotifyJob(order.post_id, order.id, eventId, recipientId, eventType)
-    jobs.push(job)
-    stmts.push(buildOrderConditionalOutboxInsert(db, job, order.id, to))
+  if (order.post_id != null) {
+    // Post-based orders notify through the reliable outbox (post-bound).
+    for (const recipientId of participants) {
+      const job = orderNotifyJob(order.post_id, order.id, eventId, recipientId, eventType)
+      jobs.push(job)
+      stmts.push(buildOrderConditionalOutboxInsert(db, job, order.id, to))
+    }
   }
+  // Private-request orders (post_id NULL) skip the outbox: order_update is
+  // in-app only, and the accept/decline already notified both parties. The
+  // order_events timeline still records every transition for /mine.
 
   await db.batch(stmts)
   fireJobs(c, jobs)
+  // Realtime: signal the order changed (clients re-fetch /mine or the order).
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'order', id: order.id, reason: eventType })
   return c.json({ ok: true, order: toPublicOrder({ ...order, status: to, updated_at: now }) })
 })
 

@@ -8,12 +8,27 @@ import { useSession } from '../lib/auth-client.ts'
 export function SettingsPage() {
   const { t } = useTranslation('settings')
   const { data: session } = useSession()
+  const [isAdmin, setIsAdmin] = useState(false)
+  useEffect(() => {
+    if (!session?.user) return
+    api<{ isAdmin?: boolean }>('/api/me')
+      .then((r) => setIsAdmin(Boolean(r.isAdmin)))
+      .catch(() => setIsAdmin(false))
+  }, [session?.user])
   if (!session?.user) return null
 
   return (
     <div className="space-y-8">
       <section>
         <h1 className="text-xl font-bold">{t('title')}</h1>
+        {isAdmin && (
+          <a
+            href="/admin"
+            className="mt-2 inline-block text-sm text-orange-700 underline underline-offset-2"
+          >
+            {t('admin.title')} →
+          </a>
+        )}
         <div className="mt-4 max-w-sm">
           <ProfileForm
             initial={{
@@ -26,6 +41,8 @@ export function SettingsPage() {
       </section>
 
       <SmtpPanel />
+
+      <PushPanel />
 
       <AdminReportsPanel />
     </div>
@@ -238,6 +255,119 @@ function SmtpPanel() {
           {msg.text}
         </p>
       )}
+    </section>
+  )
+}
+
+/** R3 Phase 4: Web Push opt-in. Best-effort acceleration on top of email. */
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
+  const rawData = window.atob(base64)
+  const outputArray = new Uint8Array(rawData.length)
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i)
+  return outputArray
+}
+
+function PushPanel() {
+  const { t } = useTranslation('settings')
+  const [supported, setSupported] = useState(false)
+  const [subscribed, setSubscribed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    async function check() {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        setSupported(false)
+        return
+      }
+      setSupported(true)
+      try {
+        const reg = await navigator.serviceWorker.getRegistration()
+        if (reg) {
+          const sub = await reg.pushManager.getSubscription()
+          setSubscribed(!!sub)
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    void check()
+  }, [])
+
+  async function enable() {
+    setBusy(true)
+    setMsg(null)
+    try {
+      const permission = await Notification.requestPermission()
+      if (permission !== 'granted') {
+        setMsg(t('push.denied'))
+        return
+      }
+      const { publicKey } = await api<{ publicKey: string | null }>('/api/push/key')
+      if (!publicKey) {
+        setMsg(t('push.notConfigured'))
+        return
+      }
+      const reg = await navigator.serviceWorker.ready
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+      })
+      const json = sub.toJSON()
+      await api('/api/push/subscribe', {
+        method: 'POST',
+        body: {
+          endpoint: json.endpoint,
+          keys: { p256dh: json.keys?.p256dh ?? '', auth: json.keys?.auth ?? '' },
+        },
+      })
+      setSubscribed(true)
+      setMsg(t('push.enabled'))
+    } catch {
+      setMsg(t('push.failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function disable() {
+    setBusy(true)
+    setMsg(null)
+    try {
+      const reg = await navigator.serviceWorker.getRegistration()
+      const sub = await reg?.pushManager.getSubscription()
+      if (sub) {
+        await api('/api/push/subscribe', { method: 'DELETE', body: { endpoint: sub.endpoint } })
+        await sub.unsubscribe()
+      }
+      setSubscribed(false)
+      setMsg(t('push.disabled'))
+    } catch {
+      setMsg(t('push.failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!supported) return null
+  return (
+    <section className="rounded-lg border border-stone-200 bg-white p-5">
+      <h2 className="text-base font-semibold">{t('push.title')}</h2>
+      <p className="mt-1 text-sm text-stone-500">{t('push.note')}</p>
+      <button
+        onClick={() => (subscribed ? disable() : enable())}
+        disabled={busy}
+        className={
+          subscribed
+            ? 'mt-3 cursor-pointer rounded-md border border-stone-300 bg-white px-4 py-2 text-sm font-medium hover:bg-stone-50 disabled:opacity-50'
+            : 'mt-3 cursor-pointer rounded-md bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50'
+        }
+      >
+        {subscribed ? t('push.disable') : t('push.enable')}
+      </button>
+      {msg && <p className="mt-2 text-sm text-stone-600">{msg}</p>}
     </section>
   )
 }

@@ -8,6 +8,7 @@ import { OrdersView } from '../components/OrdersView.tsx'
 import { api, type PickupPoint } from '../lib/api.ts'
 import { useSession } from '../lib/auth-client.ts'
 import { useAreaList, useFeed } from '../lib/use-feed.ts'
+import { useRealtime } from '../lib/use-realtime.ts'
 
 function useLabs() {
   const [labs, setLabs] = useState<{ id: string; name: string }[]>([])
@@ -19,25 +20,84 @@ function useLabs() {
   return labs
 }
 
+type MySchool = { id: string; name: string; source: string; verifiedAt: number }
+
+/** R3: the signed-in user's school memberships (empty for visitors). */
+function useMySchools(): MySchool[] {
+  const { data: session } = useSession()
+  const [schools, setSchools] = useState<MySchool[]>([])
+  useEffect(() => {
+    if (!session?.user) {
+      setSchools([])
+      return
+    }
+    api<{ schools?: MySchool[] }>('/api/me')
+      .then((r) => setSchools(r.schools ?? []))
+      .catch(() => setSchools([]))
+  }, [session?.user])
+  return schools
+}
+
 function useUiLang(): string {
   const { i18n } = useTranslation()
   const { data: session } = useSession()
   return (session?.user?.lang as string | undefined) ?? i18n.language
 }
 
-/** 探索 (R1 home): anonymous-capable open marketplace with manual area filter. */
+/** 探索 (R1 home): anonymous-capable feed with area filter + R3 school tabs. */
 export function HomePage() {
   const { t } = useTranslation('feed')
   const { data: session } = useSession()
   const uiLang = useUiLang()
   const areas = useAreaList()
   const labs = useLabs()
+  const mySchools = useMySchools()
   const [area, setArea] = useState<string | null>(null)
   const [lab, setLab] = useState<string | null>(null)
-  const feed = useFeed(45_000, { area, lab }, uiLang)
+  // R3: members get [全校｜開放市場] tabs (default 全校); visitors and
+  // anonymous users see the open marketplace feed only.
+  const [tab, setTab] = useState<'school' | 'open'>('school')
+  const primarySchool = mySchools[0] ?? null
+  const isMember = primarySchool != null
+  const effectiveTab = isMember ? tab : 'open'
+  const schoolFilter = effectiveTab === 'school' ? primarySchool.id : 'open'
+  const feed = useFeed(45_000, { area, lab, school: schoolFilter }, uiLang)
+  // R3 Phase 3: realtime signals refresh the feed immediately (polling at
+  // 45s remains as the heartbeat fallback).
+  useRealtime(() => {
+    void feed.refresh()
+  })
 
   return (
     <div className="space-y-4">
+      {isMember && (
+        <div className="flex gap-2" role="tablist">
+          <button
+            role="tab"
+            aria-selected={effectiveTab === 'school'}
+            onClick={() => setTab('school')}
+            className={
+              effectiveTab === 'school'
+                ? 'cursor-pointer rounded-md bg-stone-800 px-3 py-1.5 text-sm font-semibold text-white'
+                : 'cursor-pointer rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-600 hover:bg-stone-100'
+            }
+          >
+            🏫 {primarySchool.name}
+          </button>
+          <button
+            role="tab"
+            aria-selected={effectiveTab === 'open'}
+            onClick={() => setTab('open')}
+            className={
+              effectiveTab === 'open'
+                ? 'cursor-pointer rounded-md bg-stone-800 px-3 py-1.5 text-sm font-semibold text-white'
+                : 'cursor-pointer rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm text-stone-600 hover:bg-stone-100'
+            }
+          >
+            🌐 {t('openMarketTab')}
+          </button>
+        </div>
+      )}
       <FilterBar
         areas={areas}
         labs={labs}
@@ -105,7 +165,7 @@ export function TakePage() {
   )
 }
 
-/** ＋發布: request / offer wizard (community optional + pickup + area + fee). */
+/** ＋發布: request / offer wizard (school scope + community + pickup + area + fee). */
 export function PublishPage() {
   const { t } = useTranslation('feed')
   const { data: session } = useSession()
@@ -114,14 +174,21 @@ export function PublishPage() {
   const areas = useAreaList()
   const [points, setPoints] = useState<PickupPoint[]>([])
   const [defaultArea, setDefaultArea] = useState<string | null>(null)
+  const [primarySchool, setPrimarySchool] = useState<{ id: string; name: string } | null>(null)
 
   useEffect(() => {
     if (!session?.user) return
     api<{ pickupPoints: PickupPoint[] }>('/api/pickup-points')
       .then((r) => setPoints(r.pickupPoints.filter((p) => p.owner === 'me' && !p.archived_at)))
       .catch(() => setPoints([]))
-    api<{ prefs?: { defaultArea?: string | null } }>('/api/me')
-      .then((r) => setDefaultArea(r.prefs?.defaultArea ?? null))
+    api<{ prefs?: { defaultArea?: string | null }; schools?: { id: string; name: string }[] }>(
+      '/api/me',
+    )
+      .then((r) => {
+        setDefaultArea(r.prefs?.defaultArea ?? null)
+        const first = r.schools?.[0]
+        setPrimarySchool(first ? { id: first.id, name: first.name } : null)
+      })
       .catch(() => setDefaultArea(null))
   }, [session?.user])
 
@@ -136,6 +203,7 @@ export function PublishPage() {
         defaultArea={defaultArea}
         pickupPoints={points}
         suggestedAreas={areas.map((a) => a.area)}
+        primarySchool={primarySchool}
         onPosted={() => navigate('/')}
       />
       <p className="text-xs text-stone-500">{t('compose.safetyNote')}</p>

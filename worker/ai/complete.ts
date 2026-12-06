@@ -61,3 +61,60 @@ async function completeCustom(
   if (!content) throw new Error('empty custom AI response')
   return content
 }
+
+/**
+ * R3 Phase 6 vision completion (menu OCR). Prefers the admin's own local AI
+ * (AI_CUSTOM_URL, OpenAI-compatible multimodal) to cut cost; falls back to
+ * the Workers AI vision model when no custom endpoint is configured. The
+ * image is passed as a base64 data URL and is NEVER persisted — only the
+ * extracted text comes back (same saving discipline as places: ID-only).
+ */
+const WORKERS_AI_VISION_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct'
+
+export async function completeVision(
+  env: Env,
+  prompt: string,
+  imageBase64: string,
+  mimeType: string,
+  opts: { jsonMode?: boolean; maxTokens?: number } = {},
+): Promise<string> {
+  if (env.AI_CUSTOM_URL && env.AI_CUSTOM_MODEL) {
+    // OpenAI-compatible multimodal content array.
+    const res = await fetch(`${env.AI_CUSTOM_URL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(env.AI_CUSTOM_TOKEN ? { authorization: `Bearer ${env.AI_CUSTOM_TOKEN}` } : {}),
+      },
+      body: JSON.stringify({
+        model: env.AI_CUSTOM_MODEL,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
+            ],
+          },
+        ],
+        ...(opts.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        max_tokens: opts.maxTokens ?? 1024,
+        temperature: 0,
+      }),
+    })
+    if (!res.ok) throw new Error(`custom AI endpoint ${res.status}`)
+    const body = (await res.json()) as { choices?: { message?: { content?: string } }[] }
+    const content = body.choices?.[0]?.message?.content
+    if (!content) throw new Error('empty custom AI response')
+    return content
+  }
+  // Workers AI vision fallback.
+  const res = await env.AI.run(WORKERS_AI_VISION_MODEL, {
+    image: `data:${mimeType};base64,${imageBase64}`,
+    prompt,
+    max_tokens: opts.maxTokens ?? 1024,
+  })
+  const out = res as unknown as { response?: string }
+  if (!out.response) throw new Error('empty AI response')
+  return out.response
+}

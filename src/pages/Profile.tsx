@@ -10,7 +10,7 @@ import { useAreaList } from '../lib/use-feed.ts'
 
 /** R1「我的」: profile + default area + pickup points + settings entry. */
 export function ProfilePage() {
-  const { t } = useTranslation(['settings', 'feed'])
+  const { t } = useTranslation(['settings', 'feed', 'requests'])
   const { data: session } = useSession()
   const [prefs, setPrefs] = useState<{ defaultArea: string | null } | null>(null)
   const areas = useAreaList()
@@ -45,6 +45,10 @@ export function ProfilePage() {
       </section>
 
       <section className="text-sm">
+        <Link to="/requests" className="text-orange-700 underline underline-offset-2">
+          {t('requests:title')}
+        </Link>
+        <span className="mx-2 text-stone-300">·</span>
         <Link to="/settings" className="text-orange-700 underline underline-offset-2">
           {t('feed:profile.settingsLink')}
         </Link>

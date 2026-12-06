@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 
 import { api, ApiError } from '../lib/api.ts'
 import type { FeedPost, OrderSheet, PostDetail } from '../lib/feed-types.ts'
@@ -242,6 +243,11 @@ export function PostCard({
           {t(`kind.${post.kind}`)}
         </span>
         <span className="font-medium">{post.author_name}</span>
+        {post.school_name && (
+          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-indigo-700">
+            🏫 {post.school_name}
+          </span>
+        )}
         {post.mine > 0 && (
           <span className="rounded bg-stone-100 px-1.5 py-0.5 text-stone-500">
             {t('mineBadge')}
@@ -435,6 +441,12 @@ export function PostCard({
 
       {signedIn && !isAuthor && post.author_id != null && (
         <div className="mt-2 flex gap-3 text-xs text-stone-400">
+          <Link
+            to={`/requests?to=${post.author_id}&toName=${encodeURIComponent(post.author_name)}&post=${post.id}`}
+            className="cursor-pointer text-orange-600 hover:text-orange-700"
+          >
+            {t('actions.sendRequest')}
+          </Link>
           <button
             onClick={() => void reportPost()}
             disabled={reported}

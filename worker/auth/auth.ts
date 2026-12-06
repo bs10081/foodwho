@@ -1,5 +1,6 @@
 import { betterAuth } from 'better-auth'
 import { magicLink } from 'better-auth/plugins'
+import { ensureSchoolMembership } from './school.ts'
 
 /**
  * Better Auth (magic-link only) on Cloudflare D1.
@@ -35,6 +36,22 @@ function buildAuth(env: Env) {
         labId: { type: 'string', required: false, input: false },
         lang: { type: 'string', required: false, defaultValue: 'zh-TW', input: false },
         notifyEmail: { type: 'boolean', required: false, defaultValue: true, input: false },
+      },
+    },
+    // R3: auto-verify school membership by email domain when a user is
+    // created (magic-link sign-up). Failures here must never block sign-in,
+    // so the hook swallows errors (the GET /api/me backstop re-checks).
+    databaseHooks: {
+      user: {
+        create: {
+          after: async (user) => {
+            try {
+              await ensureSchoolMembership(env.DB, user.id, user.email)
+            } catch (err) {
+              console.error('[school] auto-membership failed', err)
+            }
+          },
+        },
       },
     },
     plugins: [

@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
 import { api, ApiError, type OrderRow, type OrdersMine } from '../lib/api.ts'
+import { OrderExtras } from './OrderExtras.tsx'
 
 // R2 "訂單" tab: my orders in both roles (買家／跑腿者 switch on one
 // account), each card showing the state-machine timeline and ONLY the
@@ -72,9 +73,16 @@ function OrderCard({ row, onAct }: { row: OrderRow; onAct: (r: OrderRow, action:
         <span className="rounded bg-stone-100 px-1.5 py-0.5 text-xs text-stone-500">
           {t(row.post.kind === 'offer' ? 'orders.kindOffer' : 'orders.kindRequest')}
         </span>
-        <Link to={`/?post=${row.post.id}`} className="font-medium text-stone-800 hover:underline">
-          {row.post.store_name || row.post.body || row.post.id}
-        </Link>
+        {row.post.id == null ? (
+          // Private-request order (no post): link to the requests page.
+          <Link to="/requests" className="font-medium text-stone-800 hover:underline">
+            {row.post.body || t('orders.privateRequestTitle')}
+          </Link>
+        ) : (
+          <Link to={`/?post=${row.post.id}`} className="font-medium text-stone-800 hover:underline">
+            {row.post.store_name || row.post.body || row.post.id}
+          </Link>
+        )}
         <span className="ml-auto">
           <StatusChips status={o.status} />
         </span>
@@ -183,6 +191,14 @@ function OrderCard({ row, onAct }: { row: OrderRow; onAct: (r: OrderRow, action:
           <span className="text-xs text-emerald-700">{t('orders.settledNote')}</span>
         )}
       </div>
+
+      {/* R3 Phase 5+7: review (settled) + chat (buyer/runner). */}
+      <OrderExtras
+        orderId={o.id}
+        orderStatus={o.status}
+        currentUserId={row.role === 'buyer' ? o.buyer_id : o.runner_id}
+      />
+
       {error && <p className="mt-1 text-sm text-red-700">{error}</p>}
     </article>
   )

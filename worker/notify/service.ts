@@ -6,6 +6,7 @@ import {
   sendMail,
   type MailInput,
 } from '../email/send.ts'
+import { sendPush } from '../push/send.ts'
 
 /**
  * Materializes an in-app notification row (dedupe-protected) for each
@@ -155,7 +156,27 @@ export async function processNotification(
         Date.now(),
       )
       .run()
-    if ((info.meta?.changes ?? 0) > 0) created++
+    const isNew = (info.meta?.changes ?? 0) > 0
+    if (isNew) created++
+
+    // R3 Phase 4: best-effort push acceleration for NEW notifications.
+    // Wrapped so a push failure NEVER affects the (reliable) in-app row or
+    // email. No-op when VAPID keys are unset.
+    if (isNew) {
+      try {
+        const pu = await env.DB.prepare('SELECT lang FROM user WHERE id = ?')
+          .bind(r.userId)
+          .first<{ lang: string }>()
+        const { subject, body } = renderNotification(pu?.lang ?? 'zh-TW', event.kind, r.vars)
+        await sendPush(env, r.userId, {
+          title: subject,
+          body,
+          url: event.kind === 'order_update' ? '/orders' : `/?post=${post.id}`,
+        })
+      } catch {
+        /* best-effort: push is an acceleration layer, never critical */
+      }
+    }
 
     // R2: order updates are deliberately IN-APP ONLY. Skipping before the
     // email claim means email_sent_at stays NULL and the Resend budget is

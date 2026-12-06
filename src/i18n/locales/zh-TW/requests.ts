@@ -1,0 +1,52 @@
+export default {
+  title: '私人請求',
+  compose: {
+    title: '發一個私人請求',
+    to: '收信人：{{name}}',
+    needRecipient: '請填入收信人',
+    rateLimited: '今天發太多請求了，請明天再試。',
+    duplicate: '你已經發過相同的請求了，等對方回應吧。',
+    blocked: '你們其中一方封鎖了對方，無法送出請求。',
+    userNotFound: '找不到這個使用者。',
+    failed: '送出失敗，請稍後再試。',
+    recipientPlaceholder: '收信人 ID',
+    bodyPlaceholder: '例：你今天要帶午餐嗎？幫我帶一份雞腿飯，跑腿費 30。',
+    feeLabel: '跑腿費',
+    submit: '送出',
+    needLogin: '請先登入',
+  },
+  kind: {
+    ask_buy: '幫我帶',
+    offer_run: '揪你一起',
+  },
+  card: {
+    from: '來自 {{name}}',
+    to: '給 {{name}}',
+    fee: '跑腿費 ${{fee}}',
+    expires: '到期 {{time}}',
+    acceptedNote: '雙方已成立，請自行聯絡安排取餐與付款。',
+  },
+  status: {
+    pending: '等待回應',
+    accepted: '已成立',
+    declined: '已婉拒',
+    cancelled: '已取消',
+    expired: '已到期',
+  },
+  actions: {
+    accept: '接受',
+    decline: '婉拒',
+    cancel: '撤回',
+    newRequest: '＋ 新請求',
+    closeCompose: '關閉',
+  },
+  tabs: {
+    inbox: '收到',
+    sent: '已發',
+  },
+  loadError: '載入失敗，請稍後再試。',
+  empty: {
+    inbox: '目前沒有收到任何請求。',
+    sent: '你還沒發過私人請求。',
+  },
+} as const

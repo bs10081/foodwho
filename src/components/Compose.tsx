@@ -29,6 +29,7 @@ export function Compose({
   defaultArea,
   pickupPoints = [],
   suggestedAreas = [],
+  primarySchool = null,
   onPosted,
 }: {
   labs: Lab[]
@@ -36,6 +37,8 @@ export function Compose({
   defaultArea?: string | null
   pickupPoints?: PickupPoint[]
   suggestedAreas?: string[]
+  /** R3: the author's primary school membership (null = visitor). */
+  primarySchool?: { id: string; name: string } | null
   onPosted: () => void
 }) {
   const { t } = useTranslation('feed')
@@ -43,6 +46,9 @@ export function Compose({
   const [body, setBody] = useState('')
   const [cutoffAt, setCutoffAt] = useState(() => toLocalInputValue(defaultCutoff()))
   const [meetAt, setMeetAt] = useState('')
+  // R3: school scope. Members default to their school; visitors post to
+  // the open marketplace. 'school' requires a membership server-side.
+  const [scope, setScope] = useState<'school' | 'open'>(primarySchool ? 'school' : 'open')
   // R1: the community tag is OPTIONAL — the empty choice (开放媒合) is the
   // default; picking a community posts to that tag as well.
   const [labOverride, setLabOverride] = useState<string | null>(null)
@@ -60,6 +66,8 @@ export function Compose({
   const [aiStore, setAiStore] = useState<AiResult['store']>(null)
   const [aiItems, setAiItems] = useState<AiItem[]>([])
   const [aiBusy, setAiBusy] = useState(false)
+  // R3 Phase 6: menu photo OCR (own local AI preferred, Workers AI fallback).
+  const [ocrBusy, setOcrBusy] = useState(false)
   const aiTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   function scheduleParse(text: string) {
@@ -85,6 +93,42 @@ export function Compose({
 
   useEffect(() => () => void (aiTimer.current && clearTimeout(aiTimer.current)), [])
 
+  // R3 Phase 6: read a menu photo, OCR it, and prefill the item chips.
+  // Best-effort: a failure just means manual entry (the textarea still works).
+  async function handleOcrFile(file: File) {
+    setOcrBusy(true)
+    try {
+      const base64 = await readFileAsBase64(file)
+      const mimeType =
+        file.type === 'image/png' ? 'image/png' : file.type === 'image/webp' ? 'image/webp' : 'image/jpeg'
+      const r = await api<{
+        storeName: string | null
+        items: { name: string; qty: number; note: string | null }[]
+      }>('/api/ai/menu-ocr', { method: 'POST', body: { imageBase64: base64, mimeType } })
+      if (r.items.length > 0) {
+        setAiItems(
+          r.items.map((it) => ({ name: it.name, qty: it.qty, note: it.note ?? undefined })),
+        )
+      }
+    } catch {
+      /* OCR is advisory only */
+    } finally {
+      setOcrBusy(false)
+    }
+  }
+
+  function readFileAsBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const result = reader.result as string
+        resolve(result.split(',')[1] ?? '')
+      }
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(file)
+    })
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault()
     setStatus('posting')
@@ -95,6 +139,7 @@ export function Compose({
         body: {
           kind,
           body,
+          scope,
           labId: labId || null,
           cutoffAt: kind === 'offer' || cutoffAt ? new Date(cutoffAt).getTime() : null,
           meetAt: meetAt ? new Date(meetAt).getTime() : null,
@@ -174,6 +219,21 @@ export function Compose({
         className="mt-3 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
       />
 
+      {/* R3 Phase 6: menu photo OCR → prefill item chips. */}
+      <label className="mt-2 inline-flex cursor-pointer items-center gap-1 rounded-md border border-stone-300 bg-white px-3 py-1.5 text-xs text-stone-600 hover:bg-stone-50">
+        📷 {ocrBusy ? t('compose.ocrBusy') : t('compose.ocrButton')}
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) void handleOcrFile(f)
+            e.target.value = ''
+          }}
+        />
+      </label>
+
       {(aiStore || aiItems.length > 0 || aiBusy) && (
         <div className="mt-2 rounded-md bg-stone-50 p-2 text-xs">
           <span className="text-stone-500">
@@ -222,6 +282,21 @@ export function Compose({
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
+        {primarySchool ? (
+          <label className="flex items-center gap-2">
+            <span className="text-stone-600">{t('compose.scopeLabel')}</span>
+            <select
+              value={scope}
+              onChange={(e) => setScope(e.target.value as 'school' | 'open')}
+              className="rounded-md border border-stone-300 bg-white px-2 py-1"
+            >
+              <option value="school">{t('compose.scopeSchool', { school: primarySchool.name })}</option>
+              <option value="open">{t('compose.scopeOpen')}</option>
+            </select>
+          </label>
+        ) : (
+          <span className="text-xs text-stone-400">{t('compose.visitorNote')}</span>
+        )}
         <label className="flex items-center gap-2">
           <span className="text-stone-600">{t('filter.community')}</span>
           <select

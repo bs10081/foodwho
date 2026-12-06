@@ -3,11 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.ts'
 import type { FeedPost } from './feed-types.ts'
 
-export type FeedFilters = { area?: string | null; lab?: string | null }
+export type FeedFilters = { area?: string | null; lab?: string | null; school?: string | null }
 
 /**
  * R1 feed hook: no filters = the open marketplace feed; ?area= is the
- * manual coarse-area filter (D1) and ?lab= the optional community tag.
+ * manual coarse-area filter (D1), ?lab= the optional community tag, and
+ * ?school= (R3) the school id or 'open' for community-less posts.
  * Anonymous-capable — the backend GET /feed no longer requires a session.
  *
  * The visible load state is DERIVED (fetchedKey vs the requested key),
@@ -22,13 +23,15 @@ export function useFeed(pollMs: number, filters: FeedFilters, uiLang: string) {
 
   const areaKey = filters.area ?? ''
   const labKey = filters.lab ?? ''
-  const currentKey = `${uiLang}|${areaKey}|${labKey}`
+  const schoolKey = filters.school ?? ''
+  const currentKey = `${uiLang}|${areaKey}|${labKey}|${schoolKey}`
 
   const refresh = useCallback(() => {
     const my = ++seq.current
     const params = new URLSearchParams({ lang: uiLang })
     if (areaKey) params.set('area', areaKey)
     if (labKey) params.set('lab', labKey)
+    if (schoolKey) params.set('school', schoolKey)
     // promise-style continuation on purpose: the state updates always run
     // in a microtask after the network response, never synchronously in
     // the effect that starts the fetch (skeleton until ready/error lands).
@@ -45,7 +48,7 @@ export function useFeed(pollMs: number, filters: FeedFilters, uiLang: string) {
         // the error surface instead of them (and never pretends success)
         setFetched({ key: currentKey, error: true })
       })
-  }, [areaKey, labKey, uiLang, currentKey])
+  }, [areaKey, labKey, schoolKey, uiLang, currentKey])
 
   useEffect(() => {
     void refresh()

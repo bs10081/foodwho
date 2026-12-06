@@ -12,6 +12,12 @@ import sql0008 from '../../migrations/0008_open_marketplace_expand.sql?raw'
 import sql0009 from '../../migrations/0009_open_marketplace_guardrails.sql?raw'
 import sql0010 from '../../migrations/0010_orders_core.sql?raw'
 import sql0011 from '../../migrations/0011_terms_consent.sql?raw'
+import sql0012 from '../../migrations/0012_schools.sql?raw'
+import sql0013 from '../../migrations/0013_private_requests.sql?raw'
+import sql0014 from '../../migrations/0014_orders_private_request_expand.sql?raw'
+import sql0015 from '../../migrations/0015_reviews.sql?raw'
+import sql0016 from '../../migrations/0016_chat.sql?raw'
+import sql0017 from '../../migrations/0017_push_subscriptions.sql?raw'
 
 /** Run each statement separately (fine for plain DDL/DML files). */
 export async function execSql(sql: string): Promise<void> {
@@ -67,4 +73,10 @@ export async function applyAppSchema(): Promise<void> {
   await execSql(sql0009) // R1.5 reports/blocks tables
   await execBatch(sql0010) // R2 orders core + backfill (one batch like wrangler)
   await execSql(sql0011) // P0 terms-consent column on user_prefs
+  await execSql(sql0012) // R3 schools + school_members + posts.school_id
+  await execSql(sql0013) // R3 private_requests (one-to-one, own lifecycle)
+  await execBatch(sql0014) // orders rebuild (post_id nullable + private_request_id + source) — defer_foreign_keys needs one transaction
+  await execSql(sql0015) // R3 Phase 5 reviews
+  await execSql(sql0016) // R3 Phase 7 chat (conversations + messages)
+  await execSql(sql0017) // R3 Phase 4 push_subscriptions
 }

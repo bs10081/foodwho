@@ -26,6 +26,9 @@ export type FeedPost = {
   store_name?: string | null
   store_maps_uri?: string | null
   body_translated?: string | null
+  // R3: school tag (null = open marketplace post) + display name.
+  school_id?: string | null
+  school_name?: string | null
 }
 
 export type PostClaim = {

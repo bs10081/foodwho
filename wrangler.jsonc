@@ -66,6 +66,10 @@
 			{
 				"name": "FEED_CHANNELS",
 				"class_name": "FeedChannel"
+			},
+			{
+				"name": "REALTIME",
+				"class_name": "RealtimeHub"
 			}
 		]
 	},
@@ -73,6 +77,10 @@
 		{
 			"tag": "v1",
 			"new_sqlite_classes": ["FeedChannel"]
+		},
+		{
+			"tag": "v2-realtime",
+			"new_sqlite_classes": ["RealtimeHub"]
 		}
 	],
 	"ai": {

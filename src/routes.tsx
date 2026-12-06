@@ -3,6 +3,8 @@ import { Shell } from './components/Shell.tsx'
 import { RequireAuth } from './components/RequireAuth.tsx'
 import { HomePage, OrdersPage, PublishPage, TakePage } from './pages/Market.tsx'
 import { ProfilePage } from './pages/Profile.tsx'
+import { RequestsPage } from './pages/Requests.tsx'
+import { AdminPage } from './pages/Admin.tsx'
 import { TermsPage } from './pages/Terms.tsx'
 import { LoginPage } from './pages/Login.tsx'
 import { SettingsPage } from './pages/Settings.tsx'
@@ -37,6 +39,22 @@ export const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <OrdersPage />
+          </RequireAuth>
+        ),
+      },
+      {
+        path: '/requests',
+        element: (
+          <RequireAuth>
+            <RequestsPage />
+          </RequireAuth>
+        ),
+      },
+      {
+        path: '/admin',
+        element: (
+          <RequireAuth>
+            <AdminPage />
           </RequireAuth>
         ),
       },
