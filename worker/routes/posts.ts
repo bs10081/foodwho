@@ -42,7 +42,7 @@ const createSchema = z.object({
   kind: z.enum(['request', 'offer']),
   body: z.string().trim().min(5).max(500),
   lang: z.enum(['zh-TW', 'en']).default('zh-TW'),
-  labId: z.string().regex(/^lab-[a-z0-9-]+$/).nullable().optional(),
+  labId: z.string().regex(/^(lab|college)-[a-z0-9-]+$/).nullable().optional(),
   // R3: school scope. 'school' tags the post with the author's primary
   // school membership (403 without one); 'open' is the community-less
   // open-marketplace post. Omitted = legacy behavior (no school tag),

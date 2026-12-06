@@ -18,6 +18,7 @@ import sql0014 from '../../migrations/0014_orders_private_request_expand.sql?raw
 import sql0015 from '../../migrations/0015_reviews.sql?raw'
 import sql0016 from '../../migrations/0016_chat.sql?raw'
 import sql0017 from '../../migrations/0017_push_subscriptions.sql?raw'
+import sql0018 from '../../migrations/0018_colleges.sql?raw'
 
 /** Run each statement separately (fine for plain DDL/DML files). */
 export async function execSql(sql: string): Promise<void> {
@@ -79,4 +80,5 @@ export async function applyAppSchema(): Promise<void> {
   await execSql(sql0015) // R3 Phase 5 reviews
   await execSql(sql0016) // R3 Phase 7 chat (conversations + messages)
   await execSql(sql0017) // R3 Phase 4 push_subscriptions
+  await execSql(sql0018) // R3 NCNU colleges as community-tag units
 }

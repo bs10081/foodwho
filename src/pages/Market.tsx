@@ -10,14 +10,16 @@ import { useSession } from '../lib/auth-client.ts'
 import { useAreaList, useFeed } from '../lib/use-feed.ts'
 import { useRealtime } from '../lib/use-realtime.ts'
 
-function useLabs() {
-  const [labs, setLabs] = useState<{ id: string; name: string }[]>([])
+/** R3: community-tag units are NCNU colleges — the labs list filtered to the
+ *  college-* rows (legacy lab rows stay in DB for backwards compat). */
+function useColleges() {
+  const [colleges, setColleges] = useState<{ id: string; name: string }[]>([])
   useEffect(() => {
     api<{ labs: { id: string; name: string }[] }>('/api/labs')
-      .then((r) => setLabs(r.labs))
-      .catch(() => setLabs([]))
+      .then((r) => setColleges(r.labs.filter((l) => l.id.startsWith('college-'))))
+      .catch(() => setColleges([]))
   }, [])
-  return labs
+  return colleges
 }
 
 type MySchool = { id: string; name: string; source: string; verifiedAt: number }
@@ -50,7 +52,7 @@ export function HomePage() {
   const { data: session } = useSession()
   const uiLang = useUiLang()
   const areas = useAreaList()
-  const labs = useLabs()
+  const labs = useColleges()
   const mySchools = useMySchools()
   const [area, setArea] = useState<string | null>(null)
   const [lab, setLab] = useState<string | null>(null)
@@ -170,7 +172,7 @@ export function PublishPage() {
   const { t } = useTranslation('feed')
   const { data: session } = useSession()
   const navigate = useNavigate()
-  const labs = useLabs()
+  const labs = useColleges()
   const areas = useAreaList()
   const [points, setPoints] = useState<PickupPoint[]>([])
   const [defaultArea, setDefaultArea] = useState<string | null>(null)
