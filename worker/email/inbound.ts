@@ -26,6 +26,10 @@ export async function handleInboundEmail(
 ): Promise<void> {
   const msg = message as unknown as InboundEmail
   const from = (msg.from || '').trim().toLowerCase()
+  console.log(
+    '[inbound-email] received',
+    JSON.stringify({ from, hasRaw: !!msg.raw, hasHeaders: !!msg.headers }),
+  )
   if (!from) return
 
   // Best-effort message text: raw RFC822 stream, else the Subject header.
@@ -47,7 +51,10 @@ export async function handleInboundEmail(
     )
     .bind(Date.now(), from)
     .first<{ id: string; user_id: string; school_id: string; code: string }>()
-  if (!row) return
+  if (!row) {
+    console.warn('[inbound-email] no pending verification for sender', JSON.stringify({ from }))
+    return
+  }
 
   // The code must appear in the message (subject or body).
   if (!text.includes(row.code)) {
