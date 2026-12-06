@@ -36,6 +36,8 @@ export default {
       '請從你的學校 email 寄一封含下方代碼的信到 verify@shareby.cc，系統收到後會自動認證。',
     codeLabel: '認證代碼',
     check: '檢查認證狀態',
+    checking: '檢查中…',
+    stillPendingHint: '仍待認證——請確認已從學校 email 寄出含代碼的信到 verify@shareby.cc。',
     verified: '已認證為「{school}」成員',
     failed: '認證要求失敗，請稍後再試。',
   },

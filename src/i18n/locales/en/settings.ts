@@ -36,6 +36,8 @@ export default {
       'Email a message containing the code below from your school email to verify@shareby.cc; we verify automatically.',
     codeLabel: 'Verification code',
     check: 'Check status',
+    checking: 'Checking…',
+    stillPendingHint: 'Still pending — make sure you emailed the code from your school email to verify@shareby.cc.',
     verified: 'Verified as a member of "{school}"',
     failed: 'Verification request failed. Try again later.',
   },

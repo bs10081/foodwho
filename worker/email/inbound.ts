@@ -50,7 +50,14 @@ export async function handleInboundEmail(
   if (!row) return
 
   // The code must appear in the message (subject or body).
-  if (!text.includes(row.code)) return
+  if (!text.includes(row.code)) {
+    console.warn(
+      '[inbound-email] code not found in message',
+      JSON.stringify({ from, code: row.code, textLen: text.length }),
+    )
+    return
+  }
+  console.log('[inbound-email] verified', JSON.stringify({ from, user: row.user_id }))
 
   await env.DB.batch([
     env.DB.prepare("UPDATE student_verifications SET status = 'verified' WHERE id = ?").bind(row.id),

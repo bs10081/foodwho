@@ -21,6 +21,8 @@ export function StudentVerifyPanel() {
   const [st, setSt] = useState<Status | null>(null)
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [checkedAt, setCheckedAt] = useState<number | null>(null)
   const [err, setErr] = useState<string | null>(null)
 
   const load = useCallback(() => {
@@ -46,6 +48,16 @@ export function StudentVerifyPanel() {
       setErr(t('studentVerify.failed'))
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function check() {
+    setChecking(true)
+    try {
+      await load()
+      setCheckedAt(Date.now())
+    } finally {
+      setChecking(false)
     }
   }
 
@@ -76,12 +88,20 @@ export function StudentVerifyPanel() {
               {st.code}
             </code>
           </p>
-          <button
-            onClick={() => void load()}
-            className="cursor-pointer rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50"
-          >
-            {t('studentVerify.check')}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void check()}
+              disabled={checking}
+              className="cursor-pointer rounded-md border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50 disabled:opacity-50"
+            >
+              {checking ? t('studentVerify.checking') : t('studentVerify.check')}
+            </button>
+            {checkedAt != null && (
+              <span className="text-xs text-stone-500">
+                {t('studentVerify.stillPendingHint')}
+              </span>
+            )}
+          </div>
         </div>
       ) : (
         <div className="mt-3 space-y-2">
