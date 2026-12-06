@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { PickupPointsPanel } from '../components/PickupPointsPanel.tsx'
 import { ProfileForm } from '../components/ProfileForm.tsx'
+import { StudentVerifyPanel } from '../components/StudentVerify.tsx'
 import { api } from '../lib/api.ts'
 import { useSession } from '../lib/auth-client.ts'
 import { useAreaList } from '../lib/use-feed.ts'
@@ -42,6 +43,10 @@ export function ProfilePage() {
 
       <section>
         <PickupPointsPanel />
+      </section>
+
+      <section>
+        <StudentVerifyPanel />
       </section>
 
       <section className="text-sm">

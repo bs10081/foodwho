@@ -12,6 +12,7 @@ import {
   type NotificationJob,
 } from './notify/outbox.ts'
 import { ClaimBusyError, processNotification } from './notify/service.ts'
+import { handleInboundEmail } from './email/inbound.ts'
 
 export { FeedChannel, RealtimeHub }
 
@@ -22,6 +23,10 @@ type QueueJob =
 export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
     app.fetch(request, env, ctx),
+
+  // R3 student verification: inbound email (verify@shareby.cc via Email
+  // Routing) matches code+sender and auto-verifies school membership.
+  email: handleInboundEmail,
 
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
     for (const message of batch.messages) {

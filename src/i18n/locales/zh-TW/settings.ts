@@ -27,6 +27,17 @@ export default {
     outboxPending: '待送通知',
     reviews: '評價數',
   },
+  studentVerify: {
+    title: '學生認證',
+    hint: '從你的學校 email 寄一封含代碼的信到指定地址，系統會自動認證你的學生身份。',
+    request: '取得認證代碼',
+    emailPlaceholder: '你的學校 email（@ncnu.edu.tw）',
+    pendingInstructions:
+      '請從你的學校 email 寄一封含代碼「{code}」的信到 verify@shareby.cc，系統收到後會自動認證。',
+    check: '檢查認證狀態',
+    verified: '已認證為「{school}」成員',
+    failed: '認證要求失敗，請稍後再試。',
+  },
   profile: {
     name: '顯示名稱',
     defaultArea: '預設瀏覽地區（選填）',

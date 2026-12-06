@@ -27,6 +27,17 @@ export default {
     outboxPending: 'Pending notifications',
     reviews: 'Reviews',
   },
+  studentVerify: {
+    title: 'Student verification',
+    hint: 'Send a one-time code from your school email to the verification address; we verify automatically.',
+    request: 'Get verification code',
+    emailPlaceholder: 'Your school email (@ncnu.edu.tw)',
+    pendingInstructions:
+      'Email a message containing the code "{code}" from your school email to verify@shareby.cc; we verify automatically.',
+    check: 'Check status',
+    verified: 'Verified as a member of "{school}"',
+    failed: 'Verification request failed. Try again later.',
+  },
   profile: {
     name: 'Display name',
     defaultArea: 'Default browsing area (optional)',

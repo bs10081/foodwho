@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { isAdminEmail, requireUser } from '../auth/session.ts'
-import { ensureSchoolMembership, listUserSchools } from '../auth/school.ts'
+import { ensureSchoolMembership, listUserSchools, resolveSchoolForEmail } from '../auth/school.ts'
 
 const LANGS = ['zh-TW', 'en'] as const
 
@@ -110,4 +110,65 @@ me.patch('/', requireUser, async (c) => {
   return c.json({
     user: { ...user, name, labId, lang, notifyEmail },
   })
+})
+
+// R3 student verification (inbound email): mint a one-time code the user
+// emails FROM their school mailbox TO verify@shareby.cc; the Email Worker
+// matches code+sender and flips school_members automatically. Avoids relying
+// on outbound magic-link delivery to school domains.
+const verifySchoolSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+})
+
+me.post('/verify-school', requireUser, async (c) => {
+  const user = c.get('user')
+  const parsed = verifySchoolSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+  const email = parsed.data.email
+  const school = await resolveSchoolForEmail(c.env.DB, email)
+  if (!school) return c.json({ error: 'school_not_found' }, 400)
+
+  // Already a member for this school?
+  const member = await c.env.DB
+    .prepare('SELECT 1 AS ok FROM school_members WHERE user_id = ? AND school_id = ?')
+    .bind(user.id, school.id)
+    .first<{ ok: number }>()
+  if (member) return c.json({ status: 'verified', school: school.name })
+
+  // Supersede any pending verification for this user+school, mint a new code.
+  await c.env.DB
+    .prepare(
+      "UPDATE student_verifications SET status = 'expired' WHERE user_id = ? AND school_id = ? AND status = 'pending'",
+    )
+    .bind(user.id, school.id)
+    .run()
+  const code = crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()
+  const now = Date.now()
+  const expiresAt = now + 24 * 3600_000
+  await c.env.DB
+    .prepare(
+      `INSERT INTO student_verifications (id, user_id, school_id, email, code, status, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
+    )
+    .bind(crypto.randomUUID(), user.id, school.id, email, code, expiresAt, now)
+    .run()
+  return c.json({ status: 'pending', code, address: 'verify@shareby.cc', expiresAt })
+})
+
+me.get('/verify-school', requireUser, async (c) => {
+  const user = c.get('user')
+  const pending = await c.env.DB
+    .prepare(
+      `SELECT code, expires_at FROM student_verifications
+        WHERE user_id = ? AND status = 'pending' AND expires_at > ?
+        ORDER BY created_at DESC LIMIT 1`,
+    )
+    .bind(user.id, Date.now())
+    .first<{ code: string; expires_at: number }>()
+  if (pending) {
+    return c.json({ status: 'pending', code: pending.code, expiresAt: pending.expires_at })
+  }
+  const schools = await listUserSchools(c.env.DB, user.id)
+  if (schools.length > 0) return c.json({ status: 'verified', school: schools[0].name })
+  return c.json({ status: 'none' })
 })
