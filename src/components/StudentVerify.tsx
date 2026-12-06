@@ -68,7 +68,13 @@ export function StudentVerifyPanel() {
       {st.status === 'pending' && st.code ? (
         <div className="mt-3 space-y-2">
           <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
-            {t('studentVerify.pendingInstructions', { code: st.code })}
+            {t('studentVerify.pendingInstructions')}
+          </p>
+          <p className="text-sm text-stone-700">
+            {t('studentVerify.codeLabel')}：
+            <code className="rounded bg-stone-100 px-2 py-0.5 font-mono text-stone-800">
+              {st.code}
+            </code>
           </p>
           <button
             onClick={() => void load()}

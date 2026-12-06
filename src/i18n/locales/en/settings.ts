@@ -33,7 +33,8 @@ export default {
     request: 'Get verification code',
     emailPlaceholder: 'Your school email (@ncnu.edu.tw)',
     pendingInstructions:
-      'Email a message containing the code "{code}" from your school email to verify@shareby.cc; we verify automatically.',
+      'Email a message containing the code below from your school email to verify@shareby.cc; we verify automatically.',
+    codeLabel: 'Verification code',
     check: 'Check status',
     verified: 'Verified as a member of "{school}"',
     failed: 'Verification request failed. Try again later.',
