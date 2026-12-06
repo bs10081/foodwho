@@ -105,7 +105,7 @@ export default {
   },
   compose: {
     areaLabel: '粗略地區（選填）',
-    areaPlaceholder: '例：公館／台電大樓',
+    areaPlaceholder: '例：暨大校園／埔里市區',
     pickupLabel: '取貨點',
     pickupNone: '（不指定）',
     feeLabel: '跑腿費（可 0）',
@@ -118,19 +118,6 @@ export default {
     scopeSchool: '{{school}}・全校',
     scopeOpen: '開放市場',
     visitorNote: '你尚未驗證學校身份，貼文會發到開放市場。',
-  refresh: '更新',
-  refreshed: '更新於 {{time}}',
-  kind: {
-    request: '求代買',
-    offer: '我要去買',
-  },
-  status: {
-    open: '開放中',
-    claimed: '已有人認領',
-    closed: '已結束',
-    cancelled: '已取消',
-    expired: '已截止',
-  },
     title: '發一篇',
     kindLabel: '類型',
     bodyPlaceholder:
@@ -147,6 +134,19 @@ export default {
     addItem: '＋ 加入品項',
     ocrButton: '上傳菜單照片 OCR',
     ocrBusy: '辨識中…',
+  },
+  refresh: '更新',
+  refreshed: '更新於 {{time}}',
+  kind: {
+    request: '求代買',
+    offer: '我要去買',
+  },
+  status: {
+    open: '開放中',
+    claimed: '已有人認領',
+    closed: '已結束',
+    cancelled: '已取消',
+    expired: '已截止',
   },
   actions: {
     join: '+1 我要點',

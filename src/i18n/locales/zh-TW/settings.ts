@@ -30,7 +30,7 @@ export default {
   profile: {
     name: '顯示名稱',
     defaultArea: '預設瀏覽地區（選填）',
-    defaultAreaPlaceholder: '例：公館／台電大樓',
+    defaultAreaPlaceholder: '例：暨大校園／埔里市區',
     lang: '介面語言',
     notifyEmail: '用 Email 接收通知',
     save: '儲存',

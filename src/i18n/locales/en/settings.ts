@@ -30,7 +30,7 @@ export default {
   profile: {
     name: 'Display name',
     defaultArea: 'Default browsing area (optional)',
-    defaultAreaPlaceholder: 'e.g. Gongguan / NTU',
+    defaultAreaPlaceholder: 'e.g. NCNU campus / Puli town',
     lang: 'UI language',
     notifyEmail: 'Email notifications',
     save: 'Save',

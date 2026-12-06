@@ -105,7 +105,7 @@ export default {
   },
   compose: {
     areaLabel: 'Coarse area (optional)',
-    areaPlaceholder: 'e.g. Gongguan / NTU',
+    areaPlaceholder: 'e.g. NCNU campus / Puli town',
     pickupLabel: 'Pickup point',
     pickupNone: '(none)',
     feeLabel: 'Errand fee (0 ok)',
@@ -118,19 +118,6 @@ export default {
     scopeSchool: '{{school}} · school-wide',
     scopeOpen: 'Open marketplace',
     visitorNote: 'Your school identity is not verified yet; posts go to the open marketplace.',
-  refresh: 'Refresh',
-  refreshed: 'Updated at {{time}}',
-  kind: {
-    request: 'Ask for a run',
-    offer: 'Going to buy',
-  },
-  status: {
-    open: 'Open',
-    claimed: 'Claimed',
-    closed: 'Closed',
-    cancelled: 'Cancelled',
-    expired: 'Cutoff passed',
-  },
     title: 'New post',
     kindLabel: 'Type',
     bodyPlaceholder:
@@ -147,6 +134,19 @@ export default {
     addItem: '+ add item',
     ocrButton: 'Menu photo OCR',
     ocrBusy: 'Reading…',
+  },
+  refresh: 'Refresh',
+  refreshed: 'Updated at {{time}}',
+  kind: {
+    request: 'Ask for a run',
+    offer: 'Going to buy',
+  },
+  status: {
+    open: 'Open',
+    claimed: 'Claimed',
+    closed: 'Closed',
+    cancelled: 'Cancelled',
+    expired: 'Cutoff passed',
   },
   actions: {
     join: '+1 add me',

@@ -435,8 +435,18 @@ posts.get('/areas', async (c) => {
     )
     .bind(since)
     .all<{ area: string; n: number }>()
+  // R3: active school names double as coarse area options so the 地區 filter
+  // isn't bare before posts carry areas (NCNU first; multi-school safe).
+  const schools = await c.env.DB
+    .prepare('SELECT name FROM schools WHERE is_active = 1 ORDER BY id')
+    .all<{ name: string }>()
   const seen = new Set<string>()
   const areas: { area: string; posts: number }[] = []
+  for (const s of schools.results ?? []) {
+    if (!s.name || seen.has(s.name)) continue
+    seen.add(s.name)
+    areas.push({ area: s.name, posts: 0 })
+  }
   for (const r of res.results ?? []) {
     if (!r.area || seen.has(r.area)) continue
     seen.add(r.area)
