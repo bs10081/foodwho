@@ -5,6 +5,11 @@ import { sha256Hex } from '../auth/magic-rate-limit.ts'
 import { isAdminEmail, requireUser } from '../auth/session.ts'
 import { ensureSchoolMembership, listUserSchools, resolveSchoolForEmail } from '../auth/school.ts'
 import {
+  contactPaymentSchema,
+  loadUserContactPayment,
+  saveUserContactPayment,
+} from '../crypto/contact-payment.ts'
+import {
   EmailNotConfiguredError,
   EmailPermanentError,
   sendStudentVerifyEmail,
@@ -216,6 +221,22 @@ me.patch('/', requireUser, async (c) => {
     user: { ...user, name, labId, lang, notifyEmail },
     ...(parsed.data.autoTranslate !== undefined ? { autoTranslate: parsed.data.autoTranslate } : {}),
   })
+})
+
+/** v0.7: Read current user's own encrypted payment & contact profile. */
+me.get('/contact-payment', requireUser, async (c) => {
+  const user = c.get('user')
+  const data = await loadUserContactPayment(c.env, user.id)
+  return c.json(data)
+})
+
+/** v0.7: Save current user's encrypted payment & contact profile (sharing defaults OFF). */
+me.put('/contact-payment', requireUser, async (c) => {
+  const user = c.get('user')
+  const parsed = contactPaymentSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body', issues: parsed.error.issues }, 400)
+  const saved = await saveUserContactPayment(c.env, user.id, parsed.data)
+  return c.json({ ok: true, ...saved })
 })
 
 // R3 student verification (dual-path):

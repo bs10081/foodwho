@@ -523,6 +523,11 @@ export const PostCard = memo(function PostCard({
                 )}
               </span>
             )}
+            {post.pickup_at != null && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-orange-700 tabular-nums dark:text-orange-300">
+                {t('pickupTimeLabel')} {formatClock(post.pickup_at, lang)}
+              </span>
+            )}
             {post.meet_at != null && (
               <span className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums">
                 {t('meetLabel')} {formatClock(post.meet_at, lang)}
@@ -624,9 +629,10 @@ export const PostCard = memo(function PostCard({
                   <button
                     type="button"
                     onClick={() => void loadDetail()}
-                    className="cursor-pointer rounded-xl border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700 active:scale-[0.98]"
                   >
-                    {t('actions.claim')} ({post.help_count})
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-300" />
+                    {t('actions.helpWaitingCta', { count: post.help_count })}
                   </button>
                 )}
                 <button
@@ -1015,7 +1021,9 @@ export const PostCard = memo(function PostCard({
                 </p>
               )}
               <ul className="space-y-1.5 text-xs">
-                {detail.responses.map((r) => (
+                {detail.responses
+                  .filter((r) => (isOffer ? r.kind === 'join' : r.kind === 'help'))
+                  .map((r) => (
                   <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-stone-50/80 px-2.5 py-2">
                     <span className="font-bold text-stone-800">{r.user_name}</span>
                     {r.kind === 'join' && (

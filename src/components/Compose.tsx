@@ -13,17 +13,29 @@ import {
   IconChevronDown,
   IconClock,
   IconDollar,
+  IconExternalLink,
   IconGlobe,
   IconImage,
   IconLink,
   IconMapPin,
   IconMinus,
   IconPlus,
+  IconSearch,
   IconSparkles,
   IconStore,
   IconUsers,
   IconX,
 } from './Icons.tsx'
+
+type StoreSearchItem = {
+  id: string
+  canonical_name: string
+  maps_url: string
+  has_place_id: boolean
+  menu_url: string | null
+  menu_count: number
+  menu_items: { name: string; qty?: number; price?: number | null; note?: string | null }[]
+}
 
 type AiItem = { name: string; qty: number; note?: string | null }
 type AiResult = {
@@ -32,12 +44,15 @@ type AiResult = {
     items: AiItem[]
     cutoffAt: number | null
     runAt: number | null
+    pickupAt?: number | null
     area?: string | null
     feeOffered?: number | null
     capacity?: number | null
     suggestedKind?: 'offer' | 'request' | null
   }
   store: { id: string; canonical_name: string } | null
+  maps_url?: string | null
+  menu_url?: string | null
   menu: { items: { name: string; qty?: number; price?: number | null; note?: string | null }[]; updated_at: number } | null
 }
 
@@ -123,6 +138,7 @@ export function Compose({
   const [kind, setKind] = useState<PostKind>('offer')
   const [body, setBody] = useState('')
   const [cutoffAt, setCutoffAt] = useState(() => toLocalInputValue(defaultCutoff()))
+  const [pickupAt, setPickupAt] = useState('')
   const [meetAt, setMeetAt] = useState('')
   const [scope, setScope] = useState<'school' | 'open'>(primarySchool ? 'school' : 'open')
   const [labOverride, setLabOverride] = useState<string | null>(null)
@@ -138,6 +154,11 @@ export function Compose({
   // AI draft: strictly separate Reference Menu (`menuItems` + `menuImages` + `menuUrl`)
   // from Author's Own Order Items (`aiItems`)
   const [aiStore, setAiStore] = useState<AiResult['store']>(null)
+  const [storeMapsPreview, setStoreMapsPreview] = useState<string | null>(null)
+  const [storeQuery, setStoreQuery] = useState('')
+  const [storeResults, setStoreResults] = useState<StoreSearchItem[]>([])
+  const [storeDropdownOpen, setStoreDropdownOpen] = useState(false)
+  const [storeLookupBusy, setStoreLookupBusy] = useState(false)
   const [aiItems, setAiItems] = useState<AiItem[]>([])
   const [newOwnName, setNewOwnName] = useState('')
   const [newOwnQty, setNewOwnQty] = useState(1)
@@ -153,6 +174,7 @@ export function Compose({
   const [aiDraftMeta, setAiDraftMeta] = useState<{
     cutoffAt: number | null
     runAt: number | null
+    pickupAt: number | null
     area: string | null
     feeOffered: number | null
     capacity: number | null
@@ -166,15 +188,55 @@ export function Compose({
   // Track whether user manually touched each field so AI doesn't clobber explicit edits
   const kindTouched = useRef(false)
   const cutoffTouched = useRef(false)
+  const pickupTouched = useRef(false)
   const meetTouched = useRef(false)
   const areaTouched = useRef(false)
   const feeTouched = useRef(false)
   const capTouched = useRef(false)
   const linkTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const aiTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const storeSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const storeBoxRef = useRef<HTMLDivElement>(null)
 
-  function applyResolved(store: AiResult['store'], resolvedMenu: AiResult['menu']) {
+  useEffect(() => {
+    if (!storeDropdownOpen) return
+    const onDocClick = (e: MouseEvent) => {
+      if (storeBoxRef.current && !storeBoxRef.current.contains(e.target as Node)) {
+        setStoreDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocClick)
+    return () => document.removeEventListener('mousedown', onDocClick)
+  }, [storeDropdownOpen])
+
+  function fetchStoreSuggestions(q: string) {
+    if (storeSearchTimer.current) clearTimeout(storeSearchTimer.current)
+    storeSearchTimer.current = setTimeout(async () => {
+      try {
+        const r = await api<{ stores: StoreSearchItem[] }>(
+          `/api/stores/search?q=${encodeURIComponent(q.trim())}`,
+        )
+        setStoreResults(r.stores ?? [])
+      } catch {
+        /* ignore */
+      }
+    }, q.trim() ? 220 : 0)
+  }
+
+  function applyResolved(
+    store: AiResult['store'],
+    resolvedMenu: AiResult['menu'],
+    resolvedMapsUrl?: string | null,
+    resolvedMenuUrl?: string | null,
+  ) {
     setAiStore(store)
+    if (store) {
+      setStoreQuery(store.canonical_name)
+      if (resolvedMapsUrl) setStoreMapsPreview(resolvedMapsUrl)
+      if (resolvedMenuUrl && !menuUrl.trim()) setMenuUrl(resolvedMenuUrl)
+    } else {
+      setStoreMapsPreview(null)
+    }
     const norm = resolvedMenu ? normalizeMenuList(resolvedMenu.items) : null
     setStoreSavedMenu(norm)
     if (store && norm && norm.length > 0) {
@@ -182,6 +244,44 @@ export function Compose({
       setMenuItems((prev) => (prev.length > 0 ? prev : norm))
     } else if (!store) {
       setStoreSavedMenu(null)
+    }
+  }
+
+  function selectStoreItem(item: StoreSearchItem) {
+    setStoreDropdownOpen(false)
+    setAiStore({ id: item.id, canonical_name: item.canonical_name })
+    setStoreQuery(item.canonical_name)
+    setStoreMapsPreview(item.maps_url)
+    if (item.menu_url && !menuUrl.trim()) {
+      setMenuUrl(item.menu_url)
+    }
+    const norm = normalizeMenuList(item.menu_items)
+    setStoreSavedMenu(norm.length > 0 ? norm : null)
+    if (norm.length > 0) {
+      setMenuItems(norm)
+    }
+  }
+
+  async function lookupTypedStore(name: string) {
+    const trimmed = name.trim()
+    if (!trimmed || storeLookupBusy) return
+    setStoreLookupBusy(true)
+    setStoreDropdownOpen(false)
+    try {
+      const r = await api<{
+        store: { id: string; canonical_name: string }
+        maps_url: string
+        menu_url: string | null
+        menu: AiResult['menu']
+      }>('/api/stores/lookup', {
+        method: 'POST',
+        body: { name: trimmed },
+      })
+      applyResolved(r.store, r.menu, r.maps_url, r.menu_url)
+    } catch {
+      /* advisory only */
+    } finally {
+      setStoreLookupBusy(false)
     }
   }
 
@@ -194,11 +294,13 @@ export function Compose({
     }
     linkTimer.current = setTimeout(async () => {
       try {
-        const r = await api<{ store: AiResult['store']; menu: AiResult['menu'] }>(
-          '/api/stores/resolve-link',
-          { method: 'POST', body: { mapsUrl: url } },
-        )
-        applyResolved(r.store, r.menu)
+        const r = await api<{
+          store: AiResult['store']
+          maps_url?: string | null
+          menu_url?: string | null
+          menu: AiResult['menu']
+        }>('/api/stores/resolve-link', { method: 'POST', body: { mapsUrl: url } })
+        applyResolved(r.store, r.menu, r.maps_url, r.menu_url)
       } catch {
         /* link resolution is advisory only */
       }
@@ -221,7 +323,14 @@ export function Compose({
         method: 'POST',
         body: { text, mapsUrl: mapsUrl.trim() || undefined },
       })
-      if (r.store) setAiStore(r.store)
+      if (r.store) {
+        setAiStore(r.store)
+        setStoreQuery((prev) => prev || r.store!.canonical_name)
+        if (r.maps_url) setStoreMapsPreview(r.maps_url)
+      }
+      if (r.menu_url && !menuUrl.trim()) {
+        setMenuUrl(r.menu_url)
+      }
       const normStoreMenu = r.menu ? normalizeMenuList(r.menu.items) : null
       setStoreSavedMenu(normStoreMenu)
       if (normStoreMenu && normStoreMenu.length > 0) {
@@ -234,6 +343,7 @@ export function Compose({
       setAiDraftMeta({
         cutoffAt: r.draft.cutoffAt ?? null,
         runAt: r.draft.runAt ?? null,
+        pickupAt: r.draft.pickupAt ?? null,
         area: r.draft.area ?? null,
         feeOffered: r.draft.feeOffered ?? null,
         capacity: r.draft.capacity ?? null,
@@ -243,6 +353,9 @@ export function Compose({
       }
       if (r.draft.cutoffAt && !cutoffTouched.current) {
         setCutoffAt(toLocalInputValue(new Date(r.draft.cutoffAt)))
+      }
+      if (r.draft.pickupAt && !pickupTouched.current) {
+        setPickupAt(toLocalInputValue(new Date(r.draft.pickupAt)))
       }
       if (r.draft.runAt && !meetTouched.current) {
         setMeetAt(toLocalInputValue(new Date(r.draft.runAt)))
@@ -283,6 +396,7 @@ export function Compose({
     () => () => {
       if (aiTimer.current) clearTimeout(aiTimer.current)
       if (linkTimer.current) clearTimeout(linkTimer.current)
+      if (storeSearchTimer.current) clearTimeout(storeSearchTimer.current)
     },
     [],
   )
@@ -386,6 +500,7 @@ export function Compose({
           scope,
           labId: labId || null,
           cutoffAt: kind === 'offer' || cutoffAt ? new Date(cutoffAt).getTime() : null,
+          pickupAt: pickupAt ? new Date(pickupAt).getTime() : null,
           meetAt: meetAt ? new Date(meetAt).getTime() : null,
           storeId: aiStore?.id ?? null,
           items: aiItems.length ? aiItems : undefined,
@@ -410,7 +525,10 @@ export function Compose({
       })
       setStatus('posted')
       setBody('')
+      setPickupAt('')
       setAiStore(null)
+      setStoreQuery('')
+      setStoreMapsPreview(null)
       setAiItems([])
       setMenuItems([])
       setMenuImages([])
@@ -949,6 +1067,139 @@ export function Compose({
             </div>
           )}
 
+          {/* Store Search Combobox: type store name -> auto Google Maps link + clickable shared menu */}
+          <div ref={storeBoxRef} className="relative space-y-2">
+            <div className="relative">
+              <IconSearch
+                size={14}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-orange-500"
+              />
+              <input
+                value={storeQuery}
+                onFocus={() => {
+                  setStoreDropdownOpen(true)
+                  fetchStoreSuggestions(storeQuery)
+                }}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setStoreQuery(val)
+                  setStoreDropdownOpen(true)
+                  if (!val.trim()) {
+                    setAiStore(null)
+                    setStoreMapsPreview(null)
+                    setStoreSavedMenu(null)
+                  }
+                  fetchStoreSuggestions(val)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && storeQuery.trim()) {
+                    e.preventDefault()
+                    const exact = storeResults.find(
+                      (s) => s.canonical_name.toLowerCase() === storeQuery.trim().toLowerCase(),
+                    )
+                    if (exact) selectStoreItem(exact)
+                    else void lookupTypedStore(storeQuery)
+                  }
+                }}
+                maxLength={80}
+                placeholder={t('compose.storeSearchPlaceholder')}
+                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 py-2.5 pl-8 pr-8 text-xs font-medium text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/15"
+              />
+              {(storeQuery || aiStore) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStoreQuery('')
+                    setAiStore(null)
+                    setStoreMapsPreview(null)
+                    setStoreSavedMenu(null)
+                    setStoreDropdownOpen(false)
+                  }}
+                  aria-label="Clear store"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer text-stone-400 hover:text-stone-700"
+                >
+                  <IconX size={13} />
+                </button>
+              )}
+
+              {storeDropdownOpen && (
+                <div className="absolute inset-x-0 top-full z-20 mt-1.5 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-lg dark:border-stone-700 dark:bg-stone-900">
+                  {storeResults.length > 0 && (
+                    <ul className="max-h-52 divide-y divide-stone-100 overflow-y-auto dark:divide-stone-800">
+                      {storeResults.map((s) => (
+                        <li key={s.id}>
+                          <button
+                            type="button"
+                            onClick={() => selectStoreItem(s)}
+                            className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left text-xs transition hover:bg-orange-50/70 dark:hover:bg-stone-800"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5 font-bold text-stone-900 dark:text-stone-100">
+                              <IconStore size={13} className="shrink-0 text-orange-500" />
+                              <span className="truncate">{s.canonical_name}</span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {s.menu_count > 0 && (
+                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                                  {t('compose.storeMenuCount', { count: s.menu_count })}
+                                </span>
+                              )}
+                              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10.5px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                                {t('compose.storeMapsReady')}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {storeQuery.trim().length > 0 &&
+                    !storeResults.some(
+                      (s) => s.canonical_name.toLowerCase() === storeQuery.trim().toLowerCase(),
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={() => void lookupTypedStore(storeQuery)}
+                        className="flex w-full cursor-pointer items-center gap-1.5 border-t border-stone-100 bg-stone-50/80 px-3 py-2.5 text-left text-xs font-bold text-orange-700 hover:bg-orange-50 dark:border-stone-800 dark:bg-stone-800/80 dark:text-orange-300"
+                      >
+                        <IconMapPin size={13} className="shrink-0" />
+                        <span className="truncate">
+                          {t('compose.storeCreateAndLookup', { name: storeQuery.trim() })}
+                        </span>
+                      </button>
+                    )}
+                </div>
+              )}
+            </div>
+
+            {storeLookupBusy && (
+              <p className="text-[11px] font-medium text-stone-500">{t('compose.storeLookupBusy')}</p>
+            )}
+
+            {aiStore && storeMapsPreview && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200/80 bg-stone-50/70 px-3 py-2 text-xs">
+                <span className="inline-flex items-center gap-1 font-bold text-stone-900">
+                  <IconStore size={13} className="text-orange-600" />
+                  {aiStore.canonical_name}
+                </span>
+                <a
+                  href={storeMapsPreview}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-700 hover:bg-sky-100 dark:bg-sky-500/15 dark:text-sky-300"
+                >
+                  <IconMapPin size={11} />
+                  Google Maps
+                  <IconExternalLink size={10} />
+                </a>
+                {menuItems.length > 0 && (
+                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                    {t('compose.storeMenuCount', { count: menuItems.length })}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Quick enrichment toolbar: Original Menu Photo + OCR + Menu URL + Maps Link */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -1054,6 +1305,57 @@ export function Compose({
               }}
               className="mt-1.5 block w-full min-w-0 max-w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
             />
+          </div>
+
+          {/* Estimated pickup / handover time (optional) */}
+          <div className="min-w-0 sm:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-bold text-stone-700">
+                {t('compose.pickupAtLabel')}
+              </label>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  {
+                    label: t('compose.pickupAfterCutoff30'),
+                    val: () => {
+                      const base = cutoffAt ? new Date(cutoffAt).getTime() : Date.now()
+                      return toLocalInputValue(new Date((Number.isFinite(base) ? base : Date.now()) + 30 * 60_000))
+                    },
+                  },
+                  {
+                    label: t('compose.pickupAfterCutoff60'),
+                    val: () => {
+                      const base = cutoffAt ? new Date(cutoffAt).getTime() : Date.now()
+                      return toLocalInputValue(new Date((Number.isFinite(base) ? base : Date.now()) + 60 * 60_000))
+                    },
+                  },
+                  { label: '12:30', val: () => { const d = new Date(); d.setHours(12, 30, 0, 0); if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1); return toLocalInputValue(d) } },
+                  { label: '18:30', val: () => { const d = new Date(); d.setHours(18, 30, 0, 0); if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1); return toLocalInputValue(d) } },
+                ].map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => {
+                      pickupTouched.current = true
+                      setPickupAt(p.val())
+                    }}
+                    className="cursor-pointer rounded-full border border-stone-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-stone-600 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <input
+              type="datetime-local"
+              value={pickupAt}
+              onChange={(e) => {
+                pickupTouched.current = true
+                setPickupAt(e.target.value)
+              }}
+              className="mt-1.5 block w-full min-w-0 max-w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+            />
+            <p className="mt-1 text-[11px] text-stone-400">{t('compose.pickupAtHint')}</p>
           </div>
 
           {/* Coarse Area */}

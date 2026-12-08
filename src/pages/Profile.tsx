@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
+import { ContactPaymentSettings } from '../components/ContactPaymentSettings.tsx'
 import { PickupPointsPanel } from '../components/PickupPointsPanel.tsx'
 import { ProfileForm } from '../components/ProfileForm.tsx'
 import { MyReputationSection } from '../components/ReputationCard.tsx'
@@ -88,6 +89,8 @@ export function ProfilePage() {
       </section>
 
       <PickupPointsPanel />
+
+      <ContactPaymentSettings />
 
       <StudentVerifyPanel />
 

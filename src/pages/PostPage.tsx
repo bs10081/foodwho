@@ -72,6 +72,7 @@ type BootstrappedPost = {
   lang: FeedPost['lang']
   meet_at: number | null
   cutoff_at: number | null
+  pickup_at?: number | null
   created_at: number
   area: string | null
   pickup_point_name: string | null
@@ -104,6 +105,7 @@ function readBootstrappedPost(id: string): PostDetail | null {
         lang: raw.lang,
         meet_at: raw.meet_at,
         cutoff_at: raw.cutoff_at,
+        pickup_at: raw.pickup_at ?? null,
         status: raw.status,
         created_at: raw.created_at,
         join_count: raw.join_count,
@@ -438,6 +440,11 @@ export function PostPage() {
   const myResponse = signedIn
     ? detail.responses.find((r) => r.user_id === session?.user?.id && r.kind === 'join')
     : null
+  // Strictly separate offer participants (kind='join') from request helpers (kind='help')
+  // so the OP's own claimed order row NEVER appears inside "願意幫忙的人".
+  const activityResponses = isOffer
+    ? detail.responses.filter((r) => r.kind === 'join')
+    : detail.responses.filter((r) => r.kind === 'help')
   const countdown = formatCountdown(post.cutoff_at, now, uiLang)
   const seatPct =
     post.capacity && post.capacity > 0
@@ -1024,8 +1031,13 @@ export function PostPage() {
                   </span>
                 )}
               </div>
+              {post.pickup_at && (
+                <div className="mt-1.5 whitespace-nowrap text-[11px] font-semibold text-orange-700 tabular-nums dark:text-orange-300">
+                  {t('pickupTimeLabel')} {formatClock(post.pickup_at, uiLang)}
+                </div>
+              )}
               {post.meet_at && (
-                <div className="mt-1.5 whitespace-nowrap text-[11px] text-stone-500 tabular-nums">
+                <div className="mt-1 whitespace-nowrap text-[11px] text-stone-500 tabular-nums">
                   {t('meetLabel')} {formatClock(post.meet_at, uiLang)}
                 </div>
               )}
@@ -1707,6 +1719,63 @@ export function PostPage() {
         </section>
       )}
 
+      {/* Prominent top banner for request OP when helpers are waiting to be picked! */}
+      {isAuthor && !isOffer && isOpen && activityResponses.length > 0 && (
+        <section className="animate-fw-fade-up rounded-3xl border-2 border-sky-300 bg-gradient-to-br from-sky-50 via-white to-emerald-50/40 p-5 shadow-sm dark:border-sky-500/45 dark:from-sky-950/40 dark:via-stone-900 dark:to-emerald-950/20">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-sky-600 text-white shadow-xs">
+              <IconHand size={19} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-extrabold text-sky-950 dark:text-sky-100">
+                {t('postPage.helpersWaitingBannerTitle', { count: activityResponses.length })}
+              </h2>
+              <p className="mt-0.5 text-xs leading-relaxed text-sky-800/80 dark:text-sky-300/85">
+                {t('postPage.helpersWaitingBannerDesc')}
+              </p>
+              <ul className="mt-3 space-y-2">
+                {activityResponses.map((h) => (
+                  <li
+                    key={h.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200/80 bg-white/95 px-3.5 py-2.5 shadow-2xs dark:border-sky-500/30 dark:bg-stone-900/90"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${avatarTone(h.user_name)}`}
+                      >
+                        {avatarInitial(h.user_name)}
+                      </span>
+                      <span className="truncate text-sm font-bold text-stone-900 dark:text-stone-100">
+                        {h.user_name}
+                      </span>
+                    </div>
+                    {h.user_id && (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => mentionHelperInComments(h.user_name)}
+                          className="cursor-pointer rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/35 dark:bg-sky-500/15 dark:text-sky-300"
+                        >
+                          {t('postPage.askHelperFirst')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleClaim(h.user_id!)}
+                          className="cursor-pointer rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700 active:scale-[0.98] disabled:opacity-50"
+                        >
+                          {t('postPage.pickHelperBtn', { name: h.user_name })}
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Author controls (open, claimed, or closed so host can always edit menu/items & cutoff!) */}
       {canAuthorEdit && (
         <section className="space-y-3.5 rounded-3xl border border-stone-200/80 bg-white p-5 shadow-sm">
@@ -2038,8 +2107,8 @@ export function PostPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-bold text-stone-900">
             {isOffer
-              ? t('postPage.participantsHeading', { count: detail.responses.length })
-              : t('postPage.helpersHeading', { count: detail.responses.length })}
+              ? t('postPage.participantsHeading', { count: activityResponses.length })
+              : t('postPage.helpersHeading', { count: activityResponses.length })}
           </h2>
           {signedIn && !isAuthor && post.author_id && (
             <Link
@@ -2052,13 +2121,18 @@ export function PostPage() {
           )}
         </div>
 
-        {detail.responses.length === 0 ? (
+        {activityResponses.length === 0 ? (
           <p className="mt-3 text-xs text-stone-400">
             {isOffer ? t('postPage.noParticipantsYet') : t('postPage.noHelpersYet')}
           </p>
         ) : (
           <ul className="mt-3 divide-y divide-stone-100">
-            {detail.responses.map((r) => {
+            {activityResponses.map((r) => {
+              const isSelectedHelper =
+                !isOffer &&
+                detail.claim != null &&
+                ((r.user_id != null && detail.claim.responder_id === r.user_id) ||
+                  (r.user_id == null && detail.claim.responder_name === r.user_name))
               const chatOpen = openChatOrderId === r.id
               const hostEditingThis = hostEditOrderId === r.id
               const canHostEditRow =
@@ -2086,6 +2160,12 @@ export function PostPage() {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5 text-sm">
                           <span className="font-semibold text-stone-900">{r.user_name}</span>
+                          {isSelectedHelper && (
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30">
+                              <IconCheck size={11} />
+                              {t('postPage.claimedHelperBadge')}
+                            </span>
+                          )}
                           {r.kind === 'join' && (
                             <span className="whitespace-nowrap rounded-full bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-700 tabular-nums">
                               ×{r.qty}

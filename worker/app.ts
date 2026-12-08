@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import type { AppUser } from './auth/session.ts'
+import { getSessionUser, type AppUser } from './auth/session.ts'
 import { getAuth } from './auth/auth.ts'
 import { magicLinkRateLimited } from './auth/magic-rate-limit.ts'
 import { loadSmtpConfig } from './email/config.ts'
@@ -133,14 +133,35 @@ app.route('/api/telegram', telegramRoutes)
 app.route('/api/og', ogRoutes)
 app.route('/p', sharePageRoutes)
 
-// R3 Phase 3: WebSocket endpoint for realtime signals. The browser connects
-// here; the upgrade request is forwarded to the singleton RealtimeHub DO,
-// which accepts the socket (Hibernation) and fans out "something changed"
-// signals. Non-upgrade requests get 426.
+// R3 Phase 3 + v0.7 presence: WebSocket endpoint for realtime signals & deduplicated
+// online user count. Non-upgrade requests get 426.
+app.get('/api/realtime/presence', async (c) => {
+  try {
+    const stub = c.env.REALTIME.get(c.env.REALTIME.idFromName('hub'))
+    const stats = await stub.getPresenceCount()
+    return c.json({ online: stats.online })
+  } catch {
+    return c.json({ online: 0 })
+  }
+})
+
 app.all('/api/realtime', async (c) => {
   if (c.req.header('Upgrade')?.toLowerCase() === 'websocket') {
+    const sess = await getSessionUser(c.env, c.req.raw.headers).catch(() => null)
+    const rawCid = (c.req.query('cid') ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)
+    const presenceKey = sess?.user?.id
+      ? `u:${sess.user.id}`
+      : rawCid
+        ? `g:${rawCid}`
+        : `s:${crypto.randomUUID()}`
+    const headers = new Headers(c.req.raw.headers)
+    headers.set('x-fw-presence', presenceKey)
+    const forwarded = new Request(c.req.raw.url, {
+      method: c.req.raw.method,
+      headers,
+    })
     const stub = c.env.REALTIME.get(c.env.REALTIME.idFromName('hub'))
-    return stub.fetch(c.req.raw)
+    return stub.fetch(forwarded)
   }
   return c.json({ error: 'websocket_required' }, 426)
 })

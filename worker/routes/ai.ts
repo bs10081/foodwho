@@ -5,7 +5,7 @@ import { requireUser } from '../auth/session.ts'
 import { extractDraft, resolveStore } from '../ai/extract.ts'
 import { enrichStore, needsEnrichment } from '../ai/places.ts'
 import { completeVision } from '../ai/complete.ts'
-import { resolveStoreFromMapsUrl, getMenu } from '../ai/storelink.ts'
+import { buildStoreMapsUrl, resolveStoreFromMapsUrl, getMenu } from '../ai/storelink.ts'
 import {
   isTranslateRateLimited,
   translateBatch,
@@ -70,7 +70,13 @@ ai.post('/parse', async (c) => {
       c.executionCtx.waitUntil(enrichStore(c.env, resolved))
     }
   }
-  return c.json({ draft, store, menu })
+  return c.json({
+    draft,
+    store,
+    maps_url: store ? buildStoreMapsUrl(store) : null,
+    menu_url: menu?.menu_url ?? null,
+    menu,
+  })
 })
 
 /**

@@ -55,6 +55,24 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: '/chat',
+        element: (
+          <RequireAuth>
+            <Outlet />
+          </RequireAuth>
+        ),
+        children: [
+          {
+            index: true,
+            lazy: async () => ({ Component: (await import('./pages/Chat.tsx')).ChatPage }),
+          },
+          {
+            path: ':orderId',
+            lazy: async () => ({ Component: (await import('./pages/Chat.tsx')).ChatPage }),
+          },
+        ],
+      },
+      {
         path: '/requests',
         element: (
           <RequireAuth>

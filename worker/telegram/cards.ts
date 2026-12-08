@@ -468,6 +468,7 @@ export type PublicPostCardData = {
   body: string
   cutoff_at: number | null
   meet_at: number | null
+  pickup_at?: number | null
   area: string | null
   pickup_point_name: string | null // PUBLIC pickup point only!
   fee_offered: number | null
@@ -512,10 +513,12 @@ export function renderGroupPostCard(
 
   const cutoffClock = fmtTaipeiClock(post.cutoff_at)
   const meetClock = fmtTaipeiClock(post.meet_at)
-  if (cutoffClock || meetClock) {
+  const pickupClock = fmtTaipeiClock(post.pickup_at ?? null)
+  if (cutoffClock || meetClock || pickupClock) {
     const bits: string[] = []
     if (cutoffClock) bits.push(`截止 ${cutoffClock}`)
     if (meetClock) bits.push(`預計購買 ${meetClock}`)
+    if (pickupClock) bits.push(`預計取單 ${pickupClock}`)
     lines.push(`⏰ ${bits.join(' · ')}`)
   }
 

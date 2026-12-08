@@ -20,10 +20,11 @@ const draftSchema = z.object({
       }),
     )
     .default([]),
-  // R3 AI enhancement: advisory time extraction (epoch ms, Asia/Taipei).
-  // cutoffAt = order deadline; runAt = when the author plans to buy/pick up.
+  // R3+v0.7 AI enhancement: advisory time extraction (epoch ms, Asia/Taipei).
+  // cutoffAt = order deadline; runAt = planned buy/departure time; pickupAt = estimated pickup/handover time.
   cutoffAt: z.number().int().positive().nullable().default(null),
   runAt: z.number().int().positive().nullable().default(null),
+  pickupAt: z.number().int().positive().nullable().default(null),
   // Advisory coarse area / pickup location (e.g. 暨大管院, 埔里市區, 圖書館).
   area: z.string().trim().max(40).nullable().default(null),
   // Advisory errand fee (NTD, 0..500) if mentioned in the text.
@@ -38,11 +39,12 @@ export type PostDraft = z.infer<typeof draftSchema>
 
 const SYSTEM_PROMPT = `You extract structured data from a Traditional Chinese or English campus meal-run post (often pasted as a long free-form paragraph).
 Return JSON exactly:
-{"storeName": string|null, "items":[{"name": string, "qty": int, "note": string|null}], "cutoffAt": int|null, "runAt": int|null, "area": string|null, "feeOffered": int|null, "capacity": int|null, "suggestedKind": "offer"|"request"|null}
+{"storeName": string|null, "items":[{"name": string, "qty": int, "note": string|null}], "cutoffAt": int|null, "runAt": int|null, "pickupAt": int|null, "area": string|null, "feeOffered": int|null, "capacity": int|null, "suggestedKind": "offer"|"request"|null}
 - storeName: the shop/restaurant/drink stall the person plans to visit or wants food from; null if none.
 - items: food/drink items mentioned (including menu options or personal items), with qty (int >= 1) and short note (e.g. 微糖去冰, 加蛋, NT$60) if stated; empty array if none.
 - cutoffAt: epoch milliseconds of the ORDER DEADLINE if stated (e.g. 11:50截止, 12點前+1, 收單12:00); null if none.
-- runAt: epoch milliseconds of the planned BUY/DEPARTURE/DELIVERY time if stated (e.g. 12:15要去買, 中午12點出發); null if none.
+- runAt: epoch milliseconds of the planned BUY/DEPARTURE time if stated (e.g. 12:15要去買, 中午12點出發); null if none.
+- pickupAt: epoch milliseconds of the estimated PICKUP/HANDOVER/ARRIVAL time if stated (e.g. 16:30到學校面交, 12:45取餐, 4點半回來拿); null if none.
 - area: coarse pickup/delivery area or campus building if stated (e.g. 暨大校園, 管院一樓, 科二館, 圖書館, 埔里市區, 女宿); null if none. Max 40 chars.
 - feeOffered: errand fee in NTD (0-500 integer) if stated (e.g. 跑腿費30 -> 30); null if none.
 - capacity: max number of orders/people/cups (1-50 integer) if stated (e.g. 最多帶5杯 -> 5, 限3份 -> 3); null if none.
@@ -93,15 +95,21 @@ export function extractHeuristics(text: string, nowMs = Date.now()): Partial<Pos
   const timeRe = /(早上|上午|中午|下午|晚上|傍晚)?\s*(\d{1,2})\s*(?:[:：]\s*(\d{2})|點(?:半|(\d{1,2})分?)?)/g
   let cutoffAt: number | null = null
   let runAt: number | null = null
+  let pickupAt: number | null = null
+  let lastPeriod = ''
   const allTimes: { epoch: number; ctx: string }[] = []
 
   for (const m of text.matchAll(timeRe)) {
-    const period = m[1] ?? ''
+    const rawPeriod = m[1] ?? ''
+    if (rawPeriod) lastPeriod = rawPeriod
+    const period = rawPeriod || lastPeriod
     let hour = Number(m[2])
     const rawMin = m[3] ?? m[4]
     const minute = m[0].includes('點半') ? 30 : rawMin ? Number(rawMin) : 0
     if (hour > 23 || minute > 59) continue
-    if ((period === '下午' || period === '晚上' || period === '傍晚') && hour >= 1 && hour <= 11) {
+    if (hour >= 13) {
+      lastPeriod = hour >= 18 ? '晚上' : '下午'
+    } else if ((period === '下午' || period === '晚上' || period === '傍晚') && hour >= 1 && hour <= 11) {
       hour += 12
     } else if (period === '中午' && hour >= 1 && hour <= 3) {
       hour += 12
@@ -109,14 +117,23 @@ export function extractHeuristics(text: string, nowMs = Date.now()): Partial<Pos
     const epoch = taipeiWallToEpoch(nowMs, hour, minute, dayOffset)
     if (!epoch) continue
     const idx = m.index ?? 0
-    const before = text.slice(Math.max(0, idx - 10), idx)
-    const after = text.slice(idx + m[0].length, idx + m[0].length + 18)
+    // Bound before/after context to the current clause (stop at punctuation) so
+    // "15:45截止，大概4點半會到學校面交" doesn't leak "截止" across the comma.
+    const rawBefore = text.slice(Math.max(0, idx - 12), idx)
+    const rawAfter = text.slice(idx + m[0].length, idx + m[0].length + 18)
+    const before = rawBefore.split(/[，,。！？!\n；;]/).pop() ?? rawBefore
+    const after = rawAfter.split(/[，,。！？!\n；;]/)[0] ?? rawAfter
     const ctx = `${before}|${after}`
     allTimes.push({ epoch, ctx })
 
     if (/截止|收單|結單|前點|前喊|以前|前\s*[+＋]1|前告知/.test(after) || /截止|收單|結單/.test(before)) {
       cutoffAt ??= epoch
-    } else if (/要去|會去|去買|出發|過去|下山|買|回來|取餐|送達|到/.test(after) || /預計|大概|約/.test(before)) {
+    } else if (
+      /取餐|取單|取貨|拿餐|面交|回到|回來|到校|到學校|送達|抵達/.test(after) ||
+      /取餐|取單|取貨|面交|回來|到校|送達/.test(before)
+    ) {
+      pickupAt ??= epoch
+    } else if (/要去|會去|去買|出發|過去|下山|買/.test(after) || /預計|大概|約/.test(before)) {
       runAt ??= epoch
     }
   }
@@ -147,6 +164,7 @@ export function extractHeuristics(text: string, nowMs = Date.now()): Partial<Pos
   }
   if (cutoffAt && cutoffAt > nowMs - 5 * 60_000) out.cutoffAt = cutoffAt
   if (runAt && runAt > nowMs - 5 * 60_000) out.runAt = runAt
+  if (pickupAt && pickupAt > nowMs - 5 * 60_000) out.pickupAt = pickupAt
 
   // 2. Area / pickup location
   for (const [re, label] of KNOWN_AREAS) {
@@ -222,6 +240,7 @@ export async function extractDraft(env: Env, text: string): Promise<PostDraft> {
     items: draft?.items ?? [],
     cutoffAt: draft?.cutoffAt ?? h.cutoffAt ?? null,
     runAt: draft?.runAt ?? h.runAt ?? null,
+    pickupAt: draft?.pickupAt ?? h.pickupAt ?? null,
     area: draft?.area ?? h.area ?? null,
     feeOffered: draft?.feeOffered ?? h.feeOffered ?? null,
     capacity: draft?.capacity ?? h.capacity ?? null,

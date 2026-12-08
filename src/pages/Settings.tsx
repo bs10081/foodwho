@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
+import { ContactPaymentSettings } from '../components/ContactPaymentSettings.tsx'
 import { ProfileForm } from '../components/ProfileForm.tsx'
 import { api, ApiError, type SmtpSettings } from '../lib/api.ts'
 import { useSession } from '../lib/auth-client.ts'
@@ -75,6 +76,8 @@ export function SettingsPage() {
       </section>
 
       <AppearancePanel />
+
+      <ContactPaymentSettings />
 
       <TelegramPanel />
 

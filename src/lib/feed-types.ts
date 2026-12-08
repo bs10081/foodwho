@@ -51,6 +51,7 @@ export type FeedPost = {
   lang: AppLang
   meet_at: number | null
   cutoff_at: number | null
+  pickup_at?: number | null
   status: PostStatus
   created_at: number
   join_count: number

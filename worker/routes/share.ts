@@ -23,6 +23,7 @@ type PublicPostRow = {
   lang: string
   meet_at: number | null
   cutoff_at: number | null
+  pickup_at: number | null
   status: string
   created_at: number
   area: string | null
@@ -48,6 +49,7 @@ type PublicSummary = {
   lang: string
   meet_at: number | null
   cutoff_at: number | null
+  pickup_at: number | null
   created_at: number
   area: string | null
   pickup_point_name: string | null
@@ -94,7 +96,7 @@ function safeJsonForScript(obj: unknown): string {
 async function loadPublicPost(db: D1Database, id: string): Promise<PublicSummary | null> {
   const row = await db
     .prepare(
-      `SELECT p.id, p.kind, p.body, p.lang, p.meet_at, p.cutoff_at, p.status,
+      `SELECT p.id, p.kind, p.body, p.lang, p.meet_at, p.cutoff_at, p.pickup_at, p.status,
               p.created_at, p.area, p.fee_offered, p.capacity,
               u.name AS author_name,
               s.canonical_name AS store_name,
@@ -144,6 +146,7 @@ async function loadPublicPost(db: D1Database, id: string): Promise<PublicSummary
     lang: row.lang,
     meet_at: row.meet_at,
     cutoff_at: row.cutoff_at,
+    pickup_at: row.pickup_at ?? null,
     created_at: row.created_at,
     area: row.area,
     pickup_point_name: publicPickup,
@@ -174,6 +177,7 @@ function buildOgMeta(post: PublicSummary, origin: string) {
   const kindLabel = isOffer ? '順路團' : '求代買'
   const cutoffClock = fmtTaipeiClock(post.cutoff_at)
   const meetClock = fmtTaipeiClock(post.meet_at)
+  const pickupClock = fmtTaipeiClock(post.pickup_at)
   const headline = post.store_name
     ? post.store_name
     : post.body.replace(/\s+/g, ' ').slice(0, 26) + (post.body.length > 26 ? '…' : '')
@@ -195,6 +199,7 @@ function buildOgMeta(post: PublicSummary, origin: string) {
   const descBits: string[] = [isOffer ? `👤 ${post.author_name} 開團` : `👤 ${post.author_name} 委託`]
   if (cutoffClock) descBits.push(`⏰ ${cutoffClock} 截止`)
   if (meetClock) descBits.push(`🚶 ${meetClock} 購買`)
+  if (pickupClock) descBits.push(`🛍 ${pickupClock} 取單`)
   if (post.pickup_point_name) descBits.push(`📍 ${post.pickup_point_name}`)
   else if (post.area) descBits.push(`📍 ${post.area}`)
   if (post.fee_offered != null) descBits.push(`💰 跑腿費 $${post.fee_offered}`)
@@ -253,6 +258,7 @@ ogRoutes.get('/post/:idAndExt', async (c) => {
 
   const cutoffClock = fmtTaipeiClock(post.cutoff_at)
   const meetClock = fmtTaipeiClock(post.meet_at)
+  const pickupClock = fmtTaipeiClock(post.pickup_at)
 
   if (isSvg) {
     const statusLabel = STATUS_ZH[post.status] ?? post.status
@@ -272,7 +278,7 @@ ogRoutes.get('/post/:idAndExt', async (c) => {
       area: post.area,
       pickupPointName: post.pickup_point_name,
       cutoffText: cutoffClock,
-      meetText: meetClock,
+      meetText: pickupClock ? `取單 ${pickupClock}` : meetClock,
       joinCount: post.join_count,
       helpCount: post.help_count,
       capacity: post.capacity,

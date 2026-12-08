@@ -129,6 +129,7 @@ export type OrderRow = {
     body: string
     status: string
     cutoff_at?: number | null
+    pickup_at?: number | null
     is_author?: boolean
     store_name: string | null
     author_name: string

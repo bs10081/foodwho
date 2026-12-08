@@ -26,6 +26,113 @@ chat.use('*', requireUser)
 
 type ConvRow = { id: string; order_id: string; created_at: number }
 
+type InboxOrderRow = {
+  order_id: string
+  conversation_id: string | null
+  post_id: string | null
+  buyer_id: string
+  runner_id: string
+  buyer_name: string
+  runner_name: string
+  item_text: string | null
+  qty: number
+  order_status: string
+  order_updated_at: number
+  store_name: string | null
+  post_body: string | null
+  last_message: string | null
+  last_message_sender_id: string | null
+  last_message_at: number | null
+  unread_count: number
+}
+
+/**
+ * GET /api/chat/inbox — v0.7 standalone chat inbox (Option A: 1-on-1 order chats).
+ * Lists all active orders (ready to chat immediately) plus past orders that have
+ * at least one message, ordered by unread first, active first, then latest activity.
+ */
+chat.get('/inbox', async (c) => {
+  const user = c.get('user')
+  const res = await c.env.DB.prepare(
+    `SELECT o.id AS order_id,
+            cv.id AS conversation_id,
+            o.post_id,
+            o.buyer_id,
+            o.runner_id,
+            bu.name AS buyer_name,
+            ru.name AS runner_name,
+            o.item_text,
+            o.qty,
+            o.status AS order_status,
+            o.updated_at AS order_updated_at,
+            s.canonical_name AS store_name,
+            COALESCE(p.body, pr.body, '') AS post_body,
+            (SELECT m.body FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
+            (SELECT m.sender_id FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_sender_id,
+            (SELECT m.created_at FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_at,
+            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = cv.id AND m.sender_id != ?1 AND m.read_at IS NULL) AS unread_count
+       FROM orders o
+       JOIN user bu ON bu.id = o.buyer_id
+       JOIN user ru ON ru.id = o.runner_id
+       LEFT JOIN conversations cv ON cv.order_id = o.id
+       LEFT JOIN posts p ON p.id = o.post_id
+       LEFT JOIN stores s ON s.id = p.store_id
+       LEFT JOIN private_requests pr ON pr.id = o.private_request_id
+      WHERE (o.buyer_id = ?1 OR o.runner_id = ?1)
+        AND (
+          o.status NOT IN ('settled', 'cancelled', 'expired')
+          OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = cv.id)
+        )
+      ORDER BY COALESCE(last_message_at, o.updated_at) DESC
+      LIMIT 80`,
+  )
+    .bind(user.id)
+    .all<InboxOrderRow>()
+
+  const threads = (res.results ?? [])
+    .map((r) => {
+      const myRole = r.buyer_id === user.id ? ('buyer' as const) : ('runner' as const)
+      const counterpartyId = myRole === 'buyer' ? r.runner_id : r.buyer_id
+      const counterpartyName = myRole === 'buyer' ? r.runner_name : r.buyer_name
+      const readOnly =
+        r.order_status === 'settled' ||
+        r.order_status === 'cancelled' ||
+        r.order_status === 'expired'
+      const unreadCount = Number(r.unread_count ?? 0)
+      return {
+        orderId: r.order_id,
+        conversationId: r.conversation_id,
+        myRole,
+        counterpartyId,
+        counterpartyName,
+        storeName: r.store_name ?? null,
+        itemText: r.item_text ?? null,
+        qty: Number(r.qty ?? 1),
+        postId: r.post_id ?? null,
+        postBody: (r.post_body ?? '').slice(0, 60),
+        orderStatus: r.order_status,
+        readOnly,
+        lastMessage: r.last_message ?? null,
+        lastMessageSenderId: r.last_message_sender_id ?? null,
+        lastMessageAt: r.last_message_at != null ? Number(r.last_message_at) : null,
+        unreadCount,
+        updatedAt: Number(r.last_message_at ?? r.order_updated_at),
+      }
+    })
+    .sort((a, b) => {
+      if ((b.unreadCount > 0 ? 1 : 0) !== (a.unreadCount > 0 ? 1 : 0)) {
+        return (b.unreadCount > 0 ? 1 : 0) - (a.unreadCount > 0 ? 1 : 0)
+      }
+      if ((a.readOnly ? 1 : 0) !== (b.readOnly ? 1 : 0)) {
+        return (a.readOnly ? 1 : 0) - (b.readOnly ? 1 : 0)
+      }
+      return b.updatedAt - a.updatedAt
+    })
+
+  const totalUnread = threads.reduce((acc, t) => acc + t.unreadCount, 0)
+  return c.json({ threads, totalUnread })
+})
+
 /** Load the order + verify the user is a participant (buyer or runner). */
 async function loadOrderAsParticipant(
   db: D1Database,

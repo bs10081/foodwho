@@ -37,7 +37,12 @@ import {
 } from '../orders/core.ts'
 import { listUserSchools } from '../auth/school.ts'
 import { broadcastRealtime } from '../durable-objects/realtime-hub.ts'
-import { refreshTelegramPostCards, syncTelegramOrderCards } from '../telegram/sync.ts'
+import { sendPush } from '../push/send.ts'
+import {
+  refreshTelegramPostCards,
+  sendTelegramSimpleNotice,
+  syncTelegramOrderCards,
+} from '../telegram/sync.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
@@ -142,6 +147,7 @@ const createSchema = z.object({
   scope: z.enum(['school', 'open']).optional(),
   meetAt: z.number().int().positive().nullable().optional(),
   cutoffAt: z.number().int().positive().nullable().optional(),
+  pickupAt: z.number().int().positive().nullable().optional(),
   storeId: z.string().nullable().optional(),
   // R3+R4 AI enhancement: sync reference menu into the store's shared menu.
   updateMenu: z.boolean().optional(),
@@ -164,6 +170,7 @@ const editPostSchema = z.object({
   body: z.string().trim().min(5).max(500).optional(),
   meetAt: z.number().int().positive().nullable().optional(),
   cutoffAt: z.number().int().positive().nullable().optional(),
+  pickupAt: z.number().int().positive().nullable().optional(),
   area: z.string().trim().max(40).nullable().optional(),
   pickupPointId: z.string().max(64).nullable().optional(),
   feeOffered: z.number().int().min(0).max(MAX_FEE_OFFERED).nullable().optional(),
@@ -598,8 +605,8 @@ posts.post('/', async (c) => {
   const capacity = parsed.data.kind === 'offer' ? (parsed.data.capacity ?? null) : null
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at, area, pickup_point_id, fee_offered, capacity, school_id, menu_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, pickup_at, status, created_at, area, pickup_point_id, fee_offered, capacity, school_id, menu_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       id,
       parsed.data.kind,
@@ -610,6 +617,7 @@ posts.post('/', async (c) => {
       parsed.data.storeId ?? null,
       parsed.data.meetAt ?? null,
       parsed.data.cutoffAt ?? null,
+      parsed.data.pickupAt ?? null,
       now,
       area,
       pickupId,
@@ -665,13 +673,25 @@ posts.post('/', async (c) => {
   if (parsed.data.updateMenu && parsed.data.storeId && menuForSync) {
     stmts.push(
       c.env.DB.prepare(
-        `INSERT INTO store_menu (store_id, items, updated_at, updated_by)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO store_menu (store_id, items, menu_url, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (store_id) DO UPDATE SET
            items = excluded.items,
+           menu_url = COALESCE(excluded.menu_url, store_menu.menu_url),
            updated_at = excluded.updated_at,
            updated_by = excluded.updated_by`,
-      ).bind(parsed.data.storeId, JSON.stringify(menuForSync), now, user.id),
+      ).bind(parsed.data.storeId, JSON.stringify(menuForSync), menuUrlRes.value, now, user.id),
+    )
+  } else if (parsed.data.storeId && menuUrlRes.value) {
+    stmts.push(
+      c.env.DB.prepare(
+        `INSERT INTO store_menu (store_id, items, menu_url, updated_at, updated_by)
+         VALUES (?, '[]', ?, ?, ?)
+         ON CONFLICT (store_id) DO UPDATE SET
+           menu_url = excluded.menu_url,
+           updated_at = excluded.updated_at,
+           updated_by = excluded.updated_by`,
+      ).bind(parsed.data.storeId, menuUrlRes.value, now, user.id),
     )
   }
   await c.env.DB.batch(stmts)
@@ -1023,6 +1043,7 @@ posts.patch('/:id', async (c) => {
       store_id: string | null
       meet_at: number | null
       cutoff_at: number | null
+      pickup_at: number | null
       status: string
       area: string | null
       pickup_point_id: string | null
@@ -1089,6 +1110,7 @@ posts.patch('/:id', async (c) => {
 
   const nextBody = d.body ?? post.body
   const nextMeet = d.meetAt !== undefined ? d.meetAt : post.meet_at
+  const nextPickupAt = d.pickupAt !== undefined ? d.pickupAt : post.pickup_at
   const nextFee =
     d.feeOffered !== undefined ? (d.feeOffered ?? 0) : post.fee_offered
   const nextStoreId = d.storeId !== undefined ? d.storeId : post.store_id
@@ -1121,7 +1143,7 @@ posts.patch('/:id', async (c) => {
     c.env.DB
       .prepare(
         `UPDATE posts
-            SET body = ?, meet_at = ?, cutoff_at = ?, area = ?, pickup_point_id = ?,
+            SET body = ?, meet_at = ?, cutoff_at = ?, pickup_at = ?, area = ?, pickup_point_id = ?,
                 fee_offered = ?, capacity = ?, store_id = ?, menu_url = ?
           WHERE id = ?`,
       )
@@ -1129,6 +1151,7 @@ posts.patch('/:id', async (c) => {
         nextBody,
         nextMeet,
         nextCutoff,
+        nextPickupAt,
         nextArea,
         nextPickupId,
         nextFee,
@@ -1178,14 +1201,15 @@ posts.patch('/:id', async (c) => {
         stmts.push(
           c.env.DB
             .prepare(
-              `INSERT INTO store_menu (store_id, items, updated_at, updated_by)
-               VALUES (?, ?, ?, ?)
+              `INSERT INTO store_menu (store_id, items, menu_url, updated_at, updated_by)
+               VALUES (?, ?, ?, ?, ?)
                ON CONFLICT (store_id) DO UPDATE SET
                  items = excluded.items,
+                 menu_url = COALESCE(excluded.menu_url, store_menu.menu_url),
                  updated_at = excluded.updated_at,
                  updated_by = excluded.updated_by`,
             )
-            .bind(nextStoreId, JSON.stringify(synced), now, user.id),
+            .bind(nextStoreId, JSON.stringify(synced), nextMenuUrl, now, user.id),
         )
       }
     } else {
@@ -2004,14 +2028,66 @@ posts.post('/:id/help', async (c) => {
     return c.json({ error: 'blocked' }, 403)
   }
 
-  await c.env.DB.prepare(
+  const now = Date.now()
+  const ins = await c.env.DB.prepare(
     `INSERT INTO responses (id, post_id, user_id, kind, created_at)
      VALUES (?, ?, ?, 'help', ?)
      ON CONFLICT (post_id, user_id, kind) DO NOTHING`,
   )
-    .bind(crypto.randomUUID(), post.id, user.id, Date.now())
+    .bind(crypto.randomUUID(), post.id, user.id, now)
     .run()
+
+  // Notify the requester across in-app bell, Web Push, and Telegram DM on first offer to help!
+  if ((ins.meta?.changes ?? 0) > 0) {
+    const postRow = await c.env.DB.prepare('SELECT body FROM posts WHERE id = ?')
+      .bind(post.id)
+      .first<{ body: string }>()
+    const preview = (postRow?.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)
+    const dedupeKey = `help_offer:${post.id}:${user.id}`
+    await c.env.DB.prepare(
+      `INSERT INTO notifications (id, user_id, dedupe_key, kind, post_id, payload, created_at)
+       VALUES (?, ?, ?, 'help_offer', ?, ?, ?)
+       ON CONFLICT(dedupe_key) DO NOTHING`,
+    )
+      .bind(
+        crypto.randomUUID(),
+        post.author_id,
+        dedupeKey,
+        post.id,
+        JSON.stringify({
+          actorName: user.name,
+          postId: post.id,
+          preview,
+        }),
+        now,
+      )
+      .run()
+      .catch(() => {})
+
+    const path = `/p/${post.id}?focus=activity`
+    const pushBody = preview
+      ? `${user.name} 表示可以幫忙代買「${preview}」，快來選定代買人！`
+      : `${user.name} 表示可以幫你代買，快來選定代買人！`
+    c.executionCtx.waitUntil(
+      Promise.allSettled([
+        sendPush(c.env, post.author_id, {
+          title: '🙋 有人願意幫你代買！',
+          body: pushBody,
+          url: path,
+        }),
+        sendTelegramSimpleNotice(c.env, post.author_id, {
+          title: '有人願意幫你代買！',
+          body: pushBody,
+          path,
+          buttonLabel: '立即挑選代買人',
+        }),
+        refreshTelegramPostCards(c.env, post.id),
+      ]),
+    )
+  }
+
   broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: 'helped' })
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'feed', id: post.id, reason: 'helped' })
   return c.json({ ok: true })
 })
 

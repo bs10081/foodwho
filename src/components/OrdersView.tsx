@@ -9,6 +9,7 @@ import { useRealtime } from '../lib/use-realtime.ts'
 import { avatarInitial, avatarTone, formatClock, formatRelative } from '../lib/time.ts'
 import { InlineTranslate } from './InlineTranslate.tsx'
 import { OrderExtras } from './OrderExtras.tsx'
+import { OrderShareInfoCard } from './OrderShareInfoCard.tsx'
 import { CutoffControlBar } from './CutoffControlBar.tsx'
 import { ReputationModal } from './ReputationCard.tsx'
 import { TranslateText } from './TranslateText.tsx'
@@ -535,6 +536,16 @@ function OrderCard({
             </span>
           </div>
         )}
+        {row.post.pickup_at != null && (
+          <div className="col-span-2 min-w-0 sm:col-span-3">
+            <span className="inline-flex items-center gap-1 text-orange-700 dark:text-orange-300">
+              <IconClock size={12} className="shrink-0" />
+              <span className="font-semibold tabular-nums">
+                {t('pickupTimeLabel')} {formatClock(row.post.pickup_at, lang)}
+              </span>
+            </span>
+          </div>
+        )}
         {row.post.pickup_point_name && (
           <div className="col-span-2 min-w-0 sm:col-span-3">
             <span className="inline-flex items-start gap-1 break-words text-stone-500">
@@ -991,6 +1002,13 @@ function OrderCard({
         </div>
       )}
 
+      {/* Opt-in Payment & Contact Sharing (hidden on cancelled/expired) */}
+      {o.status !== 'cancelled' && o.status !== 'expired' && (
+        <div className="mt-3 border-t border-stone-100 pt-3">
+          <OrderShareInfoCard compact orderId={o.id} />
+        </div>
+      )}
+
       {/* Review + Order Chat */}
       <OrderExtras
         orderId={o.id}
@@ -1039,11 +1057,18 @@ function RunnerGroupBatchBar({
   const { toast } = useToast()
   const [open, setOpen] = useState(false)
   const [action, setAction] = useState<'start_buying' | 'arrived' | 'settle' | 'progress_update'>(
-    'arrived',
+    'start_buying',
   )
+  const [etaMins, setEtaMins] = useState<number | null>(null)
   const [loc, setLoc] = useState('')
   const [detail, setDetail] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const stageLabelMap: Record<'start_buying' | 'arrived' | 'settle', string> = {
+    start_buying: t('orders.batchStep1'),
+    arrived: t('orders.batchStep2'),
+    settle: t('orders.batchStep3'),
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -1053,11 +1078,13 @@ function RunnerGroupBatchBar({
         method: 'POST',
         body: {
           action,
+          ...(etaMins != null ? { etaAt: Date.now() + etaMins * 60_000 } : {}),
           ...(loc.trim() ? { pickupLocation: loc.trim() } : {}),
           ...(detail.trim() ? { detail: detail.trim() } : {}),
         },
       })
       setOpen(false)
+      setEtaMins(null)
       setLoc('')
       setDetail('')
       toast(t('orders.batchUpdatedToast', { count }))
@@ -1069,61 +1096,121 @@ function RunnerGroupBatchBar({
     }
   }
 
+  const canSubmit =
+    !busy &&
+    (action !== 'progress_update' || Boolean(loc.trim() || detail.trim() || etaMins != null))
+
   return (
-    <div className="rounded-2xl border border-orange-200/80 bg-orange-50/60 p-3.5 text-xs">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 flex-1 items-center gap-2 font-bold text-orange-950">
-          <IconUsers size={15} className="shrink-0 text-orange-600" />
-          <span className="min-w-0 break-words">{t('orders.batchTitle', { label, count })}</span>
+    <div className="rounded-2xl border border-orange-200/80 bg-orange-50/55 p-3.5 text-xs dark:border-orange-500/30 dark:bg-orange-950/20">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 font-bold text-orange-950 dark:text-orange-100">
+          <IconUsers size={15} className="shrink-0 text-orange-600 dark:text-orange-400" />
+          <span className="min-w-0 truncate">{t('orders.batchTitle', { label, count })}</span>
         </div>
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="shrink-0 cursor-pointer self-start whitespace-nowrap rounded-xl bg-orange-600 px-3 py-1.5 font-bold text-white hover:bg-orange-700 sm:self-auto"
+          className={
+            open
+              ? 'shrink-0 cursor-pointer whitespace-nowrap rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-600 transition hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'
+              : 'shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-orange-600 px-3 py-1.5 font-bold text-white shadow-2xs transition hover:bg-orange-700 active:scale-[0.98]'
+          }
         >
-          {open ? t('orders.reviewCancel') : t('orders.batchBtn')}
+          {open ? t('orders.batchCollapse') : t('orders.batchBtn')}
         </button>
       </div>
       {open && (
-        <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-2">
-          <div className="flex flex-wrap gap-1.5">
-            {(['start_buying', 'arrived', 'progress_update', 'settle'] as const).map((k) => (
+        <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-3 border-t border-orange-200/60 pt-3 dark:border-orange-500/20">
+          {/* Logical step-by-step stage selector */}
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-bold text-stone-600 dark:text-stone-300">
+              {t('orders.batchStageHeading')}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {(['start_buying', 'arrived', 'settle'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setAction(k)}
+                  className={`cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-bold transition ${
+                    action === k
+                      ? 'bg-stone-900 text-white shadow-2xs dark:bg-stone-100 dark:text-stone-900'
+                      : 'border border-stone-200 bg-white text-stone-700 hover:border-orange-300 hover:bg-orange-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200'
+                  }`}
+                >
+                  {stageLabelMap[k]}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-stone-500 dark:text-stone-400">
+              {t('orders.batchPriceHint')}
+            </p>
+          </div>
+
+          {/* Separate non-transition announcement option */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setAction('progress_update')}
+              className={`cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-bold transition ${
+                action === 'progress_update'
+                  ? 'bg-sky-700 text-white shadow-2xs dark:bg-sky-500 dark:text-stone-950'
+                  : 'border border-sky-200 bg-white text-sky-800 hover:bg-sky-50 dark:border-sky-500/35 dark:bg-stone-900 dark:text-sky-300'
+              }`}
+            >
+              {t('orders.batchNoteOnly')}
+            </button>
+          </div>
+
+          {/* Quick ETA pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+              {t('orders.etaQuickLabel')}:
+            </span>
+            {[10, 20, 30].map((m) => (
               <button
-                key={k}
+                key={m}
                 type="button"
-                onClick={() => setAction(k)}
-                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                  action === k
-                    ? 'bg-stone-900 text-white'
-                    : 'border border-stone-200 bg-white text-stone-600'
+                onClick={() => setEtaMins((prev) => (prev === m ? null : m))}
+                className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums transition ${
+                  etaMins === m
+                    ? 'bg-orange-600 text-white'
+                    : 'border border-stone-200 bg-white text-stone-600 hover:border-orange-300 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'
                 }`}
               >
-                {k === 'progress_update' ? t('orders.batchNoteOnly') : t(`orders.actions.${k}`)}
+                +{m}m
               </button>
             ))}
           </div>
+
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <input
               value={loc}
               onChange={(e) => setLoc(e.target.value)}
               maxLength={120}
               placeholder={t('orders.pickupLocPlaceholder')}
-              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs"
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs dark:border-stone-700 dark:bg-stone-900"
             />
             <input
               value={detail}
               onChange={(e) => setDetail(e.target.value)}
               maxLength={300}
               placeholder={t('orders.detailPlaceholder')}
-              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs"
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs dark:border-stone-700 dark:bg-stone-900"
             />
           </div>
+
           <button
             type="submit"
-            disabled={busy || (action === 'progress_update' && !loc.trim() && !detail.trim())}
-            className="cursor-pointer rounded-xl bg-orange-600 px-4 py-1.5 font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+            disabled={!canSubmit}
+            className="w-full cursor-pointer rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-orange-700 active:scale-[0.99] disabled:opacity-45 sm:w-auto"
           >
-            {t('orders.batchApply')}
+            {action === 'progress_update'
+              ? t('orders.batchApplyNote', { count })
+              : t('orders.batchApplyStage', {
+                  stage: stageLabelMap[action].replace(/^[①②③1-3.]\s*/, ''),
+                  count,
+                })}
           </button>
         </form>
       )}

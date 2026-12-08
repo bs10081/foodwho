@@ -228,12 +228,33 @@ export function logEventAsync(
   }
 }
 
-function shouldSkipHttpLog(pathname: string, status: number): boolean {
-  // Avoid self-amplifying admin log viewer polling & noisy health probes (still log if >= 400!)
-  if (status >= 400) return false
+function shouldSkipHttpLog(method: string, pathname: string, status: number, durationMs: number): boolean {
+  // Always persist errors, client errors, and slow requests
+  if (status >= 400 || durationMs >= SLOW_REQUEST_MS) return false
+  // Avoid self-amplifying admin log viewer polling & noisy health probes
   if (pathname.startsWith('/api/admin/logs')) return true
   if (pathname === '/api/health') return true
   if (pathname === '/api/client-logs') return true
+  // Protect D1 free-tier daily row-write budget (each app_logs insert = 5 row writes
+  // with 4 indexes): skip routine 2xx GET polling/read endpoints from D1 persistence.
+  if (method === 'GET') {
+    if (
+      pathname === '/api/notifications' ||
+      pathname === '/api/posts/feed' ||
+      pathname === '/api/orders/mine' ||
+      pathname === '/api/chat/inbox' ||
+      pathname === '/api/me' ||
+      pathname === '/api/schools' ||
+      pathname === '/api/labs' ||
+      pathname === '/api/stores/search' ||
+      pathname.startsWith('/api/realtime') ||
+      pathname.startsWith('/api/media/') ||
+      pathname.startsWith('/api/og/') ||
+      pathname.startsWith('/api/chat/orders/')
+    ) {
+      return true
+    }
+  }
   return false
 }
 
@@ -271,7 +292,7 @@ export const requestLoggerMiddleware: MiddlewareHandler<AppEnv> = async (c, next
       /* response may be immutable (e.g. WebSocket upgrade) */
     }
 
-    if (!shouldSkipHttpLog(pathname, status)) {
+    if (!shouldSkipHttpLog(c.req.method, pathname, status, durationMs)) {
       const level: LogLevel =
         status >= 500 ? 'error' : status >= 400 || durationMs >= SLOW_REQUEST_MS ? 'warn' : 'info'
       const user = c.get('user')

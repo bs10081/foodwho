@@ -58,7 +58,7 @@ describe('POST /api/posts/:id/cutoff & Beta version health', () => {
     expect(res.status).toBe(200)
     const body = await res.json<{ ok: boolean; version: string; stage: string }>()
     expect(body.ok).toBe(true)
-    expect(body.version).toBe('0.6.0-beta')
+    expect(body.version).toBe('0.7.0-beta')
     expect(body.stage).toBe('beta')
   })
 

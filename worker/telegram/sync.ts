@@ -597,7 +597,7 @@ export async function loadPublicPostForTelegramCard(
 ): Promise<PublicPostCardData | null> {
   const row = await db
     .prepare(
-      `SELECT p.id, p.kind, p.body, p.cutoff_at, p.meet_at, p.status,
+      `SELECT p.id, p.kind, p.body, p.cutoff_at, p.meet_at, p.pickup_at, p.status,
               p.area, p.fee_offered, p.capacity,
               u.name AS author_name,
               s.canonical_name AS store_name,
@@ -633,6 +633,7 @@ export async function loadPublicPostForTelegramCard(
     body: row.body,
     cutoff_at: row.cutoff_at,
     meet_at: row.meet_at,
+    pickup_at: row.pickup_at ?? null,
     area: row.area,
     pickup_point_name: row.pickup_visibility === 'public' ? row.pickup_point_name : null,
     fee_offered: row.fee_offered,

@@ -54,10 +54,12 @@ export function buildShareInviteText(
 
   const cutoffClock = formatClock(post.cutoff_at, lang)
   const meetClock = formatClock(post.meet_at, lang)
-  if (cutoffClock || meetClock) {
+  const pickupClock = formatClock(post.pickup_at ?? null, lang)
+  if (cutoffClock || meetClock || pickupClock) {
     const parts: string[] = []
     if (cutoffClock) parts.push(isEn ? `Cutoff ${cutoffClock}` : `截止 ${cutoffClock}`)
     if (meetClock) parts.push(isEn ? `Buy ~${meetClock}` : `預計購買 ${meetClock}`)
+    if (pickupClock) parts.push(isEn ? `Pickup ~${pickupClock}` : `預計取單 ${pickupClock}`)
     lines.push(`⏰ ${parts.join(' · ')}`)
   }
 

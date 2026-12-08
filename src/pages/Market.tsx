@@ -16,7 +16,7 @@ import {
 import type { PostKind } from '../lib/feed-types.ts'
 import { useSession } from '../lib/auth-client.ts'
 import { useFeed } from '../lib/use-feed.ts'
-import { useRealtime } from '../lib/use-realtime.ts'
+import { useOnlineCount, useRealtime } from '../lib/use-realtime.ts'
 import {
   IconFlame,
   IconGlobe,
@@ -51,6 +51,7 @@ export function HomePage() {
   const schoolFilter =
     tab === 'school' && featuredSchool ? featuredSchool.id : tab === 'open' ? 'open' : null
   const feed = useFeed(45_000, { area, lab, school: schoolFilter }, uiLang)
+  const onlineCount = useOnlineCount()
 
   useRealtime(() => {
     void feed.refresh()
@@ -145,14 +146,25 @@ export function HomePage() {
           </h1>
         )}
 
-        <button
-          type="button"
-          onClick={() => void manualRefresh()}
-          className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-600 transition hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900"
-        >
-          <IconRefresh size={13} className={refreshing ? 'animate-spin text-orange-600' : ''} />
-          {t('refresh')}
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onlineCount != null && onlineCount > 0 && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200/90 bg-emerald-50/85 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 tabular-nums dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+              title={t('onlineNow', { count: onlineCount })}
+            >
+              <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.22)]" />
+              {t('onlineNow', { count: onlineCount })}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => void manualRefresh()}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-600 transition hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900"
+          >
+            <IconRefresh size={13} className={refreshing ? 'animate-spin text-orange-600' : ''} />
+            {t('refresh')}
+          </button>
+        </div>
       </div>
 
       <FilterBar

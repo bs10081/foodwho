@@ -1,14 +1,16 @@
 /**
  * Store resolution from a user-pasted Google Maps link + shared store-menu
- * read/write helpers (R3 AI enhancement).
+ * read/write helpers + store search/lookup (R3 + v0.7).
  *
  * Compliance: everything persisted here is either a place ID (exempt from
  * Places storage limits) or USER-PROVIDED data (the slug inside the pasted
- * URL, menu items typed/OCR'd by authors). No Google response payload is
- * ever stored — see the storage rules in places.ts.
+ * URL, menu items typed/OCR'd by authors, user-submitted menu URLs). No Google
+ * response display payload is ever stored — see the storage rules in places.ts.
  */
 import { resolveMapsUrl } from './mapurl.ts'
 import { resolveStore } from './extract.ts'
+import { mapsUrlForPlace } from './mapslink.ts'
+import { enrichStore, needsEnrichment } from './places.ts'
 
 export type StoreShape = {
   id: string
@@ -18,10 +20,32 @@ export type StoreShape = {
   enriched_at: number | null
 }
 
+export type MenuItemRow = {
+  name: string
+  qty?: number
+  price?: number | null
+  note?: string | null
+}
+
 export type MenuShape = {
-  items: { name: string; qty: number; note?: string | null }[]
+  items: MenuItemRow[]
+  menu_url?: string | null
   updated_at: number
   updated_by: string | null
+}
+
+export function buildStoreMapsUrl(store: {
+  canonical_name: string
+  place_id: string | null
+}): string {
+  if (store.place_id) {
+    return mapsUrlForPlace(store.place_id, store.canonical_name)
+  }
+  const params = new URLSearchParams({
+    api: '1',
+    query: store.canonical_name,
+  })
+  return `https://www.google.com/maps/search/?${params.toString()}`
 }
 
 async function findStoreByPlaceId(env: Env, placeId: string): Promise<StoreShape | null> {
@@ -32,46 +56,214 @@ async function findStoreByPlaceId(env: Env, placeId: string): Promise<StoreShape
   return row ?? null
 }
 
-/** Read a store's shared menu (null when none). */
-export async function getMenu(env: Env, storeId: string): Promise<MenuShape | null> {
-  const row = await env.DB
-    .prepare('SELECT items, updated_at, updated_by FROM store_menu WHERE store_id = ?')
-    .bind(storeId)
-    .first<{ items: string; updated_at: number; updated_by: string | null }>()
-  if (!row) return null
-  let items: MenuShape['items']
+function parseMenuItems(raw: string | null | undefined): MenuItemRow[] {
+  if (!raw) return []
   try {
-    const parsed = JSON.parse(row.items) as unknown
-    items = Array.isArray(parsed)
-      ? parsed.filter(
-          (it): it is { name: string; qty: number; note?: string | null } =>
-            !!it && typeof (it as { name?: unknown }).name === 'string',
-        )
-      : []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter(
+        (it): it is MenuItemRow =>
+          !!it && typeof it === 'object' && typeof (it as { name?: unknown }).name === 'string' && Boolean((it as { name: string }).name.trim()),
+      )
+      .map((it) => ({
+        name: it.name.trim(),
+        qty: typeof it.qty === 'number' && it.qty >= 1 ? Math.floor(it.qty) : 1,
+        price: typeof it.price === 'number' && Number.isFinite(it.price) ? Math.floor(it.price) : null,
+        note: typeof it.note === 'string' && it.note.trim() ? it.note.trim() : null,
+      }))
   } catch {
-    items = []
+    return []
   }
-  return { items, updated_at: row.updated_at, updated_by: row.updated_by }
+}
+
+/**
+ * Read a store's shared menu (falls back to the most recent post's reference
+ * menu / menu_url for that store if store_menu is empty).
+ */
+export async function getMenu(env: Env, storeId: string): Promise<MenuShape | null> {
+  let row: { items: string; menu_url?: string | null; updated_at: number; updated_by: string | null } | null = null
+  try {
+    row = await env.DB
+      .prepare('SELECT items, menu_url, updated_at, updated_by FROM store_menu WHERE store_id = ?')
+      .bind(storeId)
+      .first<{ items: string; menu_url: string | null; updated_at: number; updated_by: string | null }>()
+  } catch {
+    row = await env.DB
+      .prepare('SELECT items, updated_at, updated_by FROM store_menu WHERE store_id = ?')
+      .bind(storeId)
+      .first<{ items: string; updated_at: number; updated_by: string | null }>()
+  }
+
+  let items = parseMenuItems(row?.items)
+  let menuUrl = row?.menu_url ?? null
+  let updatedAt = row?.updated_at ?? 0
+  const updatedBy = row?.updated_by ?? null
+
+  // Fallback to the latest post's reference menu / online menu URL for this store
+  if (items.length === 0 || !menuUrl) {
+    const recent = await env.DB
+      .prepare(
+        `SELECT pm.items AS post_items, pm.updated_at AS pm_updated_at, p.menu_url AS post_menu_url
+           FROM posts p
+           LEFT JOIN post_menu pm ON pm.post_id = p.id
+          WHERE p.store_id = ? AND p.hidden_at IS NULL
+            AND (pm.items IS NOT NULL OR p.menu_url IS NOT NULL)
+          ORDER BY p.created_at DESC
+          LIMIT 1`,
+      )
+      .bind(storeId)
+      .first<{ post_items: string | null; pm_updated_at: number | null; post_menu_url: string | null }>()
+      .catch(() => null)
+    if (recent) {
+      if (items.length === 0 && recent.post_items) {
+        items = parseMenuItems(recent.post_items)
+        if (!updatedAt && recent.pm_updated_at) updatedAt = recent.pm_updated_at
+      }
+      if (!menuUrl && recent.post_menu_url) {
+        menuUrl = recent.post_menu_url
+      }
+    }
+  }
+
+  if (items.length === 0 && !menuUrl) return null
+  return { items, menu_url: menuUrl, updated_at: updatedAt || Date.now(), updated_by: updatedBy }
 }
 
 /** Upsert a store's shared menu (any signed-in user may update). */
 export async function upsertMenu(
   env: Env,
   storeId: string,
-  items: MenuShape['items'],
+  items: MenuItemRow[],
   userId: string,
+  menuUrl?: string | null,
 ): Promise<void> {
   await env.DB
     .prepare(
-      `INSERT INTO store_menu (store_id, items, updated_at, updated_by)
-       VALUES (?, ?, ?, ?)
+      `INSERT INTO store_menu (store_id, items, menu_url, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (store_id) DO UPDATE SET
          items = excluded.items,
+         menu_url = COALESCE(excluded.menu_url, store_menu.menu_url),
          updated_at = excluded.updated_at,
          updated_by = excluded.updated_by`,
     )
-    .bind(storeId, JSON.stringify(items), Date.now(), userId)
+    .bind(storeId, JSON.stringify(items), menuUrl ?? null, Date.now(), userId)
     .run()
+}
+
+export type StoreSearchResult = {
+  id: string
+  canonical_name: string
+  maps_url: string
+  has_place_id: boolean
+  menu_url: string | null
+  menu_count: number
+  menu_items: MenuItemRow[]
+}
+
+/** Search our own D1 stores catalog (+ dynamically generated Maps URL & shared menu). */
+export async function searchStores(env: Env, rawQuery: string, limit = 8): Promise<StoreSearchResult[]> {
+  const q = rawQuery.trim().toLowerCase()
+  const rows = await env.DB
+    .prepare(
+      `SELECT s.id, s.canonical_name, s.aliases, s.place_id,
+              sm.items AS sm_items, sm.menu_url AS sm_menu_url,
+              (SELECT COUNT(*) FROM posts p WHERE p.store_id = s.id AND p.hidden_at IS NULL) AS post_count,
+              (SELECT MAX(p.created_at) FROM posts p WHERE p.store_id = s.id AND p.hidden_at IS NULL) AS last_used
+         FROM stores s
+         LEFT JOIN store_menu sm ON sm.store_id = s.id
+        ORDER BY last_used DESC NULLS LAST, post_count DESC, s.created_at DESC
+        LIMIT 200`,
+    )
+    .all<{
+      id: string
+      canonical_name: string
+      aliases: string | null
+      place_id: string | null
+      sm_items: string | null
+      sm_menu_url: string | null
+      post_count: number
+      last_used: number | null
+    }>()
+
+  const all = rows.results ?? []
+  const matched = q
+    ? all
+        .filter((s) => {
+          if (s.canonical_name.toLowerCase().includes(q)) return true
+          if (s.aliases) {
+            try {
+              const arr = JSON.parse(s.aliases) as unknown
+              if (Array.isArray(arr)) {
+                return arr.some((a) => typeof a === 'string' && a.toLowerCase().includes(q))
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+          return false
+        })
+        .sort((a, b) => {
+          // Exact / prefix matches float to the top
+          const aName = a.canonical_name.toLowerCase()
+          const bName = b.canonical_name.toLowerCase()
+          const aRank = aName === q ? 0 : aName.startsWith(q) ? 1 : 2
+          const bRank = bName === q ? 0 : bName.startsWith(q) ? 1 : 2
+          if (aRank !== bRank) return aRank - bRank
+          return (b.post_count ?? 0) - (a.post_count ?? 0)
+        })
+    : all
+
+  const top = matched.slice(0, limit)
+  const out: StoreSearchResult[] = []
+  for (const s of top) {
+    let items = parseMenuItems(s.sm_items)
+    let menuUrl = s.sm_menu_url ?? null
+    if (items.length === 0 || !menuUrl) {
+      const fb = await getMenu(env, s.id)
+      if (fb) {
+        if (items.length === 0) items = fb.items
+        if (!menuUrl) menuUrl = fb.menu_url ?? null
+      }
+    }
+    out.push({
+      id: s.id,
+      canonical_name: s.canonical_name,
+      maps_url: buildStoreMapsUrl(s),
+      has_place_id: Boolean(s.place_id),
+      menu_url: menuUrl,
+      menu_count: items.length,
+      menu_items: items.slice(0, 60),
+    })
+  }
+  return out
+}
+
+/** Resolve or create a store by typed name, enrich ID-Only if needed, and return link + menu. */
+export async function lookupOrCreateStore(
+  env: Env,
+  name: string,
+): Promise<{ store: StoreShape; maps_url: string; menu_url: string | null; menu: MenuShape | null }> {
+  const store = await resolveStore(env, name.trim())
+  if (needsEnrichment(store)) {
+    await enrichStore(env, store).catch(() => {})
+    const refreshed = await env.DB
+      .prepare('SELECT id, canonical_name, place_id, enriched_at FROM stores WHERE id = ?')
+      .bind(store.id)
+      .first<{ id: string; canonical_name: string; place_id: string | null; enriched_at: number | null }>()
+    if (refreshed) {
+      store.place_id = refreshed.place_id
+      store.enriched_at = refreshed.enriched_at
+    }
+  }
+  const menu = await getMenu(env, store.id)
+  return {
+    store,
+    maps_url: buildStoreMapsUrl(store),
+    menu_url: menu?.menu_url ?? null,
+    menu,
+  }
 }
 
 /**
@@ -82,7 +274,7 @@ export async function upsertMenu(
 export async function resolveStoreFromMapsUrl(
   env: Env,
   rawUrl: string,
-): Promise<{ store: StoreShape; menu: MenuShape | null } | null> {
+): Promise<{ store: StoreShape; maps_url: string; menu_url: string | null; menu: MenuShape | null } | null> {
   const info = await resolveMapsUrl(rawUrl)
   if (!info.placeId && !info.slug) return null
 
@@ -102,5 +294,10 @@ export async function resolveStoreFromMapsUrl(
     }
   }
   const menu = await getMenu(env, store.id)
-  return { store, menu }
+  return {
+    store,
+    maps_url: buildStoreMapsUrl(store),
+    menu_url: menu?.menu_url ?? null,
+    menu,
+  }
 }

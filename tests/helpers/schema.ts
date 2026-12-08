@@ -28,6 +28,8 @@ import sql0024 from '../../migrations/0024_post_menu.sql?raw'
 import sql0025 from '../../migrations/0025_menu_media_links.sql?raw'
 import sql0026 from '../../migrations/0026_telegram.sql?raw'
 import sql0027 from '../../migrations/0027_request_logs.sql?raw'
+import sql0028 from '../../migrations/0028_ux_pickup_and_store_menu_url.sql?raw'
+import sql0029 from '../../migrations/0029_contact_payment_sharing.sql?raw'
 
 /** Run each statement separately (fine for plain DDL/DML files). */
 export async function execSql(sql: string): Promise<void> {
@@ -99,4 +101,6 @@ export async function applyAppSchema(): Promise<void> {
   await execSql(sql0025) // R4 menu_url, post_menu_images (R2), user_prefs.onboarding_seen_at
   await execSql(sql0026) // R5 Telegram Mini App links, bind tokens, live order/post cards
   await execSql(sql0027) // R5.5 Structured traffic, error, Telegram, and client debug log capture
+  await execSql(sql0028) // v0.7.0-beta posts.pickup_at + store_menu.menu_url
+  await execSql(sql0029) // v0.7.0-beta encrypted user_contact_payment + order_info_shares
 }

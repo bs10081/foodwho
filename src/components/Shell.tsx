@@ -9,6 +9,7 @@ import { invalidateCache, mutateCache, prefetchOrders, useCachedQuery, useMe } f
 import { avatarInitial, avatarTone, formatRelative } from '../lib/time.ts'
 import { tgHapticSelection } from '../lib/telegram.ts'
 import { useTheme } from '../lib/theme.ts'
+import { useRealtime } from '../lib/use-realtime.ts'
 import { TelegramBridge } from './TelegramBridge.tsx'
 import {
   hydrateAutoTranslate,
@@ -27,6 +28,7 @@ import {
   IconHand,
   IconHelpCircle,
   IconLanguages,
+  IconMessage,
   IconMoon,
   IconPlus,
   IconReceipt,
@@ -57,6 +59,7 @@ const DESKTOP_NAV = [
   { to: '/', labelKey: 'nav.tab.explore', icon: IconCompass },
   { to: '/take', labelKey: 'nav.tab.take', icon: IconHand },
   { to: '/orders', labelKey: 'nav.tab.orders', icon: IconReceipt },
+  { to: '/chat', labelKey: 'nav.chat', icon: IconMessage },
   { to: '/requests', labelKey: 'nav.requests', icon: IconSend },
   { to: '/me', labelKey: 'nav.tab.me', icon: IconUser },
 ] as const
@@ -224,6 +227,7 @@ export function Shell({ children }: { children: ReactNode }) {
                       <IconShield size={17} />
                     </Link>
                   )}
+                  <ChatHeaderButton />
                   <NotificationsBell lang={i18n.language} />
                   <Link
                     to="/me"
@@ -514,9 +518,54 @@ type NotifRow = {
 const fetchNotifications = () =>
   api<{ notifications: NotifRow[]; unread: number }>('/api/notifications')
 
+const fetchChatUnread = () => api<{ totalUnread: number }>('/api/chat/inbox')
+
+function ChatHeaderButton() {
+  const { t } = useTranslation()
+  const { pathname } = useLocation()
+  const q = useCachedQuery('/api/chat/inbox', fetchChatUnread, {
+    ttlMs: 15_000,
+    pollMs: 45_000,
+  })
+  useRealtime((ev) => {
+    if (ev.scope === 'message' || ev.scope === 'order' || ev.reason === 'reconnect') {
+      void q.refresh()
+    }
+  })
+  const unread = q.data?.totalUnread ?? 0
+  const active = pathname === '/chat' || pathname.startsWith('/chat/')
+
+  return (
+    <Link
+      to="/chat"
+      onClick={() => tgHapticSelection()}
+      aria-label={t('nav.chat')}
+      title={t('nav.chat')}
+      className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition active:scale-95 sm:h-9 sm:w-9 ${
+        active
+          ? 'border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-500/50 dark:bg-orange-500/15 dark:text-orange-300'
+          : 'border-stone-200 bg-stone-50/80 text-stone-600 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-stone-700 dark:bg-stone-800/90 dark:text-stone-300 dark:hover:border-orange-500/50 dark:hover:text-orange-300'
+      }`}
+    >
+      <IconMessage size={16} />
+      {unread > 0 && (
+        <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-extrabold text-white ring-2 ring-white tabular-nums dark:ring-stone-900">
+          {unread > 9 ? '9+' : unread}
+        </span>
+      )}
+    </Link>
+  )
+}
+
 function formatNotifText(n: NotifRow, t: TFunction): string {
   try {
     const p = n.payload ? (JSON.parse(n.payload) as Record<string, unknown>) : null
+    if (n.kind === 'help_offer' && p?.actorName) {
+      return t('notify.help_offer_detail', {
+        actor: String(p.actorName),
+        preview: String(p.preview ?? ''),
+      })
+    }
     if (n.kind === 'post_comment' && p?.actorName) {
       return t('notify.post_comment_detail', {
         actor: String(p.actorName),
@@ -618,7 +667,7 @@ function NotificationsBell({ lang }: { lang: string }) {
     const notifQ = `&n=${encodeURIComponent(n.id)}`
 
     if (n.kind === 'chat_message') {
-      return orderId ? `/orders?chat=${encodeURIComponent(orderId)}${notifQ}` : '/orders'
+      return orderId ? `/chat/${encodeURIComponent(orderId)}` : '/chat'
     }
     if (n.kind === 'order_update' || n.kind === 'new_review') {
       return orderId ? `/orders?order=${encodeURIComponent(orderId)}${notifQ}` : '/orders'
@@ -644,7 +693,7 @@ function NotificationsBell({ lang }: { lang: string }) {
       if (n.kind === 'post_comment' || n.kind === 'comment_reply') {
         return `/p/${postId}?focus=comments${notifQ}`
       }
-      if (n.kind === 'join_notify') {
+      if (n.kind === 'join_notify' || n.kind === 'help_offer') {
         return `/p/${postId}?focus=activity${notifQ}`
       }
       return `/p/${postId}`

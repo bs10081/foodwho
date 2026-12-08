@@ -52,6 +52,7 @@ export function PostEditPanel({
 
   const [body, setBody] = useState(post.body)
   const [cutoffAt, setCutoffAt] = useState(() => toLocalInput(post.cutoff_at))
+  const [pickupAt, setPickupAt] = useState(() => toLocalInput(post.pickup_at))
   const [meetAt, setMeetAt] = useState(() => toLocalInput(post.meet_at))
   const [area, setArea] = useState(post.area ?? '')
   const [capacity, setCapacity] = useState(post.capacity != null ? String(post.capacity) : '')
@@ -166,6 +167,7 @@ export function PostEditPanel({
         body: body.trim(),
         area: area.trim() || null,
         meetAt: meetAt ? new Date(meetAt).getTime() : null,
+        pickupAt: pickupAt ? new Date(pickupAt).getTime() : null,
         items: myItems.map((it) => ({ name: it.name.trim(), qty: it.qty, note: it.note ?? null })),
         menuItems: menuItems.map((m) => ({
           name: m.name.trim(),
@@ -252,6 +254,15 @@ export function PostEditPanel({
             />
           </label>
         )}
+        <label className="block min-w-0">
+          <span className="text-xs font-bold text-stone-700">{t('compose.pickupAtLabel')}</span>
+          <input
+            type="datetime-local"
+            value={pickupAt}
+            onChange={(e) => setPickupAt(e.target.value)}
+            className="mt-1 block w-full min-w-0 max-w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+          />
+        </label>
         <label className="block min-w-0">
           <span className="text-xs font-bold text-stone-700">{t('compose.meetLabel')}</span>
           <input

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.6.0-beta'
+export const APP_VERSION = '0.7.0-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,70 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.7.0-beta',
+    stage: 'Beta',
+    date: '2026-12-08',
+    title: '獨立聊天室、收款與聯絡方式安全分享、線上人數與店家自動菜單',
+    summary: '根據同學實際使用回饋全面進化：找對話更輕鬆、轉帳聯絡更安心、開團選店與取單時間更直覺。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '獨立聊天室（頂部未讀紅點直達）',
+            detail:
+              '不用再到處翻訂單找對話！點選頂部聊天氣泡（或桌機左側欄「聊天室」）就能一次檢視全部進行中與歷史訂單對話，支援 AI 情境快捷回覆、自動翻譯與未讀提醒。',
+          },
+          {
+            title: '自訂銀行收款帳號與聯絡方式（預設關閉、同意才分享）',
+            detail:
+              '在「我的」或「設定」加密存好常用銀行代碼、帳號、手機、LINE 或 IG；需要時再於單筆訂單或聊天室手動開啟分享（也可隨時收回），訂單結清 24 小時後自動隱藏以保護隱私。',
+          },
+          {
+            title: '輸入店家自動帶出地圖連結與可點選餐點清單',
+            detail:
+              '發布時直接輸入店名就能搜尋已建立的店家，點選後自動帶出 Google 地圖連結與共享餐點清單，點一下就能加入自己的品項或讓團員直接點餐。',
+          },
+          {
+            title: '新增「預計取單時間」設定',
+            detail:
+              '開團與求代買皆可設定預計取單／取餐時間（支援快速預設與貼文自動辨識），貼文卡、訂單與 Telegram 卡片都會清楚標示。',
+          },
+          {
+            title: '即時線上人數顯示',
+            detail:
+              '首頁上方新增即時線上人數徽章，一眼就知道現在有多少同學正線上逛團，同一帳號開多分頁不會重複計算。',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: '「有人可以幫忙」提醒大幅強化',
+            detail:
+              '有人點「我可以幫忙」時會立刻送出站內通知、推播與 Telegram 提醒，並在貼文頁最上方顯示醒目的挑選橫幅，點一下就能選定代買人。',
+          },
+          {
+            title: '重設計同團批次進度面板',
+            detail:
+              '依真實購買流程重新排列為「① 開始購買 → ② 送達取貨點 → ③ 全部結清」，把「只發進度通知（不改狀態）」清楚分開並加入快速預計到達時間按鈕。',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: '修正「願意幫忙的人」清單誤顯示原 PO',
+            detail:
+              '求代買認領後，「願意幫忙的人」不再誤列原 PO，並會替已選定的代買人加上標記。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.6.0-beta',
     stage: 'Beta',
@@ -244,6 +308,70 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.7.0-beta',
+    stage: 'Beta',
+    date: '2026-12-08',
+    title: 'Standalone Chat Room, Opt-In Payout/Contact Sharing, Live Online Count & Store Autocomplete',
+    summary: 'Built directly from campus feedback: cleaner order messaging, encrypted opt-in bank/contact sharing, instant store menus, and pickup times.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Dedicated standalone Chat inbox & room',
+            detail:
+              'Tap the chat bubble in the top header (or desktop sidebar) to manage all active and past order chats in one clean view, complete with unread badges, AI smart replies, and auto-translation.',
+          },
+          {
+            title: 'Encrypted payout account & contact sharing (default OFF)',
+            detail:
+              'Save your bank account, phone, LINE, or Instagram once in Profile/Settings (encrypted at rest). Share per order only when you opt in, revoke anytime, and auto-hide 24 hours after settling.',
+          },
+          {
+            title: 'Store autocomplete with auto Google Maps link & clickable menu',
+            detail:
+              'Type a store name while posting to instantly pick known shops with their Google Maps link, online menu URL, and clickable shared menu items.',
+          },
+          {
+            title: 'Estimated pickup time option',
+            detail:
+              'Set an expected pickup/handover time with quick presets or natural-language auto-fill, displayed clearly across feed cards, post pages, orders, and Telegram live cards.',
+          },
+          {
+            title: 'Live online count',
+            detail:
+              'See how many classmates are browsing Foodwho right now right from the home feed (deduplicated across multiple tabs).',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'Unmistakable "Someone can help" alerts & picker banner',
+            detail:
+              'Offering to help on a request now triggers in-app, Web Push, and Telegram notifications, plus a prominent top banner on the post page to pick a helper in one tap.',
+          },
+          {
+            title: 'Clearer group batch progress bar',
+            detail:
+              'Reordered steps chronologically (1. Start buying → 2. At pickup → 3. Settle all), separated "Send update only", toned down the collapse button, and added quick ETA presets.',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: 'Removed OP from the "Helpers" list on requests',
+            detail:
+              'Claimed requests now display only actual helpers in the Helpers section, with a clear Selected badge on the chosen runner.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.6.0-beta',
     stage: 'Beta',

@@ -24,6 +24,7 @@ import {
   loadOrderWithPost,
 } from '../orders/transitions.ts'
 import { broadcastRealtime } from '../durable-objects/realtime-hub.ts'
+import { getOrderShareInfo } from '../crypto/contact-payment.ts'
 import { syncTelegramOrderCards } from '../telegram/sync.ts'
 
 /**
@@ -154,7 +155,7 @@ orders.get('/mine', async (c) => {
                      WHEN pr.kind = 'ask_buy' THEN o.buyer_id
                      ELSE o.runner_id END AS author_id,
                 COALESCE(p.kind, CASE WHEN pr.kind = 'ask_buy' THEN 'request' ELSE 'offer' END) AS post_kind,
-                COALESCE(p.status, 'open') AS post_status, p.cutoff_at,
+                COALESCE(p.status, 'open') AS post_status, p.cutoff_at, p.pickup_at,
                 COALESCE(p.body, pr.body) AS post_body, s.canonical_name AS store_name,
                 COALESCE(au.name, sender.name) AS author_name, ru.name AS runner_name, bu.name AS buyer_name,
                 pp.name AS pickup_point_name
@@ -319,6 +320,7 @@ orders.get('/mine', async (c) => {
           body: String(r.post_body ?? '').slice(0, 60),
           status: effectiveStatus(r as never, now),
           cutoff_at: r.cutoff_at != null ? Number(r.cutoff_at) : null,
+          pickup_at: r.pickup_at != null ? Number(r.pickup_at) : null,
           is_author: String(r.author_id) === user.id,
           store_name: r.store_name ?? null,
           author_name: r.author_name,
@@ -799,5 +801,74 @@ orders.patch('/:id', async (c) => {
       updated_at: now,
     }),
   })
+})
+
+const orderSharePatchSchema = z.object({
+  sharePayment: z.boolean().nullable().optional(),
+  shareContact: z.boolean().nullable().optional(),
+})
+
+/** v0.7: Fetch own sharing state + counterparty's explicitly shared payment/contact info. */
+orders.get('/:id/share-info', async (c) => {
+  const user = c.get('user')
+  const orderId = c.req.param('id') ?? ''
+  const info = await getOrderShareInfo(c.env, orderId, user.id)
+  if (!info) return c.json({ error: 'not_found' }, 404)
+  return c.json(info)
+})
+
+/** v0.7: Toggle per-order payment/contact sharing (grant or revoke anytime). */
+orders.put('/:id/share-info', async (c) => {
+  const user = c.get('user')
+  const orderId = c.req.param('id') ?? ''
+  const parsed = orderSharePatchSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+
+  const order = await c.env.DB.prepare('SELECT id, buyer_id, runner_id, status FROM orders WHERE id = ?')
+    .bind(orderId)
+    .first<{ id: string; buyer_id: string; runner_id: string; status: string }>()
+  if (!order) return c.json({ error: 'not_found' }, 404)
+  if (order.buyer_id !== user.id && order.runner_id !== user.id) {
+    return c.json({ error: 'not_participant' }, 403)
+  }
+
+  const existing = await c.env.DB.prepare(
+    'SELECT share_payment, share_contact FROM order_info_shares WHERE order_id = ? AND user_id = ?',
+  )
+    .bind(orderId, user.id)
+    .first<{ share_payment: number | null; share_contact: number | null }>()
+    .catch(() => null)
+
+  const nextPay =
+    parsed.data.sharePayment === undefined
+      ? (existing?.share_payment ?? null)
+      : parsed.data.sharePayment === null
+        ? null
+        : parsed.data.sharePayment
+          ? 1
+          : 0
+  const nextContact =
+    parsed.data.shareContact === undefined
+      ? (existing?.share_contact ?? null)
+      : parsed.data.shareContact === null
+        ? null
+        : parsed.data.shareContact
+          ? 1
+          : 0
+
+  await c.env.DB.prepare(
+    `INSERT INTO order_info_shares (order_id, user_id, share_payment, share_contact, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (order_id, user_id) DO UPDATE SET
+       share_payment = excluded.share_payment,
+       share_contact = excluded.share_contact,
+       updated_at = excluded.updated_at`,
+  )
+    .bind(orderId, user.id, nextPay, nextContact, Date.now())
+    .run()
+
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'order', id: orderId, reason: 'share_info' })
+  const info = await getOrderShareInfo(c.env, orderId, user.id)
+  return c.json({ ok: true, ...(info ?? {}) })
 })
 
