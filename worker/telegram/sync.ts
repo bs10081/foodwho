@@ -13,8 +13,15 @@
  */
 
 import { nextActionsFor, type OrderStatus } from '../orders/core.ts'
+import {
+  getOrderSmartReplies,
+  loadOrderSmartReplyContext,
+  storeTelegramReplyContext,
+  storeTelegramSmartReplyToken,
+} from '../ai/smart-reply.ts'
 import { telegramDirectLink, telegramWebAppUrl } from './auth.ts'
 import {
+  tgEditMessageReplyMarkup,
   tgEditMessageText,
   tgEditMessageWidgetData,
   tgSendMessage,
@@ -29,6 +36,7 @@ import {
   type OrderCardInput,
   type OrderCardViewMode,
   type PublicPostCardData,
+  type SmartReplyButtonSet,
 } from './cards.ts'
 import {
   encodeOrderWidgetState,
@@ -251,6 +259,22 @@ export async function upsertOrderTelegramMessage(
     })
   }
 
+  const loadCardSmartReplies = async (): Promise<SmartReplyButtonSet | null> => {
+    if (opts?.viewMode !== 'quick_reply') return null
+    try {
+      const ctx = await loadOrderSmartReplyContext(env.DB, orderId, userId, cardInput.lang)
+      if (!ctx) return null
+      const res = await getOrderSmartReplies(env, { ...ctx, timeoutMs: 4500 })
+      const token = await storeTelegramSmartReplyToken(env, {
+        orderId,
+        replies: res.replies,
+      })
+      return { token, replies: res.replies, source: res.source }
+    } catch {
+      return null
+    }
+  }
+
   // 1) Existing message -> edit in-place without spamming new chat bubbles
   if (existing) {
     if (existing.render_mode === 'widget') {
@@ -265,6 +289,11 @@ export async function upsertOrderTelegramMessage(
         )
           .bind(order.status, Date.now(), existing.id)
           .run()
+        await storeTelegramReplyContext(env, existing.chat_id, existing.message_id, {
+          orderId,
+          counterpartyName: cardInput.counterpartyName,
+          storeOrTitle: cardInput.storeOrTitle,
+        })
         return true
       }
       if (editRes.botBlocked) {
@@ -273,7 +302,8 @@ export async function upsertOrderTelegramMessage(
       }
       if (!editRes.messageNotFound && !editRes.widgetNotAllowed) return false
     } else {
-      const card = renderOrderCard(env, cardInput, opts?.viewMode ?? 'default')
+      const smartReplies = await loadCardSmartReplies()
+      const card = renderOrderCard(env, cardInput, opts?.viewMode ?? 'default', smartReplies)
       const editRes = await tgEditMessageText(env, {
         chat_id: existing.chat_id,
         message_id: existing.message_id,
@@ -286,6 +316,11 @@ export async function upsertOrderTelegramMessage(
         )
           .bind(order.status, Date.now(), existing.id)
           .run()
+        await storeTelegramReplyContext(env, existing.chat_id, existing.message_id, {
+          orderId,
+          counterpartyName: cardInput.counterpartyName,
+          storeOrTitle: cardInput.storeOrTitle,
+        })
         return true
       }
       if (editRes.botBlocked) {
@@ -330,7 +365,8 @@ export async function upsertOrderTelegramMessage(
   }
 
   if (sentMessageId == null) {
-    const card = renderOrderCard(env, cardInput, opts?.viewMode ?? 'default')
+    const smartReplies = await loadCardSmartReplies()
+    const card = renderOrderCard(env, cardInput, opts?.viewMode ?? 'default', smartReplies)
     const cRes = await tgSendMessage(env, {
       chat_id: link.chat_id,
       text: card.text,
@@ -381,6 +417,12 @@ export async function upsertOrderTelegramMessage(
     )
     .run()
 
+  await storeTelegramReplyContext(env, link.chat_id, sentMessageId, {
+    orderId,
+    counterpartyName: cardInput.counterpartyName,
+    storeOrTitle: cardInput.storeOrTitle,
+  })
+
   return true
 }
 
@@ -428,20 +470,71 @@ export async function notifyTelegramChatMessage(
       .first<{ chat_id: string | null; notify_enabled: number; lang: string | null; title: string }>()
     if (!row?.chat_id || !row.notify_enabled) return
 
-    const card = renderChatAlertCard(env, {
+    const storeOrTitle = row.title.replace(/\s+/g, ' ').trim().slice(0, 24)
+    const lang = row.lang || 'zh-TW'
+
+    // Phase 1 (0ms instant delivery): send message immediately with direct-reply + open-chat actions
+    const initialCard = renderChatAlertCard(env, {
       orderId: input.orderId,
       senderName: input.senderName,
       preview: input.body,
-      storeOrTitle: row.title.replace(/\s+/g, ' ').trim().slice(0, 24),
-      lang: row.lang || 'zh-TW',
+      storeOrTitle,
+      lang,
     })
     const res = await tgSendMessage(env, {
       chat_id: row.chat_id,
-      text: card.text,
-      reply_markup: card.reply_markup,
+      text: initialCard.text,
+      reply_markup: initialCard.reply_markup,
     })
-    if (!res.ok && res.botBlocked) {
-      await disableNotificationsIfBlocked(env.DB, input.recipientId)
+    if (!res.ok) {
+      if (res.botBlocked) await disableNotificationsIfBlocked(env.DB, input.recipientId)
+      return
+    }
+
+    const msgId = res.result.message_id
+    // Record KV mapping so user can swipe-reply natively in Telegram to message counterparty directly
+    await storeTelegramReplyContext(env, row.chat_id, msgId, {
+      orderId: input.orderId,
+      counterpartyName: input.senderName,
+      storeOrTitle,
+    })
+
+    // Phase 2 (progressive enhancement): ask Local AI for 2-3 context-aware quick replies,
+    // cache them for both Telegram & Mini App chat, and patch buttons onto the message in place!
+    try {
+      const replyCtx = await loadOrderSmartReplyContext(
+        env.DB,
+        input.orderId,
+        input.recipientId,
+        lang,
+      )
+      if (replyCtx) {
+        const smart = await getOrderSmartReplies(env, { ...replyCtx, timeoutMs: 7000 })
+        if (smart.replies.length > 0) {
+          const token = await storeTelegramSmartReplyToken(env, {
+            orderId: input.orderId,
+            replies: smart.replies,
+            senderName: input.senderName,
+            storeOrTitle,
+            preview: input.body.slice(0, 180),
+          })
+          const enriched = renderChatAlertCard(env, {
+            orderId: input.orderId,
+            senderName: input.senderName,
+            preview: input.body,
+            storeOrTitle,
+            lang,
+            smartReplies: { token, replies: smart.replies, source: smart.source },
+          })
+          await tgEditMessageReplyMarkup(env, {
+            chat_id: row.chat_id,
+            message_id: msgId,
+            reply_markup: enriched.reply_markup,
+          })
+        }
+      }
+    } catch (err) {
+      console.warn('[telegram:smart-reply-enrich]', input.orderId, String(err).slice(0, 120))
     }
   } catch (err) {
     console.error('[telegram:chat-notify]', input.orderId, String(err))

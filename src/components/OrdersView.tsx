@@ -9,6 +9,7 @@ import { useRealtime } from '../lib/use-realtime.ts'
 import { avatarInitial, avatarTone, formatClock, formatRelative } from '../lib/time.ts'
 import { InlineTranslate } from './InlineTranslate.tsx'
 import { OrderExtras } from './OrderExtras.tsx'
+import { CutoffControlBar } from './CutoffControlBar.tsx'
 import { ReputationModal } from './ReputationCard.tsx'
 import { TranslateText } from './TranslateText.tsx'
 import {
@@ -1258,7 +1259,8 @@ export function OrdersView({ empty }: { empty: string }) {
       }
     : null
 
-  // Group active runner orders by post_id to offer 1-click batch updates when >= 2 buyers joined.
+  // Group active runner orders by post_id to offer 1-click batch updates when >= 2 buyers joined,
+  // and collect hosted group runs so hosts can extend cutoff or close early straight from /orders.
   const runnerOrders = data?.runner
   const runnerGroups = useMemo(() => {
     if (role !== 'runner' || !runnerOrders) return []
@@ -1277,6 +1279,34 @@ export function OrdersView({ empty }: { empty: string }) {
       }
     }
     return [...map.values()].filter((g) => g.count >= 2)
+  }, [role, runnerOrders])
+
+  const runnerHostedCutoffs = useMemo(() => {
+    if (role !== 'runner' || !runnerOrders) return []
+    const map = new Map<
+      string,
+      { postId: string; label: string; status: string; cutoffAt: number | null }
+    >()
+    for (const r of runnerOrders) {
+      if (
+        !r.post.id ||
+        !r.post.is_author ||
+        !ACTIVE_SET.has(r.order.status) ||
+        r.post.status === 'cancelled' ||
+        r.post.status === 'claimed'
+      ) {
+        continue
+      }
+      if (!map.has(r.post.id)) {
+        map.set(r.post.id, {
+          postId: r.post.id,
+          label: r.post.store_name || r.post.body || r.post.id,
+          status: r.post.status,
+          cutoffAt: r.post.cutoff_at ?? null,
+        })
+      }
+    }
+    return [...map.values()]
   }, [role, runnerOrders])
 
   return (
@@ -1315,6 +1345,22 @@ export function OrdersView({ empty }: { empty: string }) {
           </button>
         ))}
       </div>
+
+      {runnerHostedCutoffs.length > 0 && (
+        <div className="space-y-2">
+          {runnerHostedCutoffs.map((h) => (
+            <CutoffControlBar
+              key={h.postId}
+              postId={h.postId}
+              label={h.label}
+              status={h.status}
+              cutoffAt={h.cutoffAt}
+              compact
+              onUpdated={q.refresh}
+            />
+          ))}
+        </div>
+      )}
 
       {runnerGroups.length > 0 && (
         <div className="space-y-2">

@@ -182,13 +182,32 @@ export async function processNotification(
           body,
           url: notifUrl,
         })
-        // Telegram acceleration for post-level events (order_update uses live in-place Order Cards)
+        // Telegram acceleration for post-level events.
+        // Skip order_update (uses live Order Cards) and also skip join_notify/claim_notify
+        // if a live Order Card was already pushed to this user for the same post so the
+        // Bot chat never receives two duplicate bubbles for the same join.
         if (event.kind !== 'order_update') {
-          await sendTelegramSimpleNotice(env, r.userId, {
-            title: subject,
-            body,
-            path: notifUrl,
-          })
+          let skipBecauseOrderCardExists = false
+          if (event.kind === 'join_notify') {
+            const existingCard = await env.DB.prepare(
+              `SELECT 1 AS ok
+                 FROM telegram_order_messages m
+                 JOIN orders o ON o.id = m.order_id
+                WHERE m.user_id = ? AND o.post_id = ? AND m.updated_at >= ?
+                LIMIT 1`,
+            )
+              .bind(r.userId, post.id, Date.now() - 5 * 60_000)
+              .first<{ ok: number }>()
+              .catch(() => null)
+            skipBecauseOrderCardExists = Boolean(existingCard)
+          }
+          if (!skipBecauseOrderCardExists) {
+            await sendTelegramSimpleNotice(env, r.userId, {
+              title: subject,
+              body,
+              path: notifUrl,
+            })
+          }
         }
       } catch {
         /* best-effort: push is an acceleration layer, never critical */

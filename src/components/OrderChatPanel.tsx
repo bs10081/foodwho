@@ -16,7 +16,7 @@ import {
   type TranslateApiResponse,
 } from '../lib/translate.ts'
 import { TranslateText } from './TranslateText.tsx'
-import { IconLanguages, IconMessage, IconSend } from './Icons.tsx'
+import { IconLanguages, IconMessage, IconSend, IconSparkles } from './Icons.tsx'
 
 type ChatMessage = {
   id: string
@@ -60,6 +60,11 @@ export function OrderChatPanel({
 
   const [chatInput, setChatInput] = useState('')
   const [chatBusy, setChatBusy] = useState(false)
+  const [suggestions, setSuggestions] = useState<{
+    replies: string[]
+    source: 'ai' | 'preset'
+    forKey: string
+  } | null>(null)
   const listEndRef = useRef<HTMLDivElement>(null)
   const onReadRef = useRef(onRead)
   useEffect(() => {
@@ -90,6 +95,40 @@ export function OrderChatPanel({
 
   const messages = chatQuery.data?.messages ?? EMPTY_MESSAGES
   const chatReadOnly = chatQuery.data?.readOnly ?? false
+  const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null
+  const suggestKey =
+    chatQuery.status === 'ready' && !chatReadOnly
+      ? lastMsg && !lastMsg.id.startsWith('optimistic-')
+        ? `${lastMsg.id}:${lastMsg.sender_id}:${targetLang}`
+        : !lastMsg
+          ? `empty:${targetLang}`
+          : null
+      : null
+
+  useEffect(() => {
+    if (!suggestKey) return
+    let active = true
+    void api<{ replies: string[]; source: 'ai' | 'preset' }>(
+      `/api/chat/orders/${orderId}/suggestions?lang=${encodeURIComponent(targetLang)}`,
+    )
+      .then((res) => {
+        if (!active) return
+        setSuggestions({
+          replies: Array.isArray(res.replies) ? res.replies : [],
+          source: res.source === 'ai' ? 'ai' : 'preset',
+          forKey: suggestKey,
+        })
+      })
+      .catch(() => {
+        /* best-effort suggestions */
+      })
+    return () => {
+      active = false
+    }
+  }, [orderId, suggestKey, targetLang])
+
+  const visibleSuggestions =
+    !chatReadOnly && suggestions && suggestions.forKey === suggestKey ? suggestions : null
 
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -135,11 +174,11 @@ export function OrderChatPanel({
     }
   }, [autoTranslate, messages, orderId, targetLang])
 
-  async function sendChat() {
-    const body = chatInput.trim()
+  async function sendChat(overrideText?: string) {
+    const body = (overrideText ?? chatInput).trim()
     if (!body || chatBusy) return
-    const tempId = `optimistic-${Date.now()}`
-    setChatInput('')
+    const tempId = `optimistic-${crypto.randomUUID()}`
+    if (overrideText === undefined) setChatInput('')
     setChatBusy(true)
     tgHapticImpact('light')
     const rollback = mutateCache<ChatPayload>(chatKey, (prev) => ({
@@ -151,7 +190,7 @@ export function OrderChatPanel({
           sender_id: currentUserId,
           sender_name: '',
           body,
-          created_at: Date.now(),
+          created_at: 0,
         },
       ],
     }))
@@ -160,7 +199,7 @@ export function OrderChatPanel({
       void chatQuery.refresh()
     } catch {
       rollback()
-      setChatInput(body)
+      if (overrideText === undefined) setChatInput(body)
     } finally {
       setChatBusy(false)
     }
@@ -244,30 +283,63 @@ export function OrderChatPanel({
       {chatReadOnly ? (
         <p className="mt-2 text-center text-[11px] text-stone-400">{t('orders.chatReadOnly')}</p>
       ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            void sendChat()
-          }}
-          className="mt-2 flex gap-1.5"
-        >
-          <input
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            maxLength={1000}
-            placeholder={t('orders.chatPlaceholder')}
-            className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={chatBusy || !chatInput.trim()}
-            aria-label={t('orders.chatSend')}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
+        <div className="mt-2 space-y-1.5">
+          {visibleSuggestions && visibleSuggestions.replies.length > 0 && (
+            <div
+              className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              aria-label={
+                visibleSuggestions.source === 'ai'
+                  ? t('orders.smartRepliesAi')
+                  : t('orders.smartRepliesPreset')
+              }
+            >
+              {visibleSuggestions.source === 'ai' && (
+                <span
+                  title={t('orders.smartRepliesAi')}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-orange-100/80 px-1.5 py-0.5 text-[10px] font-bold text-orange-700"
+                >
+                  <IconSparkles size={10} />
+                  AI
+                </span>
+              )}
+              {visibleSuggestions.replies.map((phrase) => (
+                <button
+                  key={phrase}
+                  type="button"
+                  disabled={chatBusy}
+                  onClick={() => void sendChat(phrase)}
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-full border border-sky-200/90 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-700 shadow-2xs transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 active:scale-[0.97] disabled:opacity-50"
+                >
+                  {phrase}
+                </button>
+              ))}
+            </div>
+          )}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void sendChat()
+            }}
+            className="flex gap-1.5"
           >
-            <IconSend size={12} />
-            {t('orders.chatSend')}
-          </button>
-        </form>
+            <input
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              maxLength={1000}
+              placeholder={t('orders.chatPlaceholder')}
+              className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={chatBusy || !chatInput.trim()}
+              aria-label={t('orders.chatSend')}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
+            >
+              <IconSend size={12} />
+              {t('orders.chatSend')}
+            </button>
+          </form>
+        </div>
       )}
     </div>
   )

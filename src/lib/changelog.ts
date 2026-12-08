@@ -1,0 +1,490 @@
+import { useEffect, useState } from 'react'
+
+/**
+ * Current Foodwho release metadata.
+ * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
+ */
+export const APP_VERSION = '0.6.0-beta'
+export const APP_VERSION_LABEL = `v${APP_VERSION}`
+export const APP_STAGE = 'Beta'
+
+const STORAGE_KEY = 'fw:changelog:seen'
+const SEEN_EVENT = 'foodwho:changelog-seen'
+
+export type ChangelogSectionKind = 'new' | 'improved' | 'fix'
+
+export type ChangelogItem = {
+  title: string
+  detail: string
+}
+
+export type ChangelogSection = {
+  kind: ChangelogSectionKind
+  items: ChangelogItem[]
+}
+
+export type ChangelogRelease = {
+  version: string
+  stage: 'Beta'
+  date: string
+  title: string
+  summary: string
+  sections: ChangelogSection[]
+}
+
+const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.6.0-beta',
+    stage: 'Beta',
+    date: '2026-12-08',
+    title: '彈性延長或提早截止、智慧快捷回覆與站內更新紀錄',
+    summary: '開團時間更好掌控，聊天回覆更懂情境，並加入 Beta 版本顯示與更新紀錄頁面。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '自由延長截止時間、提早截止與延長重開',
+            detail:
+              '團主與發起人現在可在貼文卡片、貼文頁或「我的訂單」中，快速延長截止時間 +15 分鐘、+30 分鐘、+1 小時或自訂時間，收齊了也能隨時「提早截止」。就算剛錯過截止時間，點一下延長就能馬上重新開放接單！',
+          },
+          {
+            title: '站內 Beta 版本與更新紀錄',
+            detail:
+              '在系統裡直接就能檢視 Foodwho 目前的 Beta 版本號碼與歷次更新重點，每次推出新功能不再需要到處問。',
+          },
+          {
+            title: 'AI 懂對話的智慧快捷回覆',
+            detail:
+              '不管在 Telegram 通知或站內訂單對話窗，系統都會依照剛剛的對話內容、訂單進度，以及你是跑腿者還是買家，自動推薦 2～3 句最貼近當下的短回覆，點一下就能秒回。',
+          },
+          {
+            title: '在 Telegram 直接滑動回覆就能聊天',
+            detail:
+              '收到訂單訊息通知時，不用特地打開 Mini App——直接在 Telegram 滑動回覆該則訊息（或點「直接打字回覆」），訊息立刻送到訂單對話窗。',
+          },
+          {
+            title: '順路團與求代買皆可設定跑腿費（預設 0 元）',
+            detail:
+              '現在不論開順路團或發求代買都能自由設定跑腿費（預設 NT$0，附 $0／$15／$30 快速鍵），發文後開放期間也能隨時修改。',
+          },
+          {
+            title: 'Telegram 群組指令上線（免管理員權限）',
+            detail:
+              '把 @foodwho_bot 拉進群組即可使用 /feed@foodwho_bot 看開放中的團、/orders@foodwho_bot 私訊自己的訂單卡片，以及 /help@foodwho_bot 檢視群組教學。',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: '清理重複的跟團通知',
+            detail: '有人跟團時若已送上即時互動卡片，就不再多跳一則重複的純文字通知。',
+          },
+          {
+            title: '改善 Telegram Mini App 登入流程',
+            detail: '登入或綁定帳號後會立刻切換為已登入狀態，不用再手動重新整理，也修復偶發的驗證失敗。',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.5.0-beta',
+    stage: 'Beta',
+    date: '2026-12-07',
+    title: 'Telegram Mini App、深色模式與全面提速',
+    summary: '不用離開 Telegram 就能完成開團、接單與追蹤，全站支援護眼深色模式並大幅提升操作流暢度。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Foodwho Telegram Mini App 登場',
+            detail:
+              '在 @foodwho_bot 點左下角「開啟 Foodwho」即可先匿名逛團；準備點餐或開團時，可輸入 6 位數驗證碼綁定既有 Email 帳號，或直接用 Telegram 快速開始。',
+          },
+          {
+            title: 'Telegram 單一互動訂單卡片',
+            detail:
+              '訂單進度更新時會直接在私訊原地更新同一張卡片，點按鈕即可推進「開始購買 → 填寫實價 → 抵達取貨點 → 取餐結清」。',
+          },
+          {
+            title: '在任何群組貼出即時團購卡片（雙模式任選）',
+            detail:
+              '在群組輸入 @foodwho_bot 或從貼文點分享，即可貼出即時更新人數的團購卡片；求代買還可自由選擇「快速搶單」或「進 App 確認後再接單」。',
+          },
+          {
+            title: '全站暖炭黑深色模式與新品牌標誌',
+            detail:
+              '支援淺色／深色／依系統設定，在 Telegram 內自動同步深淺主題，並換上重新設計的 Foodwho 標誌與介面圖示。',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: '切換頁面與操作全面提速',
+            detail: '切換分類不再閃白畫面，點進貼文、推進狀態與傳送訊息即時反應，滑起來更順手。',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.4.0-beta',
+    stage: 'Beta',
+    date: '2026-12-06',
+    title: '校園版升級：菜單拍照、雙語翻譯、公開留言與訂單聊天室',
+    summary: '專為校園情境打造的全套互動體驗，看菜單、跨語言溝通、追蹤與評價一次到位。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '拍菜單自動辨識 ＋ 保留清晰原圖',
+            detail:
+              '上傳菜單照片就能自動整理出品項與價格，同時保留可放大檢視的原圖，也支援附上店家線上菜單連結。',
+          },
+          {
+            title: '發文後隨時編輯內容與菜單',
+            detail: '貼文開放期間，發起人可隨時補菜單、調整名額或修改說明。',
+          },
+          {
+            title: '全站中英自動翻譯',
+            detail:
+              '貼文、餐點品項、留言與訂單對話皆可即時中英互譯，可在設定開啟自動翻譯或單則點按鈕翻譯。',
+          },
+          {
+            title: '公開留言、訂單專屬聊天室與雙向評價',
+            detail:
+              '跟團前可公開留言發問或點表情互動；成單後提供買家與跑腿者兩人專屬聊天室，結清後可互相給星等評價累積校園信譽。',
+          },
+          {
+            title: '暨大學生身分雙軌認證與學院標籤',
+            detail:
+              '支援學校信箱 6 位數驗證碼與回信認證，並以暨大各學院作為社群標籤，找同棟大樓的順路團更快。',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.3.0-beta',
+    stage: 'Beta',
+    date: '2026-11-01',
+    title: '隱私保護升級與友善社群守則',
+    summary: '強化買賣雙方保障與個人資料隱私，打造更安心的校園代買互助環境。',
+    sections: [
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: '更合理的取消與婉拒規則',
+            detail: '明確區分開團者、買家與跑腿者的取消時機，減少買好餐後臨時跑單的困擾。',
+          },
+          {
+            title: '進階隱私保護與檢舉／封鎖機制',
+            detail: '未登入訪客不會看到私人取貨點與詳細品項，訂單結束後自動隱藏取貨細節，並提供檢舉與封鎖工具。',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.2.0-beta',
+    stage: 'Beta',
+    date: '2026-10-28',
+    title: '完整「我的訂單」追蹤與開放市場',
+    summary: '從下單到面交結清一目了然，讓全校同學都能輕鬆依地區瀏覽與加入。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '全新「我的訂單」雙角色追蹤頁',
+            detail: '清楚切換「我買的」與「我幫買」，完整記錄購買中、實付餐費、送達取貨點與結清時間軸。',
+          },
+          {
+            title: '開放市場、自訂取貨點與名額上限',
+            detail: '不再受限特定社群，可建立常用取貨點，開團也能設定人數上限防超收。',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.1.0-beta',
+    stage: 'Beta',
+    date: '2026-10-19',
+    title: 'Foodwho Beta 首次上線',
+    summary: '校園順路代買與揪團平台誕生，免抽成、免密碼登入、貼一段話就能開團。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '順路團與求代買媒合',
+            detail: '出門順路開一團讓大家 +1，或發求代買請順路同學幫忙帶一份。',
+          },
+          {
+            title: 'AI 智慧填表與自動整理採購清單',
+            detail: '整段文字貼上即自動抓出店家、截止時間、地點與品項，並自動彙整所有人的點餐清單。',
+          },
+          {
+            title: '免密碼 Email 登入與自動截止提醒',
+            detail: '點信箱登入連結即可使用，截止時間一到自動結單並寄信提醒大家。',
+          },
+        ],
+      },
+    ],
+  },
+]
+
+const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.6.0-beta',
+    stage: 'Beta',
+    date: '2026-12-08',
+    title: 'Flexible Cutoff Controls, Smart Quick Replies & In-App Changelog',
+    summary: 'Extend or close group runs anytime, reply smarter in context, and track Beta updates right in the app.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Extend cutoff, close early & instant reopen',
+            detail:
+              'Hosts can now tap +15m, +30m, +1h, set a custom time, or close early directly from the feed card, post page, or My Orders. Even if a post just closed or passed its cutoff, extending immediately reopens it for new orders.',
+          },
+          {
+            title: 'Beta version badge & in-app changelog',
+            detail:
+              'See the current Foodwho Beta version and browse plain-language release notes anytime right inside the app.',
+          },
+          {
+            title: 'Context-aware AI smart quick replies',
+            detail:
+              'Both Telegram chat alerts and the in-app order chat suggest 2–3 concise replies tailored to your recent conversation, order stage, and whether you are the runner or buyer.',
+          },
+          {
+            title: 'Swipe-to-reply directly in Telegram',
+            detail:
+              'Reply straight to any order message notification in Telegram (or tap "Type a reply") without opening the Mini App — your message lands directly in the order chat.',
+          },
+          {
+            title: 'Errand fees for both group runs & requests (default NT$0)',
+            detail:
+              'Both group runs and errand requests now support optional errand fees (default NT$0 with quick $0 / $15 / $30 buttons) and can be edited while open.',
+          },
+          {
+            title: 'Telegram group commands (no admin permissions needed)',
+            detail:
+              'Invite @foodwho_bot to any group and use /feed@foodwho_bot to list open runs, /orders@foodwho_bot to DM your live order cards privately, or /help@foodwho_bot for tips.',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: 'Cleaner join notifications',
+            detail: 'Stopped sending duplicate plain-text join alerts when a live interactive order card is already delivered.',
+          },
+          {
+            title: 'Smoother Telegram Mini App sign-in',
+            detail: 'Signing in or linking an account now updates immediately without needing a manual reload, and fixed intermittent login verification errors.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.5.0-beta',
+    stage: 'Beta',
+    date: '2026-12-07',
+    title: 'Telegram Mini App, Dark Mode & Major Speed Boost',
+    summary: 'Browse, join, and manage orders without leaving Telegram, with Warm Charcoal Dark Mode everywhere.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Foodwho Telegram Mini App',
+            detail:
+              'Tap "Open Foodwho" inside @foodwho_bot to browse anonymously first, then link your existing email via a 6-digit code or start immediately with Telegram.',
+          },
+          {
+            title: 'Single live Telegram order card',
+            detail:
+              'Each order updates in place inside your Telegram DM with one-tap buttons from Start Buying to Settled.',
+          },
+          {
+            title: 'Share live cards to any group (two claim modes)',
+            detail:
+              'Type @foodwho_bot in any chat to drop live group order cards; requests let hosts choose between 1-tap grab or Confirm in App.',
+          },
+          {
+            title: 'Warm Charcoal Dark Mode & refreshed brand mark',
+            detail:
+              'Light, Dark, and System themes across web and PWA (auto-syncing inside Telegram), paired with a redesigned logo and crisp icons.',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'Faster navigation & instant feedback',
+            detail: 'No more white flashes when switching filters; opening posts, updating orders, and sending chats respond immediately.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.4.0-beta',
+    stage: 'Beta',
+    date: '2026-12-06',
+    title: 'Campus Upgrade: Menu Photos, Auto-Translation, Comments & Order Chat',
+    summary: 'A full campus experience with zoomable menu photos, bilingual translation, order chat, and star reviews.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Menu photo OCR + original image viewer',
+            detail:
+              'Upload menu photos to extract items & prices automatically while keeping zoomable original photos and optional online menu links.',
+          },
+          {
+            title: 'Edit posts & menus anytime while open',
+            detail: 'Hosts can update text, seat caps, menus, and photos without reposting.',
+          },
+          {
+            title: 'Automatic bilingual translation (中文 ↔ EN)',
+            detail:
+              'Translate posts, menu items, comments, and order chats automatically or on demand.',
+          },
+          {
+            title: 'Public comments, private order chat & two-way reviews',
+            detail:
+              'Ask questions publicly before joining, coordinate in an order-only chat, and exchange star reviews after settling.',
+          },
+          {
+            title: 'Dual-path student verification & college tags',
+            detail:
+              'Verify school emails with a 6-digit code or email reply, and browse runs by NCNU college.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.3.0-beta',
+    stage: 'Beta',
+    date: '2026-11-01',
+    title: 'Stronger Privacy & Community Guardrails',
+    summary: 'Fairer cancellation rules, tighter pickup privacy, and report/block tools.',
+    sections: [
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'Clearer cancellation & decline rules',
+            detail: 'Balanced cancellation windows for hosts, buyers, and runners so nobody gets stuck after food is already purchased.',
+          },
+          {
+            title: 'Privacy protections & report/block controls',
+            detail: 'Private pickup points stay hidden from guests and expire after completion, backed by reporting and blocking tools.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.2.0-beta',
+    stage: 'Beta',
+    date: '2026-10-28',
+    title: 'Full Order Tracking & Open Marketplace',
+    summary: 'Follow every order step from request to settlement across the whole campus.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'My Orders timeline for buyers & runners',
+            detail: 'Switch cleanly between orders you joined and runs you help with, tracking actual prices and pickup timestamps.',
+          },
+          {
+            title: 'Open marketplace, custom pickup points & seat caps',
+            detail: 'Browse by area, save frequent pickup spots, and cap group run seats to prevent overbooking.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    version: 'v0.1.0-beta',
+    stage: 'Beta',
+    date: '2026-10-19',
+    title: 'Foodwho Beta Launch',
+    summary: 'Zero-fee campus meal runs and errand matching, powered by smart one-paragraph posting.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Group runs & errand requests',
+            detail: 'Start a group run when heading out or ask someone nearby to grab a meal for you.',
+          },
+          {
+            title: 'Smart paste-to-post & automatic shopping list',
+            detail: 'Paste one natural message to auto-fill store, cutoff time, pickup spot, and items, then copy a clean grouped shopping list.',
+          },
+          {
+            title: 'Passwordless email login & automatic cutoff reminders',
+            detail: 'Sign in with a magic email link and get automatic cutoff notifications.',
+          },
+        ],
+      },
+    ],
+  },
+]
+
+export function getChangelogReleases(lang: string): ChangelogRelease[] {
+  return lang.startsWith('en') ? RELEASES_EN : RELEASES_ZH
+}
+
+export function hasUnseenChangelog(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) !== APP_VERSION
+  } catch {
+    return false
+  }
+}
+
+export function markChangelogSeen(): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, APP_VERSION)
+    window.dispatchEvent(new Event(SEEN_EVENT))
+  } catch {
+    /* private browsing / storage unavailable */
+  }
+}
+
+export function useHasUnseenChangelog(): boolean {
+  const [unseen, setUnseen] = useState(() => hasUnseenChangelog())
+  useEffect(() => {
+    const sync = () => setUnseen(hasUnseenChangelog())
+    window.addEventListener(SEEN_EVENT, sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(SEEN_EVENT, sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [])
+  return unseen
+}

@@ -128,6 +128,8 @@ export type OrderRow = {
     kind: 'request' | 'offer'
     body: string
     status: string
+    cutoff_at?: number | null
+    is_author?: boolean
     store_name: string | null
     author_name: string
     runner_name: string

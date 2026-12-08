@@ -318,6 +318,8 @@ orders.get('/mine', async (c) => {
           kind: r.post_kind,
           body: String(r.post_body ?? '').slice(0, 60),
           status: effectiveStatus(r as never, now),
+          cutoff_at: r.cutoff_at != null ? Number(r.cutoff_at) : null,
+          is_author: String(r.author_id) === user.id,
           store_name: r.store_name ?? null,
           author_name: r.author_name,
           runner_name: r.runner_name,

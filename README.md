@@ -3,7 +3,7 @@
 > **校園順路團與午餐代買媒合平台** — Web / PWA / Telegram Mini App 三端一致，免跳出聊天室即可開團、+1 點餐、追蹤進度與快速回覆。
 >
 > 🌐 **正式站**：<https://foodwho.shareby.cc>（舊網址 `foodwho.bs10081.workers.dev` 自動 301/308 跳轉）  
-> 🤖 **Telegram Bot & Mini App**：[@foodwho_bot](https://t.me/foodwho_bot)
+> 🤖 **Telegram Bot & Mini App**：[@foodwho_bot](https://t.me/foodwho_bot) · 📋 **給使用者的更新紀錄**：[CHANGELOG.md](./CHANGELOG.md)
 
 ---
 

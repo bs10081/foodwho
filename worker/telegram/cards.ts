@@ -7,6 +7,7 @@
  */
 
 import { nextActionsFor, type OrderStatus } from '../orders/core.ts'
+import { fallbackQuickReplies } from '../ai/smart-reply.ts'
 import { telegramDirectLink, telegramWebAppUrl } from './auth.ts'
 import type { TgInlineKeyboardButton, TgInlineKeyboardMarkup } from './bot-api.ts'
 import { ACTION_TO_SHORT } from './widgets/order-widget.ts'
@@ -15,6 +16,40 @@ export const QUICK_REPLY_PRESETS = {
   'zh-TW': ['好，我馬上去拿！', '辛苦了，謝謝你！', '不好意思，晚 5 分鐘到！'],
   en: ['On my way to pick up!', 'Thanks so much!', 'Sorry, running 5 min late!'],
 } as const
+
+export type SmartReplyButtonSet = {
+  token: string
+  replies: string[]
+  source: 'ai' | 'preset'
+}
+
+/**
+ * Pack quick-reply buttons cleanly for mobile screens:
+ * short replies (<= 8 chars) share a 2-button row; longer replies get full-width rows.
+ */
+function buildQuickReplyRows(
+  replies: string[],
+  makeCallback: (idx: number) => string,
+  prefix = '',
+): TgInlineKeyboardButton[][] {
+  const rows: TgInlineKeyboardButton[][] = []
+  let i = 0
+  while (i < replies.length) {
+    const a = replies[i]
+    const b = replies[i + 1]
+    if (b && a.length <= 8 && b.length <= 8) {
+      rows.push([
+        { text: `${prefix}${a}`, callback_data: makeCallback(i) },
+        { text: `${prefix}${b}`, callback_data: makeCallback(i + 1) },
+      ])
+      i += 2
+    } else {
+      rows.push([{ text: `${prefix}${a}`, callback_data: makeCallback(i) }])
+      i += 1
+    }
+  }
+  return rows
+}
 
 export function escTgHtml(s: string): string {
   return s
@@ -123,6 +158,7 @@ export function renderOrderCard(
   env: Env,
   input: OrderCardInput,
   viewMode: OrderCardViewMode = 'default',
+  smartReplies?: SmartReplyButtonSet | null,
 ): { text: string; reply_markup: TgInlineKeyboardMarkup; nextActions: string[] } {
   const isEn = input.lang === 'en'
   const locale = isEn ? 'en' : 'zh-TW'
@@ -218,16 +254,39 @@ export function renderOrderCard(
     ])
   } else if (viewMode === 'quick_reply' && !terminal) {
     lines.push('')
-    lines.push(isEn ? '💬 Tap a quick reply to send to counterparty:' : '💬 點選一句快捷回覆直接傳給對方：')
-    const presets = QUICK_REPLY_PRESETS[locale]
-    presets.forEach((phrase, idx) => {
-      rows.push([{ text: phrase, callback_data: `qr:${input.orderId}:${idx}` }])
-    })
+    lines.push(
+      smartReplies?.source === 'ai'
+        ? isEn
+          ? '✨ AI suggested replies (or tap Type reply):'
+          : '✨ AI 依對話推薦快捷回覆（或直接打字回覆）：'
+        : isEn
+          ? '💬 Tap a quick reply to send to counterparty:'
+          : '💬 點選一句快捷回覆直接傳給對方：',
+    )
+    if (smartReplies && smartReplies.replies.length > 0) {
+      const prefix = smartReplies.source === 'ai' ? '✨ ' : ''
+      rows.push(
+        ...buildQuickReplyRows(
+          smartReplies.replies,
+          (idx) => `sr:${smartReplies.token}:${idx}`,
+          prefix,
+        ),
+      )
+    } else {
+      const rolePresets = fallbackQuickReplies(input.role, input.status, locale)
+      rows.push(...buildQuickReplyRows(rolePresets, (idx) => `qr:${input.orderId}:${idx}`))
+    }
     rows.push([
       {
-        text: isEn ? '💬 Full chat' : '💬 開啟完整對話',
+        text: isEn ? '✏️ Type reply' : '✏️ 直接打字回覆',
+        callback_data: `fr:${input.orderId}`,
+      },
+      {
+        text: isEn ? '💬 Full chat' : '💬 開啟對話窗',
         web_app: { url: telegramWebAppUrl(env, `/orders?chat=${encodeURIComponent(input.orderId)}`) },
       },
+    ])
+    rows.push([
       {
         text: isEn ? '← Back' : '← 返回',
         callback_data: `ov:${input.orderId}:d`,
@@ -342,34 +401,63 @@ export function renderChatAlertCard(
     preview: string
     storeOrTitle: string
     lang: string
+    smartReplies?: SmartReplyButtonSet | null
+    repliedText?: string | null
   },
 ): { text: string; reply_markup: TgInlineKeyboardMarkup } {
   const isEn = input.lang === 'en'
-  const locale = isEn ? 'en' : 'zh-TW'
-  const presets = QUICK_REPLY_PRESETS[locale]
-  const text = [
+  const lines = [
     `<b>💬 ${escTgHtml(input.senderName)}</b>（${escTgHtml(input.storeOrTitle)}）`,
     `「${escTgHtml(input.preview.slice(0, 180))}」`,
-  ].join('\n')
+  ]
+  if (input.repliedText) {
+    lines.push(
+      isEn
+        ? `✅ <b>Replied:</b> "${escTgHtml(input.repliedText.slice(0, 120))}"`
+        : `✅ <b>已回覆：</b>「${escTgHtml(input.repliedText.slice(0, 120))}」`,
+    )
+  } else {
+    lines.push(
+      isEn
+        ? '<i>↩️ Swipe-reply to this message to type directly</i>'
+        : '<i>↩️ 滑動回覆這則訊息即可直接打字傳給對方</i>',
+    )
+  }
+
+  const rows: TgInlineKeyboardButton[][] = []
+  if (!input.repliedText && input.smartReplies && input.smartReplies.replies.length > 0) {
+    const prefix = input.smartReplies.source === 'ai' ? '✨ ' : ''
+    rows.push(
+      ...buildQuickReplyRows(
+        input.smartReplies.replies,
+        (idx) => `sr:${input.smartReplies!.token}:${idx}`,
+        prefix,
+      ),
+    )
+  }
+
+  rows.push([
+    {
+      text: input.repliedText
+        ? isEn
+          ? '✏️ Reply again'
+          : '✏️ 繼續回覆'
+        : isEn
+          ? '✏️ Type reply'
+          : '✏️ 直接打字回覆',
+      callback_data: `fr:${input.orderId}`,
+    },
+    {
+      text: isEn ? '💬 Open chat' : '💬 開啟對話窗',
+      web_app: {
+        url: telegramWebAppUrl(env, `/orders?chat=${encodeURIComponent(input.orderId)}`),
+      },
+    },
+  ])
 
   return {
-    text,
-    reply_markup: {
-      inline_keyboard: [
-        [
-          { text: presets[0], callback_data: `qr:${input.orderId}:0` },
-          { text: presets[1], callback_data: `qr:${input.orderId}:1` },
-        ],
-        [
-          {
-            text: isEn ? '💬 Reply in Mini App' : '💬 開啟訂單對話窗',
-            web_app: {
-              url: telegramWebAppUrl(env, `/orders?chat=${encodeURIComponent(input.orderId)}`),
-            },
-          },
-        ],
-      ],
-    },
+    text: lines.join('\n'),
+    reply_markup: { inline_keyboard: rows },
   }
 }
 

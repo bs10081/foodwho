@@ -139,4 +139,20 @@ export default {
     accept: 'Accept and continue',
     failed: 'Could not submit. Please try again later.',
   },
+  changelog: {
+    title: "What's New",
+    subtitle: 'Plain-language release notes covering every new feature and improvement in Foodwho.',
+    betaNotice:
+      'Foodwho is currently in public Beta and evolving quickly. Thanks for testing — share feedback anytime!',
+    navLabel: 'Changelog',
+    latestBadge: 'Latest',
+    newDotLabel: 'New release notes',
+    backHome: 'Back to Explore',
+    sectionNew: 'New features',
+    sectionImproved: 'Improvements',
+    sectionFix: 'Fixes',
+    aboutTitle: 'Version & Changelog',
+    aboutVersion: 'Current version: {{version}} (Beta)',
+    viewChangelog: 'View changelog',
+  },
 } as const

@@ -139,4 +139,20 @@ export default {
     accept: '同意並繼續',
     failed: '送出失敗，請稍後再試。',
   },
+  changelog: {
+    title: '更新紀錄',
+    subtitle: '這裡用白話記錄 Foodwho 每次推出的新功能與改進，一眼看懂最近多了哪些好用的功能。',
+    betaNotice:
+      'Foodwho 目前仍處於 Beta 測試階段，功能會持續快速調整與更新；歡迎隨時試用並回饋建議！',
+    navLabel: '更新紀錄',
+    latestBadge: '最新',
+    newDotLabel: '有新版本更新',
+    backHome: '回探索動態',
+    sectionNew: '新功能',
+    sectionImproved: '體驗升級',
+    sectionFix: '問題修正',
+    aboutTitle: '版本資訊與更新紀錄',
+    aboutVersion: '目前版本：{{version}}（Beta 測試版）',
+    viewChangelog: '檢視更新紀錄',
+  },
 } as const

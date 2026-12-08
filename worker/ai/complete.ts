@@ -21,7 +21,13 @@ export function aiModelName(env: Env): string {
 export async function complete(
   env: Env,
   messages: ChatMessage[],
-  opts: { jsonMode?: boolean; maxTokens?: number; rejectTruncated?: boolean } = {},
+  opts: {
+    jsonMode?: boolean
+    maxTokens?: number
+    rejectTruncated?: boolean
+    timeoutMs?: number
+    retries?: number
+  } = {},
 ): Promise<string> {
   return env.AI_CUSTOM_URL && env.AI_CUSTOM_MODEL
     ? completeCustom(env, messages, opts)
@@ -46,22 +52,33 @@ async function completeWorkersAi(
 async function completeCustom(
   env: Env,
   messages: ChatMessage[],
-  opts: { jsonMode?: boolean; maxTokens?: number; rejectTruncated?: boolean },
+  opts: {
+    jsonMode?: boolean
+    maxTokens?: number
+    rejectTruncated?: boolean
+    timeoutMs?: number
+    retries?: number
+  },
 ): Promise<string> {
-  const res = await fetchWithRetry(`${env.AI_CUSTOM_URL}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      ...(env.AI_CUSTOM_TOKEN ? { authorization: `Bearer ${env.AI_CUSTOM_TOKEN}` } : {}),
+  const res = await fetchWithRetry(
+    `${env.AI_CUSTOM_URL}/chat/completions`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(env.AI_CUSTOM_TOKEN ? { authorization: `Bearer ${env.AI_CUSTOM_TOKEN}` } : {}),
+      },
+      body: JSON.stringify({
+        model: env.AI_CUSTOM_MODEL,
+        messages,
+        ...(opts.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        max_tokens: opts.maxTokens ?? 512,
+        temperature: 0,
+      }),
+      ...(opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
     },
-    body: JSON.stringify({
-      model: env.AI_CUSTOM_MODEL,
-      messages,
-      ...(opts.jsonMode ? { response_format: { type: 'json_object' } } : {}),
-      max_tokens: opts.maxTokens ?? 512,
-      temperature: 0,
-    }),
-  })
+    opts.retries ?? 3,
+  )
   if (!res.ok) throw new Error(`custom AI endpoint ${res.status} ${await describeFailure(res)}`)
   const body = (await res.json()) as {
     choices?: { finish_reason?: string | null; message?: { content?: string | null } }[]

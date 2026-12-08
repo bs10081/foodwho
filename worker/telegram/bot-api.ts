@@ -16,6 +16,12 @@ export type TgInlineKeyboardMarkup = {
   inline_keyboard: TgInlineKeyboardButton[][]
 }
 
+export type TgForceReply = {
+  force_reply: true
+  input_field_placeholder?: string
+  selective?: boolean
+}
+
 export type TgApiResult<T = unknown> =
   | { ok: true; result: T }
   | {
@@ -113,7 +119,7 @@ export function tgSendMessage(
     chat_id: string | number
     text: string
     parse_mode?: 'HTML'
-    reply_markup?: TgInlineKeyboardMarkup
+    reply_markup?: TgInlineKeyboardMarkup | TgForceReply
     disable_web_page_preview?: boolean
     reply_parameters?: { message_id: number; allow_sending_without_reply?: boolean }
   },
@@ -123,6 +129,18 @@ export function tgSendMessage(
     disable_web_page_preview: true,
     ...params,
   })
+}
+
+export function tgEditMessageReplyMarkup(
+  env: Env,
+  params: {
+    chat_id?: string | number
+    message_id?: number
+    inline_message_id?: string
+    reply_markup: TgInlineKeyboardMarkup
+  },
+) {
+  return tgApiCall<TgSentMessage | boolean>(env, 'editMessageReplyMarkup', params)
 }
 
 export function tgEditMessageText(

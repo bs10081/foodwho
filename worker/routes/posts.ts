@@ -1245,7 +1245,93 @@ posts.patch('/:id', async (c) => {
 
   broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: postId, reason: 'edited' })
   broadcastRealtime(c.env, c.executionCtx, { scope: 'feed', id: postId, reason: 'edited' })
+  c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, postId))
   return c.json({ ok: true })
+})
+
+const cutoffControlSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('extend'),
+    addMinutes: z.number().int().min(5).max(1440),
+  }),
+  z.object({
+    action: z.literal('set'),
+    cutoffAt: z.number().int().positive(),
+  }),
+  z.object({
+    action: z.literal('close_early'),
+  }),
+])
+
+/**
+ * POST /api/posts/:id/cutoff — Author quick cutoff controls:
+ * - extend (+15m / +30m / +60m, even reopening a closed/expired post)
+ * - set (exact future timestamp, reopening if closed/expired)
+ * - close_early (close right now while preserving accepted orders)
+ */
+posts.post('/:id/cutoff', requireUser, async (c) => {
+  const parsed = cutoffControlSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+
+  if (parsed.data.action === 'close_early') {
+    return close(c, 'closed')
+  }
+
+  const user = c.get('user')
+  const post = await loadPost(c, c.req.param('id'))
+  if (!post) return c.json({ error: 'not_found' }, 404)
+  if (post.author_id !== user.id) return c.json({ error: 'only_author' }, 403)
+  if (post.status !== 'open' && post.status !== 'closed' && post.status !== 'expired') {
+    return c.json({ error: 'invalid_state' }, 409)
+  }
+
+  const now = Date.now()
+  const nextCutoff =
+    parsed.data.action === 'extend'
+      ? Math.max(post.cutoff_at ?? now, now) + parsed.data.addMinutes * 60_000
+      : parsed.data.cutoffAt
+
+  if (!Number.isFinite(nextCutoff) || nextCutoff <= now) {
+    return c.json({ error: 'cutoff_must_be_future' }, 400)
+  }
+  if (nextCutoff > now + 7 * 86_400_000) {
+    return c.json({ error: 'cutoff_too_far' }, 400)
+  }
+
+  const wasClosedOrExpired =
+    post.status !== 'open' || (post.cutoff_at != null && post.cutoff_at < now)
+  if (wasClosedOrExpired) {
+    const active = await countActivePosts(c.env, user.id)
+    if (active >= MAX_ACTIVE_POSTS_PER_USER) {
+      return c.json({ error: 'active_posts_limit', limit: MAX_ACTIVE_POSTS_PER_USER }, 429)
+    }
+  }
+
+  const upd = await c.env.DB.prepare(
+    `UPDATE posts
+        SET cutoff_at = ?, status = 'open', closed_at = NULL
+      WHERE id = ? AND status IN ('open', 'closed', 'expired')`,
+  )
+    .bind(nextCutoff, post.id)
+    .run()
+  if ((upd.meta?.changes ?? 0) === 0) {
+    return c.json({ error: 'invalid_state' }, 409)
+  }
+
+  const channelName = post.lab_id ?? OPEN_MARKETPLACE_CHANNEL
+  const stub = c.env.FEED_CHANNELS.get(c.env.FEED_CHANNELS.idFromName(channelName))
+  c.executionCtx.waitUntil(stub.scheduleWake(nextCutoff))
+
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: 'cutoff_updated' })
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'feed', id: post.id, reason: 'cutoff_updated' })
+  c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
+
+  return c.json({
+    ok: true,
+    cutoff_at: nextCutoff,
+    status: 'open',
+    reopened: wasClosedOrExpired,
+  })
 })
 
 // Lazy on-read / on-demand translation via local AI (cached per post+lang).
@@ -2106,6 +2192,7 @@ async function close(c: Context<AppEnv>, status: 'closed' | 'cancelled') {
     .all<{ id: string; buyer_id: string }>()
   if ((affected.results ?? []).length === 0) {
     broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: status })
+    broadcastRealtime(c.env, c.executionCtx, { scope: 'feed', id: post.id, reason: status })
     c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
     return c.json({ ok: true })
   }
@@ -2142,6 +2229,7 @@ async function close(c: Context<AppEnv>, status: 'closed' | 'cancelled') {
   await db.batch(stmts)
   fireOutbox(c, jobs)
   broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: status })
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'feed', id: post.id, reason: status })
   c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
   c.executionCtx.waitUntil(
     Promise.all((affected.results ?? []).map((o) => syncTelegramOrderCards(c.env, o.id))),

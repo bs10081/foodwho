@@ -7,6 +7,7 @@ import { MyReputationSection } from '../components/ReputationCard.tsx'
 import { StudentVerifyPanel } from '../components/StudentVerify.tsx'
 import { signOut, useSession } from '../lib/auth-client.ts'
 import { clearUserCache, useAreaList, useMe } from '../lib/cache.ts'
+import { APP_STAGE, APP_VERSION_LABEL, useHasUnseenChangelog } from '../lib/changelog.ts'
 import { avatarInitial, avatarTone } from '../lib/time.ts'
 import {
   IconChevronRight,
@@ -15,6 +16,7 @@ import {
   IconSchool,
   IconSend,
   IconSettings,
+  IconSparkles,
   IconTelegram,
 } from '../components/Icons.tsx'
 
@@ -25,6 +27,7 @@ export function ProfilePage() {
   const me = useMe()
   const areas = useAreaList()
   const navigate = useNavigate()
+  const hasUnseenChangelog = useHasUnseenChangelog()
 
   if (!session?.user) return null
 
@@ -104,6 +107,28 @@ export function ProfilePage() {
         >
           <IconSettings size={17} className="text-stone-500" />
           <span className="flex-1">{t('feed:profile.settingsLink')}</span>
+          <IconChevronRight size={16} className="text-stone-400" />
+        </Link>
+        <Link
+          to="/changelog"
+          className="flex items-center gap-3 px-5 py-3.5 text-sm font-semibold text-stone-800 transition hover:bg-stone-50"
+        >
+          <IconSparkles size={17} className="text-amber-500" />
+          <span className="flex-1">{t('common:changelog.navLabel')}</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-bold text-stone-600 tabular-nums dark:bg-stone-800 dark:text-stone-300">
+              {APP_VERSION_LABEL}
+            </span>
+            <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+              {APP_STAGE}
+            </span>
+            {hasUnseenChangelog && (
+              <span
+                className="h-2 w-2 rounded-full bg-orange-600 dark:bg-orange-400"
+                aria-label={t('common:changelog.newDotLabel')}
+              />
+            )}
+          </span>
           <IconChevronRight size={16} className="text-stone-400" />
         </Link>
         <button

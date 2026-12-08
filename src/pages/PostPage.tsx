@@ -20,6 +20,7 @@ import { ImageLightbox } from '../components/ImageLightbox.tsx'
 import { InlineTranslate } from '../components/InlineTranslate.tsx'
 import { OrderChatPanel } from '../components/OrderChatPanel.tsx'
 import { PostEditPanel } from '../components/PostEditPanel.tsx'
+import { CutoffControlBar } from '../components/CutoffControlBar.tsx'
 import { ReputationBadge, ReputationModal } from '../components/ReputationCard.tsx'
 import { ReportModal } from '../components/ReportModal.tsx'
 import { ShareSheet } from '../components/ShareSheet.tsx'
@@ -1706,9 +1707,9 @@ export function PostPage() {
         </section>
       )}
 
-      {/* Author controls (open, claimed, or closed so host can always edit menu/items!) */}
+      {/* Author controls (open, claimed, or closed so host can always edit menu/items & cutoff!) */}
       {canAuthorEdit && (
-        <section className="rounded-3xl border border-stone-200/80 bg-white p-5 shadow-sm">
+        <section className="space-y-3.5 rounded-3xl border border-stone-200/80 bg-white p-5 shadow-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-stone-900">{t('postPage.hostControls')}</h2>
@@ -1765,27 +1766,31 @@ export function PostPage() {
                     {t('postPage.manageOrders')}
                   </Link>
                   {isOpen && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmHostAction('close')}
-                        className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
-                      >
-                        {t('actions.close')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmHostAction('cancel')}
-                        className="cursor-pointer rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
-                      >
-                        {t('actions.cancel')}
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmHostAction('cancel')}
+                      className="cursor-pointer rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+                    >
+                      {t('actions.cancel')}
+                    </button>
                   )}
                 </>
               )}
             </div>
           </div>
+
+          {post.status !== 'cancelled' && post.status !== 'claimed' && (
+            <CutoffControlBar
+              postId={post.id}
+              status={effectiveStatus}
+              cutoffAt={post.cutoff_at}
+              onUpdated={async () => {
+                setNow(Date.now())
+                await detailQuery.refresh()
+                if (sheetKey) await sheetQuery.refresh()
+              }}
+            />
+          )}
         </section>
       )}
 

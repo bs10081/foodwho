@@ -25,9 +25,16 @@ import {
 import {
   escTgHtml,
   QUICK_REPLY_PRESETS,
+  renderChatAlertCard,
   renderGroupPostCard,
   renderPrivateRequestCard,
 } from '../telegram/cards.ts'
+import {
+  fallbackQuickReplies,
+  loadTelegramReplyContext,
+  loadTelegramSmartReplyToken,
+  storeTelegramReplyContext,
+} from '../ai/smart-reply.ts'
 import {
   loadPublicPostForTelegramCard,
   syncTelegramOrderCards,
@@ -51,6 +58,7 @@ type TgUpdate = {
     from?: TgUser
     chat: { id: number; type: string }
     text?: string
+    reply_to_message?: { message_id: number }
   }
   callback_query?: {
     id: string
@@ -213,7 +221,7 @@ telegramWebhook.post('/', async (c) => {
   })
 
   if (update.message) {
-    await handleMessage(env, update.message)
+    await handleMessage(env, ctx, update.message)
   } else if (update.callback_query) {
     await handleCallbackQuery(env, ctx, update.callback_query)
   } else if (update.widget_query) {
@@ -433,6 +441,7 @@ async function handleGroupMessage(
 
 async function handleMessage(
   env: Env,
+  ctx: ExecCtxLike,
   msg: NonNullable<TgUpdate['message']>,
 ): Promise<void> {
   if (!msg.from) return
@@ -639,6 +648,69 @@ async function handleMessage(
         ],
       },
     })
+    return
+  }
+
+  // Native Telegram swipe-to-reply / ForceReply forwarding into Foodwho order chat!
+  if (!parsed && text.length > 0 && msg.reply_to_message?.message_id) {
+    const replyCtx = await loadTelegramReplyContext(env, chatIdStr, msg.reply_to_message.message_id)
+    if (!replyCtx) return
+    const linked = await lookupLinkedUser(env.DB, msg.from.id)
+    if (!linked) {
+      await tgSendMessage(env, {
+        chat_id: chatIdStr,
+        text: '⚠️ 請先開啟 Foodwho Mini App 連結帳號，才能直接回覆訂單訊息。',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '🍱 開啟 Foodwho', web_app: { url: telegramWebAppUrl(env, '/login') } }],
+          ],
+        },
+      })
+      return
+    }
+    const isEn = linked.lang === 'en'
+    const sent = await sendOrderChatMessage(env, ctx, {
+      orderId: replyCtx.orderId,
+      senderId: linked.user_id,
+      senderName: linked.name,
+      body: text.slice(0, 1000),
+    })
+    if (!sent.ok) {
+      await tgSendMessage(env, {
+        chat_id: chatIdStr,
+        text:
+          sent.error === 'read_only'
+            ? isEn
+              ? '⚠️ This order is already closed/settled; chat is read-only.'
+              : '⚠️ 這筆訂單已結束，無法再傳送訊息。'
+            : isEn
+              ? '⚠️ Could not deliver your message. Please open the order chat.'
+              : '⚠️ 傳送失敗，請改開啟訂單對話窗試試。',
+      })
+      return
+    }
+    const confirm = await tgSendMessage(env, {
+      chat_id: chatIdStr,
+      text: isEn
+        ? `✅ Sent to <b>${escTgHtml(replyCtx.counterpartyName)}</b> (${escTgHtml(replyCtx.storeOrTitle)})`
+        : `✅ 已傳送給 <b>${escTgHtml(replyCtx.counterpartyName)}</b>（${escTgHtml(replyCtx.storeOrTitle)}）`,
+      reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true },
+      reply_markup: {
+        inline_keyboard: [
+          [
+            {
+              text: isEn ? '💬 Open chat' : '💬 開啟完整對話窗',
+              web_app: {
+                url: telegramWebAppUrl(env, `/orders?chat=${encodeURIComponent(replyCtx.orderId)}`),
+              },
+            },
+          ],
+        ],
+      },
+    })
+    if (confirm.ok) {
+      await storeTelegramReplyContext(env, chatIdStr, confirm.result.message_id, replyCtx)
+    }
   }
 }
 
@@ -816,11 +888,144 @@ async function handleCallbackQuery(
     return
   }
 
-  // Order quick reply: qr:<orderId>:<presetIndex>
+  // Direct-typing prompt (ForceReply): fr:<orderId>
+  if (kind === 'fr' && parts[1] && cq.message) {
+    const orderId = parts[1]
+    const row = await env.DB.prepare(
+      `SELECT o.id, o.buyer_id, o.runner_id, o.status,
+              bu.name AS buyer_name, ru.name AS runner_name,
+              COALESCE(s.canonical_name, p.body, pr.body, 'Foodwho') AS title
+         FROM orders o
+         LEFT JOIN posts p ON p.id = o.post_id
+         LEFT JOIN private_requests pr ON pr.id = o.private_request_id
+         LEFT JOIN stores s ON s.id = p.store_id
+         JOIN user bu ON bu.id = o.buyer_id
+         JOIN user ru ON ru.id = o.runner_id
+        WHERE o.id = ?`,
+    )
+      .bind(orderId)
+      .first<{
+        id: string
+        buyer_id: string
+        runner_id: string
+        status: string
+        buyer_name: string
+        runner_name: string
+        title: string
+      }>()
+    if (!row || (row.buyer_id !== linked.user_id && row.runner_id !== linked.user_id)) {
+      await tgAnswerCallbackQuery(env, {
+        callback_query_id: cq.id,
+        text: isEn ? 'Order not found' : '找不到這筆訂單',
+      })
+      return
+    }
+    if (row.status === 'settled' || row.status === 'cancelled') {
+      await tgAnswerCallbackQuery(env, {
+        callback_query_id: cq.id,
+        text: isEn ? 'Order chat is closed' : '訂單已結束，無法傳訊',
+      })
+      return
+    }
+    const counterpartyName = row.buyer_id === linked.user_id ? row.runner_name : row.buyer_name
+    const storeOrTitle = row.title.replace(/\s+/g, ' ').trim().slice(0, 24)
+    const promptRes = await tgSendMessage(env, {
+      chat_id: cq.message.chat.id,
+      text: isEn
+        ? `✏️ Reply directly to <b>${escTgHtml(counterpartyName)}</b> (${escTgHtml(storeOrTitle)}):`
+        : `✏️ 請直接輸入要傳給 <b>${escTgHtml(counterpartyName)}</b>（${escTgHtml(storeOrTitle)}）的訊息：`,
+      reply_markup: {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: isEn
+          ? `Message ${counterpartyName.slice(0, 28)}…`
+          : `傳訊息給 ${counterpartyName.slice(0, 24)}…`,
+      },
+    })
+    if (promptRes.ok) {
+      await storeTelegramReplyContext(env, cq.message.chat.id, promptRes.result.message_id, {
+        orderId: row.id,
+        counterpartyName,
+        storeOrTitle,
+      })
+    }
+    await tgAnswerCallbackQuery(env, { callback_query_id: cq.id })
+    return
+  }
+
+  // AI Smart Reply callback: sr:<token>:<idx>
+  if (kind === 'sr' && parts[1] && parts[2] != null) {
+    const stored = await loadTelegramSmartReplyToken(env, parts[1])
+    const idx = Number(parts[2])
+    const phrase = stored?.replies?.[idx]
+    if (!stored || !phrase) {
+      await tgAnswerCallbackQuery(env, {
+        callback_query_id: cq.id,
+        text: isEn ? 'Suggestion expired—swipe to reply!' : '快捷選項已過期，請直接滑動回覆或點「直接打字回覆」',
+      })
+      return
+    }
+    const res = await sendOrderChatMessage(env, ctx, {
+      orderId: stored.orderId,
+      senderId: linked.user_id,
+      senderName: linked.name,
+      body: phrase,
+    })
+    if (!res.ok) {
+      await tgAnswerCallbackQuery(env, {
+        callback_query_id: cq.id,
+        text:
+          res.error === 'read_only'
+            ? isEn
+              ? 'Order chat is closed'
+              : '訂單已結束，無法傳訊'
+            : isEn
+              ? 'Failed to send'
+              : '傳送失敗',
+      })
+      return
+    }
+    if (cq.message && stored.senderName && stored.storeOrTitle && stored.preview != null) {
+      // Mark the Chat Alert card in place with the sent reply
+      const updated = renderChatAlertCard(env, {
+        orderId: stored.orderId,
+        senderName: stored.senderName,
+        storeOrTitle: stored.storeOrTitle,
+        preview: stored.preview,
+        lang: linked.lang,
+        repliedText: phrase,
+      })
+      await tgEditMessageText(env, {
+        chat_id: cq.message.chat.id,
+        message_id: cq.message.message_id,
+        text: updated.text,
+        reply_markup: updated.reply_markup,
+      })
+    } else {
+      // Tapped from Order Card quick-reply view -> return Order Card to default view
+      await upsertOrderTelegramMessage(env, stored.orderId, linked.user_id, { viewMode: 'default' })
+    }
+    await tgAnswerCallbackQuery(env, {
+      callback_query_id: cq.id,
+      text: isEn ? `💬 Sent: ${phrase}` : `💬 已回覆「${phrase}」`,
+    })
+    return
+  }
+
+  // Order quick reply (role × status aware): qr:<orderId>:<presetIndex>
   if (kind === 'qr' && parts[1] && parts[2] != null) {
     const orderId = parts[1]
     const idx = Number(parts[2])
-    const presets = QUICK_REPLY_PRESETS[isEn ? 'en' : 'zh-TW']
+    const ordRow = await env.DB.prepare(
+      'SELECT buyer_id, runner_id, status FROM orders WHERE id = ?',
+    )
+      .bind(orderId)
+      .first<{ buyer_id: string; runner_id: string; status: string }>()
+    const role: 'buyer' | 'runner' =
+      ordRow && ordRow.runner_id === linked.user_id ? 'runner' : 'buyer'
+    const presets = ordRow
+      ? fallbackQuickReplies(role, ordRow.status, isEn ? 'en' : 'zh-TW')
+      : [...QUICK_REPLY_PRESETS[isEn ? 'en' : 'zh-TW']]
     const phrase = presets[idx]
     if (!phrase) {
       await tgAnswerCallbackQuery(env, { callback_query_id: cq.id, text: '無效回覆' })

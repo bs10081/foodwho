@@ -15,6 +15,7 @@ import {
   formatRelative,
 } from '../lib/time.ts'
 import { CommentsThread, ReactionBar } from './CommentsSection.tsx'
+import { CutoffControlBar } from './CutoffControlBar.tsx'
 import { InlineTranslate } from './InlineTranslate.tsx'
 import { ReputationBadge, ReputationModal } from './ReputationCard.tsx'
 import { ReportModal } from './ReportModal.tsx'
@@ -108,6 +109,7 @@ export const PostCard = memo(function PostCard({
   const [detail, setDetail] = useState<PostDetail | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [joinOpen, setJoinOpen] = useState(false)
+  const [cutoffOpen, setCutoffOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [commentsOpen, setCommentsOpen] = useState(false)
   const [commentCountOverride, setCommentCountOverride] = useState<{
@@ -684,6 +686,22 @@ export const PostCard = memo(function PostCard({
                 <IconExternalLink size={11} />
               </a>
             )}
+            {signedIn && isAuthor && post.status !== 'cancelled' && post.status !== 'claimed' && (
+              <button
+                type="button"
+                onClick={() => setCutoffOpen((o) => !o)}
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  cutoffOpen
+                    ? 'border-orange-300 bg-orange-50 text-orange-700'
+                    : 'border-amber-200 bg-amber-50/70 text-amber-800 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700'
+                }`}
+              >
+                <IconClock size={12} />
+                {post.status === 'open'
+                  ? t('cutoffControl.toggleBtn')
+                  : t('cutoffControl.reopenBtn')}
+              </button>
+            )}
             {signedIn && isAuthor && post.status !== 'cancelled' && post.status !== 'expired' && (
               <Link
                 to={`/p/${post.id}?edit=1`}
@@ -947,6 +965,25 @@ export const PostCard = memo(function PostCard({
               )}
             </div>
           )}
+
+          {cutoffOpen &&
+            signedIn &&
+            isAuthor &&
+            post.status !== 'cancelled' &&
+            post.status !== 'claimed' && (
+              <div className="mt-2.5 animate-fw-fade-up">
+                <CutoffControlBar
+                  compact
+                  postId={post.id}
+                  status={post.status}
+                  cutoffAt={post.cutoff_at}
+                  onUpdated={() => {
+                    setNow(Date.now())
+                    onChanged()
+                  }}
+                />
+              </div>
+            )}
 
           {(claimError || detailError || actionError) && (
             <p

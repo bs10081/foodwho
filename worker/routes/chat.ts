@@ -4,6 +4,7 @@ import type { AppEnv } from '../app.ts'
 import { requireUser } from '../auth/session.ts'
 import { sendOrderChatMessage } from '../orders/transitions.ts'
 import { isTranslateRateLimited, translateText, type TargetLang } from '../ai/translate.ts'
+import { getOrderSmartReplies, loadOrderSmartReplyContext } from '../ai/smart-reply.ts'
 
 /**
  * R3 Phase 7 chat: in-app conversation between the two parties of an order
@@ -123,6 +124,32 @@ chat.post('/orders/:orderId/messages', async (c) => {
   })
   if (!res.ok) return c.json({ error: res.error }, res.status)
   return c.json({ id: res.id, created_at: res.created_at }, 201)
+})
+
+/**
+ * GET /api/chat/orders/:orderId/suggestions — Local-AI contextual quick-reply chips
+ * for the Mini App & Web OrderChatPanel (shares KV cache with Telegram Bot alerts).
+ */
+chat.get('/orders/:orderId/suggestions', async (c) => {
+  const user = c.get('user')
+  const orderId = c.req.param('orderId') ?? ''
+  const order = await loadOrderAsParticipant(c.env.DB, orderId, user.id)
+  if (!order) return c.json({ error: 'not_found' }, 404)
+  if (order.status === 'settled' || order.status === 'cancelled') {
+    return c.json({ replies: [], source: 'preset', lastMessageId: null })
+  }
+
+  const langParam = c.req.query('lang')
+  const langOverride = langParam === 'en' || langParam === 'zh-TW' ? langParam : undefined
+  const replyCtx = await loadOrderSmartReplyContext(c.env.DB, order.id, user.id, langOverride)
+  if (!replyCtx) return c.json({ replies: [], source: 'preset', lastMessageId: null })
+
+  const smart = await getOrderSmartReplies(c.env, { ...replyCtx, timeoutMs: 5500 })
+  return c.json({
+    replies: smart.replies,
+    source: smart.source,
+    lastMessageId: replyCtx.lastMessageId,
+  })
 })
 
 const translateChatMsgSchema = z.object({

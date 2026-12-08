@@ -19,6 +19,7 @@ import { rememberLang } from '../i18n/index.ts'
 import { ToastProvider } from './Toast.tsx'
 import { OnboardingGuide } from './OnboardingGuide.tsx'
 import { hasSeenOnboardingLocal, markOnboardingSeenLocal } from '../lib/onboarding.ts'
+import { APP_STAGE, APP_VERSION_LABEL, useHasUnseenChangelog } from '../lib/changelog.ts'
 import {
   BrandLogo,
   IconBell,
@@ -31,6 +32,7 @@ import {
   IconReceipt,
   IconSend,
   IconShield,
+  IconSparkles,
   IconSun,
   IconUser,
 } from './Icons.tsx'
@@ -65,6 +67,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const me = useMe()
   const { resolved: themeResolved, toggleQuick: toggleTheme } = useTheme()
   const isAdmin = Boolean(me.data?.isAdmin)
+  const hasUnseenChangelog = useHasUnseenChangelog()
   const { pathname } = useLocation()
 
   // Apply the user's stored language preference once on initial hydration
@@ -144,20 +147,34 @@ export function Shell({ children }: { children: ReactNode }) {
         {/* Sticky glassmorphic top header */}
         <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/85 pt-[var(--fw-safe-top)] backdrop-blur-md dark:border-stone-800/90 dark:bg-stone-900/88">
           <div className="mx-auto flex max-w-5xl items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4">
-            <Link to="/" className="group flex shrink-0 items-center gap-2 sm:gap-2.5">
-              <BrandLogo
-                size={30}
-                className="shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105"
-              />
-              <div className="flex items-baseline gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <Link to="/" className="group flex shrink-0 items-center gap-2 sm:gap-2.5">
+                <BrandLogo
+                  size={30}
+                  className="shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105"
+                />
                 <span className="whitespace-nowrap text-base font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
                   {t('brand')}
                 </span>
-                <span className="hidden rounded-full bg-orange-100/90 px-2 py-0.5 text-[10px] font-bold text-orange-700 dark:bg-orange-500/20 dark:text-orange-300 sm:inline-block">
-                  Beta
+              </Link>
+              <Link
+                to="/changelog"
+                title={`${APP_VERSION_LABEL} · ${t('changelog.navLabel')}`}
+                aria-label={`${APP_VERSION_LABEL} ${t('changelog.navLabel')}`}
+                className="relative inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100/90 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 ring-1 ring-amber-300/70 transition hover:bg-amber-200/80 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/35 dark:hover:bg-amber-500/30"
+              >
+                <span>{APP_STAGE}</span>
+                <span className="hidden font-semibold opacity-80 tabular-nums sm:inline">
+                  {APP_VERSION_LABEL}
                 </span>
-              </div>
-            </Link>
+                {hasUnseenChangelog && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-orange-600 dark:bg-orange-400"
+                    aria-label={t('changelog.newDotLabel')}
+                  />
+                )}
+              </Link>
+            </div>
 
             <nav className="ml-auto flex shrink-0 items-center gap-1 text-sm sm:gap-2">
               <button
@@ -291,11 +308,35 @@ export function Shell({ children }: { children: ReactNode }) {
               </ul>
             </div>
 
-            <div className="space-y-2 px-3.5 text-xs text-stone-400">
+            <div className="space-y-2.5 px-3.5 text-xs text-stone-400">
+              <Link
+                to="/changelog"
+                className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition ${
+                  isActive(pathname, '/changelog')
+                    ? 'border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-500/40 dark:bg-orange-500/15 dark:text-orange-300'
+                    : 'border-stone-200/80 bg-white/80 text-stone-600 hover:border-amber-300 hover:bg-amber-50/60 hover:text-stone-900 dark:border-stone-800 dark:bg-stone-900/70 dark:text-stone-300 dark:hover:border-amber-500/40'
+                }`}
+              >
+                <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold">
+                  <IconSparkles size={13} className="shrink-0 text-amber-500" />
+                  <span className="truncate">{t('changelog.navLabel')}</span>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1">
+                  <span className="text-[10.5px] font-bold tabular-nums opacity-80">
+                    {APP_VERSION_LABEL}
+                  </span>
+                  {hasUnseenChangelog && (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-orange-600 dark:bg-orange-400"
+                      aria-label={t('changelog.newDotLabel')}
+                    />
+                  )}
+                </span>
+              </Link>
               <button
                 type="button"
                 onClick={() => setGuideOpen(true)}
-                className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-600 transition hover:text-orange-700"
+                className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-600 transition hover:text-orange-700 dark:text-stone-300 dark:hover:text-orange-400"
               >
                 <IconHelpCircle size={14} className="text-orange-500" />
                 {t('onboarding.openGuide')}
@@ -314,7 +355,18 @@ export function Shell({ children }: { children: ReactNode }) {
           </main>
         </div>
 
-        <footer className="mx-auto max-w-5xl px-4 pb-28 pt-2 text-center text-xs text-stone-400 md:hidden">
+        <footer className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 pb-28 pt-2 text-center text-xs text-stone-400 md:hidden">
+          <Link
+            to="/changelog"
+            className="inline-flex items-center gap-1 font-semibold hover:text-stone-600 hover:underline"
+          >
+            <span className="tabular-nums">{APP_VERSION_LABEL}</span>
+            <span className="rounded-full bg-amber-100 px-1.5 py-0.2 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+              {APP_STAGE}
+            </span>
+            <span>· {t('changelog.navLabel')}</span>
+          </Link>
+          <span aria-hidden="true">·</span>
           <Link to="/terms" className="hover:text-stone-600 hover:underline">
             {t('termsLink')}
           </Link>
