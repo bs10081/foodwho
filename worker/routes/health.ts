@@ -8,6 +8,7 @@ health.get('/', async (c) => {
   const bindings = {
     d1: !!env.DB,
     kv: !!env.CACHE,
+    r2: !!env.MEDIA,
     ai: !!env.AI,
     do: !!env.FEED_CHANNELS,
     queue: !!env.NOTIFY_QUEUE,
@@ -26,6 +27,9 @@ health.get('/', async (c) => {
     service: 'foodwho',
     time: new Date().toISOString(),
     bindings,
+    integrations: {
+      telegram: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET),
+    },
     db: dbOk,
   })
 })

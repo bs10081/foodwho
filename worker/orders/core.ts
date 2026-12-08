@@ -158,10 +158,18 @@ export const TRANSITIONS: Record<
   { from: OrderStatus[]; to: OrderStatus; roles: OrderActorRole[] }
 > = {
   start_buying: { from: ['accepted'], to: 'buying', roles: ['runner'] },
-  mark_bought: { from: ['buying'], to: 'bought', roles: ['runner'] },
-  arrived: { from: ['bought'], to: 'at_pickup', roles: ['runner'] },
-  picked_up: { from: ['at_pickup'], to: 'picked_up', roles: ['buyer'] },
-  settle: { from: ['at_pickup', 'picked_up'], to: 'settled', roles: ['buyer', 'runner'] },
+  // Runner may skip directly from accepted -> bought or buying -> bought.
+  mark_bought: { from: ['accepted', 'buying'], to: 'bought', roles: ['runner'] },
+  // Runner may jump directly to at_pickup from any earlier active state.
+  arrived: { from: ['accepted', 'buying', 'bought'], to: 'at_pickup', roles: ['runner'] },
+  // Buyer can mark picked_up once the run is in progress (not blocked if runner forgot to tap).
+  picked_up: { from: ['buying', 'bought', 'at_pickup'], to: 'picked_up', roles: ['buyer'] },
+  // Bidirectional completion: either buyer or runner can settle once in buying+ (not from accepted).
+  settle: {
+    from: ['buying', 'bought', 'at_pickup', 'picked_up'],
+    to: 'settled',
+    roles: ['buyer', 'runner'],
+  },
   // The claimed helper steps back before buying (B non-blocking-2): the
   // request returns to the author (or expires if past its cutoff).
   runner_released: { from: ['accepted'], to: 'cancelled', roles: ['runner'] },

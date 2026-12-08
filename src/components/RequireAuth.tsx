@@ -1,24 +1,23 @@
 import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router'
-import { useTranslation } from 'react-i18next'
 
 import { useSession } from '../lib/auth-client.ts'
 
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { t } = useTranslation()
   const { data: session, isPending } = useSession()
   const location = useLocation()
 
   if (isPending) {
-    return <p className="text-stone-500">{t('time.loading')}</p>
+    return (
+      <div className="space-y-3 py-4" aria-busy="true">
+        <div className="h-7 w-36 rounded-xl fw-skeleton" />
+        <div className="h-36 rounded-3xl fw-skeleton" />
+      </div>
+    )
   }
   if (!session) {
-    return (
-      <Navigate
-        to={`/login?next=${encodeURIComponent(location.pathname)}`}
-        replace
-      />
-    )
+    const next = `${location.pathname}${location.search}`
+    return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />
   }
   return <>{children}</>
 }

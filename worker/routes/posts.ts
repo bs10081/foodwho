@@ -2,8 +2,24 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
-import { getSessionUser, requireUser, type AppUser } from '../auth/session.ts'
-import { translatePost } from '../ai/translate.ts'
+import { getSessionUser, isAdminEmail, requireUser, type AppUser } from '../auth/session.ts'
+import {
+  REACTION_EMOJIS,
+  emptyReactionCounts,
+  getUserSuspension,
+  loadEngagementForPosts,
+  writeAuditLog,
+  type ReactionEmoji,
+} from '../moderation/guard.ts'
+import {
+  isSuspiciouslyTruncated,
+  isTranslateRateLimited,
+  translateBatch,
+  translatePost,
+  translateText,
+  type TargetLang,
+  type TranslateContext,
+} from '../ai/translate.ts'
 import { mapsUrlForPlace } from '../ai/mapslink.ts'
 import {
   buildOrderConditionalOutboxInsert,
@@ -20,6 +36,8 @@ import {
   type OrderStatus,
 } from '../orders/core.ts'
 import { listUserSchools } from '../auth/school.ts'
+import { broadcastRealtime } from '../durable-objects/realtime-hub.ts'
+import { refreshTelegramPostCards, syncTelegramOrderCards } from '../telegram/sync.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
@@ -38,6 +56,80 @@ const MAX_FEE_OFFERED = 500
  *  for community-less posts too. */
 const OPEN_MARKETPLACE_CHANNEL = 'open-marketplace'
 
+const structuredItemSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  qty: z.number().int().min(1).max(20).default(1),
+  note: z.string().trim().max(200).nullable().optional(),
+})
+
+const menuItemSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  price: z.number().int().min(0).max(MEAL_PRICE_MAX).nullable().optional(),
+  note: z.string().trim().max(200).nullable().optional(),
+})
+
+const menuImageSchema = z.object({
+  r2Key: z.string().regex(/^menus\/[a-zA-Z0-9_-]{1,80}\/[a-zA-Z0-9_-]{1,80}\.(jpg|png|webp)$/),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+  width: z.number().int().min(1).max(10_000).nullable().optional(),
+  height: z.number().int().min(1).max(10_000).nullable().optional(),
+})
+
+/** Normalize & validate an optional external menu URL (strictly http/https). */
+function normalizeMenuUrl(raw: string | null | undefined): { ok: true; value: string | null } | { ok: false } {
+  if (raw == null) return { ok: true, value: null }
+  const trimmed = raw.trim()
+  if (!trimmed) return { ok: true, value: null }
+  if (trimmed.length > 500) return { ok: false }
+  const withScheme = /^www\./i.test(trimmed) ? `https://${trimmed}` : trimmed
+  try {
+    const parsed = new URL(withScheme)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false }
+    if (!parsed.hostname || !parsed.hostname.includes('.')) return { ok: false }
+    return { ok: true, value: parsed.toString() }
+  } catch {
+    return { ok: false }
+  }
+}
+
+type NormalizedMenuItem = {
+  name: string
+  price: number | null
+  note: string | null
+}
+
+function parseMenuItemsJson(raw: string | null | undefined): NormalizedMenuItem[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    const out: NormalizedMenuItem[] = []
+    for (const it of parsed) {
+      if (!it || typeof it !== 'object') continue
+      const obj = it as { name?: unknown; price?: unknown; note?: unknown }
+      if (typeof obj.name !== 'string' || !obj.name.trim()) continue
+      let price: number | null =
+        typeof obj.price === 'number' && Number.isFinite(obj.price) && obj.price >= 0
+          ? Math.min(MEAL_PRICE_MAX, Math.floor(obj.price))
+          : null
+      let note: string | null =
+        typeof obj.note === 'string' && obj.note.trim() ? obj.note.trim().slice(0, 200) : null
+      // Legacy store_menu entries encoded price inside note like "NT$199".
+      if (price == null && note) {
+        const m = note.match(/^(?:NT\$|\$)?\s*(\d{1,5})\s*元?$/i)
+        if (m) {
+          price = Math.min(MEAL_PRICE_MAX, Number(m[1]))
+          note = null
+        }
+      }
+      out.push({ name: obj.name.trim().slice(0, 200), price, note })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
 const createSchema = z.object({
   kind: z.enum(['request', 'offer']),
   body: z.string().trim().min(5).max(500),
@@ -51,8 +143,7 @@ const createSchema = z.object({
   meetAt: z.number().int().positive().nullable().optional(),
   cutoffAt: z.number().int().positive().nullable().optional(),
   storeId: z.string().nullable().optional(),
-  // R3 AI enhancement: sync the post's structured items into the store's
-  // shared menu (any signed-in user may update; provenance in store_menu).
+  // R3+R4 AI enhancement: sync reference menu into the store's shared menu.
   updateMenu: z.boolean().optional(),
   area: z.string().trim().min(1).max(40).nullable().optional(),
   pickupPointId: z.string().max(64).nullable().optional(),
@@ -60,16 +151,29 @@ const createSchema = z.object({
   // R2: offer runs may declare a hard seat cap (enforced at join time by a
   // single guarded write, see /:id/join). NULL/omitted = unlimited.
   capacity: z.number().int().min(1).max(MAX_CAPACITY).nullable().optional(),
-  items: z
-    .array(
-      z.object({
-        name: z.string().trim().min(1).max(200),
-        qty: z.number().int().min(1).max(20).default(1),
-        note: z.string().trim().max(200).nullable().optional(),
-      }),
-    )
-    .max(30)
-    .optional(),
+  // Author's own personal items (included in shopping list / order-sheet).
+  items: z.array(structuredItemSchema).max(30).optional(),
+  // Dedicated reference menu for this post (browsable for +1, NEVER dumped into order-sheet).
+  menuItems: z.array(menuItemSchema).max(100).optional(),
+  // Optional external menu URL (e.g. restaurant website) & original uploaded menu images in R2.
+  menuUrl: z.string().trim().max(500).nullable().optional(),
+  menuImages: z.array(menuImageSchema).max(5).optional(),
+})
+
+const editPostSchema = z.object({
+  body: z.string().trim().min(5).max(500).optional(),
+  meetAt: z.number().int().positive().nullable().optional(),
+  cutoffAt: z.number().int().positive().nullable().optional(),
+  area: z.string().trim().max(40).nullable().optional(),
+  pickupPointId: z.string().max(64).nullable().optional(),
+  feeOffered: z.number().int().min(0).max(MAX_FEE_OFFERED).nullable().optional(),
+  capacity: z.number().int().min(1).max(MAX_CAPACITY).nullable().optional(),
+  storeId: z.string().nullable().optional(),
+  items: z.array(structuredItemSchema).max(30).optional(),
+  menuItems: z.array(menuItemSchema).max(100).optional(),
+  menuUrl: z.string().trim().max(500).nullable().optional(),
+  menuImages: z.array(menuImageSchema).max(5).optional(),
+  updateMenu: z.boolean().optional(),
 })
 
 const joinSchema = z.object({
@@ -186,13 +290,22 @@ const PUBLIC_GET_ROUTES: RegExp[] = [
   /^\/api\/posts\/areas$/,
   /^\/api\/posts\/[^/]+$/,
   /^\/api\/posts\/[^/]+\/order-sheet$/,
+  /^\/api\/posts\/[^/]+\/comments$/,
+]
+// Public, IP-rate-limited translation routes that only read stored public D1 text
+// (non-hidden posts / non-deleted comments) so guests on / or /p/:id can translate.
+const PUBLIC_POST_ROUTES: RegExp[] = [
+  /^\/api\/posts\/[^/]+\/translate$/,
+  /^\/api\/posts\/[^/]+\/translate-fields$/,
+  /^\/api\/posts\/[^/]+\/comments\/[^/]+\/translate$/,
 ]
 posts.use('*', async (c, next) => {
   const p = new URL(c.req.url).pathname
-  const isPublicRead =
-    (c.req.method === 'GET' || c.req.method === 'HEAD') &&
-    PUBLIC_GET_ROUTES.some((re) => re.test(p))
-  if (isPublicRead) {
+  const isPublic =
+    ((c.req.method === 'GET' || c.req.method === 'HEAD') &&
+      PUBLIC_GET_ROUTES.some((re) => re.test(p))) ||
+    (c.req.method === 'POST' && PUBLIC_POST_ROUTES.some((re) => re.test(p)))
+  if (isPublic) {
     const session = await getSessionUser(c.env, c.req.raw.headers)
     if (session?.user) c.set('user', session.user as unknown as AppUser)
     await next()
@@ -224,7 +337,7 @@ posts.get('/feed', async (c) => {
   // Scope filter: ?lab= (optional community tag), ?school= (R3: school id
   // or 'open' for community-less posts), and/or ?area= (coarse region).
   // No parameters = the open marketplace feed (all recent posts).
-  const where = ['p.created_at > ?1']
+  const where = ['p.created_at > ?1', 'p.hidden_at IS NULL']
   const binds: (string | number)[] = [since]
   if (labParam != null) {
     binds.push(labParam)
@@ -278,15 +391,104 @@ posts.get('/feed', async (c) => {
     .all<Record<string, unknown>>()
 
   const now = Date.now()
-  const items = (res.results ?? []).map((p) => {
+  const rawRows = res.results ?? []
+  const authorIds = [...new Set(rawRows.map((p) => String(p.author_id)).filter(Boolean))]
+  const postIds = rawRows.map((p) => String(p.id))
+  const storeIds = [...new Set(rawRows.map((p) => (typeof p.store_id === 'string' ? p.store_id : '')).filter(Boolean))]
+  const [engagement, repRows, postMenuRows, storeMenuRows, menuImageRows] = await Promise.all([
+    loadEngagementForPosts(
+      c.env.DB,
+      postIds,
+      user?.id ?? null,
+    ),
+    authorIds.length > 0
+      ? c.env.DB
+          .prepare(
+            `SELECT ratee_id, COUNT(*) AS n, AVG(score) AS avg
+               FROM reviews
+              WHERE ratee_id IN (${authorIds.map(() => '?').join(', ')})
+              GROUP BY ratee_id`,
+          )
+          .bind(...authorIds)
+          .all<{ ratee_id: string; n: number; avg: number | null }>()
+      : Promise.resolve({ results: [] as { ratee_id: string; n: number; avg: number | null }[] }),
+    postIds.length > 0
+      ? c.env.DB
+          .prepare(`SELECT post_id, items FROM post_menu WHERE post_id IN (${postIds.map(() => '?').join(', ')})`)
+          .bind(...postIds)
+          .all<{ post_id: string; items: string }>()
+          .catch(() => ({ results: [] as { post_id: string; items: string }[] }))
+      : Promise.resolve({ results: [] as { post_id: string; items: string }[] }),
+    storeIds.length > 0
+      ? c.env.DB
+          .prepare(`SELECT store_id, items FROM store_menu WHERE store_id IN (${storeIds.map(() => '?').join(', ')})`)
+          .bind(...storeIds)
+          .all<{ store_id: string; items: string }>()
+          .catch(() => ({ results: [] as { store_id: string; items: string }[] }))
+      : Promise.resolve({ results: [] as { store_id: string; items: string }[] }),
+    postIds.length > 0
+      ? c.env.DB
+          .prepare(
+            `SELECT post_id, COUNT(*) AS n FROM post_menu_images
+              WHERE post_id IN (${postIds.map(() => '?').join(', ')})
+              GROUP BY post_id`,
+          )
+          .bind(...postIds)
+          .all<{ post_id: string; n: number }>()
+          .catch(() => ({ results: [] as { post_id: string; n: number }[] }))
+      : Promise.resolve({ results: [] as { post_id: string; n: number }[] }),
+  ])
+  const repByAuthor = new Map<string, { avgScore: number | null; reviewCount: number }>()
+  for (const r of repRows.results ?? []) {
+    const count = Number(r.n ?? 0)
+    repByAuthor.set(r.ratee_id, {
+      reviewCount: count,
+      avgScore: count > 0 && r.avg != null ? Math.round(Number(r.avg) * 10) / 10 : null,
+    })
+  }
+  const menuCountByPost = new Map<string, number>()
+  for (const pm of postMenuRows.results ?? []) {
+    menuCountByPost.set(pm.post_id, parseMenuItemsJson(pm.items).length)
+  }
+  const menuCountByStore = new Map<string, number>()
+  for (const sm of storeMenuRows.results ?? []) {
+    menuCountByStore.set(sm.store_id, parseMenuItemsJson(sm.items).length)
+  }
+  const menuImageCountByPost = new Map<string, number>()
+  for (const mi of menuImageRows.results ?? []) {
+    menuImageCountByPost.set(mi.post_id, Number(mi.n ?? 0))
+  }
+  const items = rawRows.map((p) => {
+    const eng = engagement.get(String(p.id))
+    const rep = repByAuthor.get(String(p.author_id)) ?? { avgScore: null, reviewCount: 0 }
+    const postMenuCnt = menuCountByPost.get(String(p.id))
+    const menuCount =
+      postMenuCnt !== undefined
+        ? postMenuCnt
+        : typeof p.store_id === 'string'
+          ? (menuCountByStore.get(p.store_id) ?? 0)
+          : 0
+    const rawTr = typeof p.body_translated === 'string' ? p.body_translated : null
+    const safeBodyTr =
+      rawTr && !isSuspiciouslyTruncated(String(p.body ?? ''), rawTr, uiLang as TargetLang)
+        ? rawTr
+        : null
     const item: Record<string, unknown> = {
       ...p,
+      body_translated: safeBodyTr,
       // Maps links are derived at display time from the place ID we are
       // allowed to keep plus our own store name; legacy display JSON in
       // map_meta / map_meta_json is no longer rendered (B4) and its stored
       // values remain untouched pending an approved cleanup.
       store_maps_uri: mapsUrlForStore(p),
       status: effectiveStatus(p as never, now),
+      comment_count: eng?.comment_count ?? 0,
+      reactions: eng?.reactions ?? emptyReactionCounts(),
+      my_reactions: eng?.my_reactions ?? [],
+      latest_comments: eng?.latest_comments ?? [],
+      author_reputation: rep,
+      menu_count: menuCount,
+      menu_image_count: menuImageCountByPost.get(String(p.id)) ?? 0,
     }
     // R1.5 privacy: a PRIVATE pickup point never travels with the post
     // except to the post author or the point's own owner; everyone else
@@ -313,6 +515,13 @@ posts.get('/feed', async (c) => {
 
 posts.post('/', async (c) => {
   const user = c.get('user')
+  const susp = await getUserSuspension(c.env.DB, user.id)
+  if (susp.suspended) {
+    return c.json(
+      { error: 'user_suspended', suspendedUntil: susp.suspendedUntil, reason: susp.reason },
+      403,
+    )
+  }
   const parsed = createSchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'invalid_body', issues: parsed.error.issues }, 400)
 
@@ -369,6 +578,15 @@ posts.post('/', async (c) => {
     )
   }
 
+  const menuUrlRes = normalizeMenuUrl(parsed.data.menuUrl)
+  if (!menuUrlRes.ok) return c.json({ error: 'invalid_menu_url' }, 400)
+  const menuImages = parsed.data.menuImages ?? []
+  for (const img of menuImages) {
+    if (!img.r2Key.startsWith(`menus/${user.id}/`)) {
+      return c.json({ error: 'invalid_menu_image' }, 403)
+    }
+  }
+
   const now = Date.now()
   if (parsed.data.kind === 'offer') {
     if (!parsed.data.cutoffAt || parsed.data.cutoffAt <= now) {
@@ -380,8 +598,8 @@ posts.post('/', async (c) => {
   const capacity = parsed.data.kind === 'offer' ? (parsed.data.capacity ?? null) : null
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
-      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at, area, pickup_point_id, fee_offered, capacity, school_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO posts (id, kind, lab_id, author_id, body, lang, store_id, meet_at, cutoff_at, status, created_at, area, pickup_point_id, fee_offered, capacity, school_id, menu_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       id,
       parsed.data.kind,
@@ -395,9 +613,10 @@ posts.post('/', async (c) => {
       now,
       area,
       pickupId,
-      parsed.data.feeOffered ?? null,
+      parsed.data.feeOffered ?? 0,
       capacity,
       schoolId,
+      menuUrlRes.value,
     ),
   ]
   if (parsed.data.items?.length) {
@@ -406,19 +625,54 @@ posts.post('/', async (c) => {
         'INSERT INTO structured (post_id, items, updated_at) VALUES (?, ?, ?)',
       ).bind(id, JSON.stringify(parsed.data.items), now),
     )
-    // R3 AI enhancement: optional shared-menu sync (compose checkbox).
-    if (parsed.data.updateMenu && parsed.data.storeId) {
-      stmts.push(
-        c.env.DB.prepare(
-          `INSERT INTO store_menu (store_id, items, updated_at, updated_by)
-           VALUES (?, ?, ?, ?)
-           ON CONFLICT (store_id) DO UPDATE SET
-             items = excluded.items,
-             updated_at = excluded.updated_at,
-             updated_by = excluded.updated_by`,
-        ).bind(parsed.data.storeId, JSON.stringify(parsed.data.items), now, user.id),
-      )
-    }
+  }
+  if (parsed.data.menuItems?.length) {
+    stmts.push(
+      c.env.DB.prepare(
+        'INSERT INTO post_menu (post_id, items, updated_at) VALUES (?, ?, ?)',
+      ).bind(id, JSON.stringify(parsed.data.menuItems), now),
+    )
+  }
+  menuImages.forEach((img, idx) => {
+    stmts.push(
+      c.env.DB.prepare(
+        `INSERT INTO post_menu_images (id, post_id, r2_key, mime_type, width, height, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        crypto.randomUUID(),
+        id,
+        img.r2Key,
+        img.mimeType,
+        img.width ?? null,
+        img.height ?? null,
+        idx,
+        now,
+      ),
+    )
+  })
+  // R3+R4 shared-menu sync: prefers dedicated `menuItems`; falls back to legacy `items`
+  // when older clients send `items` + `updateMenu: true`.
+  const menuForSync = parsed.data.menuItems?.length
+    ? parsed.data.menuItems.map((m) => ({
+        name: m.name,
+        qty: 1,
+        price: m.price ?? null,
+        note: m.note ?? (m.price != null ? `NT$${m.price}` : null),
+      }))
+    : parsed.data.items?.length
+      ? parsed.data.items
+      : null
+  if (parsed.data.updateMenu && parsed.data.storeId && menuForSync) {
+    stmts.push(
+      c.env.DB.prepare(
+        `INSERT INTO store_menu (store_id, items, updated_at, updated_by)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (store_id) DO UPDATE SET
+           items = excluded.items,
+           updated_at = excluded.updated_at,
+           updated_by = excluded.updated_by`,
+      ).bind(parsed.data.storeId, JSON.stringify(menuForSync), now, user.id),
+    )
   }
   await c.env.DB.batch(stmts)
 
@@ -431,6 +685,8 @@ posts.post('/', async (c) => {
     c.executionCtx.waitUntil(stub.scheduleWake(parsed.data.cutoffAt))
   }
 
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'feed', id, reason: 'created' })
+
   return c.json({ id }, 201)
 })
 
@@ -442,7 +698,7 @@ posts.get('/areas', async (c) => {
   const res = await c.env.DB
     .prepare(
       `SELECT area, COUNT(*) AS n FROM posts
-        WHERE area IS NOT NULL AND created_at > ?1
+        WHERE area IS NOT NULL AND hidden_at IS NULL AND created_at > ?1
         GROUP BY area
         UNION ALL
         SELECT area, 0 AS n FROM pickup_points
@@ -473,12 +729,36 @@ posts.get('/areas', async (c) => {
 
 posts.get('/:id', async (c) => {
   const viewer = c.get('user') as AppUser | undefined
+  const postId = c.req.param('id') ?? ''
+  const uiLang = ['zh-TW', 'en'].includes(c.req.query('lang') ?? '')
+    ? (c.req.query('lang') as string)
+    : (viewer?.lang ?? 'zh-TW')
   const post = await c.env.DB.prepare(
-    `SELECT p.*, u.name AS author_name FROM posts p JOIN user u ON u.id = p.author_id WHERE p.id = ?1`,
+    `SELECT p.*, u.name AS author_name,
+        s.canonical_name AS store_name,
+        s.place_id AS store_place_id,
+        pp.name AS pickup_point_name,
+        pp.visibility AS pickup_visibility,
+        pp.owner_id AS pickup_owner_id,
+        sch.name AS school_name,
+        tr.body_translated AS body_translated,
+        (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.status NOT IN ('cancelled','expired')) AS join_count,
+        (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
+        (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.buyer_id = ?2 AND o.status NOT IN ('cancelled','expired')) AS mine
+       FROM posts p JOIN user u ON u.id = p.author_id
+       LEFT JOIN stores s ON s.id = p.store_id
+       LEFT JOIN pickup_points pp ON pp.id = p.pickup_point_id
+       LEFT JOIN schools sch ON sch.id = p.school_id
+       LEFT JOIN post_translations tr ON tr.post_id = p.id AND tr.lang = ?3
+      WHERE p.id = ?1`,
   )
-    .bind(c.req.param('id'))
+    .bind(postId, viewer?.id ?? '', uiLang)
     .first<Record<string, unknown>>()
   if (!post) return c.json({ error: 'not_found' }, 404)
+  const viewerIsAdmin = viewer != null && isAdminEmail(c.env, viewer.email)
+  if (post.hidden_at != null && !viewerIsAdmin) {
+    return c.json({ error: 'not_found' }, 404)
+  }
   // R1.5: mutually blocked pairs do not see each other's posts at all.
   if (viewer && post.author_id != null && (await blockedEitherWay(c.env.DB, viewer.id, String(post.author_id)))) {
     return c.json({ error: 'not_found' }, 404)
@@ -487,34 +767,119 @@ posts.get('/:id', async (c) => {
   // R2: participation is read from ORDERS - the single authority for who
   // is in a run (design review B-3). help rows stay responses-only: a
   // raised hand is not an order. Cancelled/expired orders dropped out.
-  const joinRows = await c.env.DB.prepare(
-    `SELECT o.id, o.buyer_id AS user_id, 'join' AS kind, o.item_text, o.qty, o.note,
-            o.meal_price_est AS price_est, o.created_at, u.name AS user_name
-     FROM orders o JOIN user u ON u.id = o.buyer_id
-     WHERE o.post_id = ?1 AND o.status NOT IN ('cancelled','expired') ORDER BY o.created_at`,
-  )
-    .bind(c.req.param('id'))
-    .all<Record<string, unknown>>()
-  const helpRows = await c.env.DB.prepare(
-    `SELECT r.id, r.user_id, r.kind, r.item_text, r.qty, r.note, r.price_est, r.created_at, u.name AS user_name
-     FROM responses r JOIN user u ON u.id = r.user_id WHERE r.post_id = ?1 AND r.kind = 'help' ORDER BY r.created_at`,
-  )
-    .bind(c.req.param('id'))
-    .all<Record<string, unknown>>()
+  const [joinRows, helpRows, structured, postMenuRow, storeMenuRow, claim, repRow, menuImageRows] =
+    await Promise.all([
+      c.env.DB.prepare(
+        `SELECT o.id, o.buyer_id AS user_id, 'join' AS kind, o.item_text, o.qty, o.note,
+                COALESCE(o.meal_price_actual, o.meal_price_est) AS price_est,
+                o.status AS order_status, o.fee_amount, o.created_at, u.name AS user_name
+         FROM orders o JOIN user u ON u.id = o.buyer_id
+         WHERE o.post_id = ?1 AND o.status NOT IN ('cancelled','expired') ORDER BY o.created_at`,
+      )
+        .bind(postId)
+        .all<Record<string, unknown>>(),
+      c.env.DB.prepare(
+        `SELECT r.id, r.user_id, r.kind, r.item_text, r.qty, r.note, r.price_est, r.created_at, u.name AS user_name
+         FROM responses r JOIN user u ON u.id = r.user_id WHERE r.post_id = ?1 AND r.kind = 'help' ORDER BY r.created_at`,
+      )
+        .bind(postId)
+        .all<Record<string, unknown>>(),
+      c.env.DB.prepare('SELECT items FROM structured WHERE post_id = ?')
+        .bind(postId)
+        .first<{ items: string }>(),
+      c.env.DB.prepare('SELECT items FROM post_menu WHERE post_id = ?')
+        .bind(postId)
+        .first<{ items: string }>()
+        .catch(() => null),
+      typeof post.store_id === 'string' && post.store_id
+        ? c.env.DB.prepare('SELECT items FROM store_menu WHERE store_id = ?')
+            .bind(post.store_id)
+            .first<{ items: string }>()
+            .catch(() => null)
+        : Promise.resolve(null),
+      c.env.DB.prepare(
+        `SELECT c.responder_id, c.created_at, u.name AS responder_name
+         FROM claims c JOIN user u ON u.id = c.responder_id WHERE c.post_id = ?`,
+      )
+        .bind(postId)
+        .first<{ responder_id: string; created_at: number; responder_name: string }>(),
+      c.env.DB.prepare('SELECT COUNT(*) AS n, AVG(score) AS avg FROM reviews WHERE ratee_id = ?')
+        .bind(String(post.author_id))
+        .first<{ n: number; avg: number | null }>(),
+      c.env.DB.prepare(
+        `SELECT id, r2_key, mime_type, width, height, sort_order
+           FROM post_menu_images
+          WHERE post_id = ?
+          ORDER BY sort_order ASC, created_at ASC`,
+      )
+        .bind(postId)
+        .all<{
+          id: string
+          r2_key: string
+          mime_type: string
+          width: number | null
+          height: number | null
+          sort_order: number
+        }>()
+        .catch(() => ({
+          results: [] as {
+            id: string
+            r2_key: string
+            mime_type: string
+            width: number | null
+            height: number | null
+            sort_order: number
+          }[],
+        })),
+    ])
 
-  const structured = await c.env.DB.prepare(
-    'SELECT items FROM structured WHERE post_id = ?',
-  )
-    .bind(c.req.param('id'))
-    .first<{ items: string }>()
+  // Coarse involvement & chat-eligibility flags
+  const isAuthor = viewer != null && post.author_id === viewer.id
+  const claimOrder =
+    claim && (isAuthor || (viewer != null && claim.responder_id === viewer.id))
+      ? await c.env.DB.prepare(
+          `SELECT id, status FROM orders
+            WHERE post_id = ? AND status NOT IN ('cancelled','expired')
+            ORDER BY created_at DESC LIMIT 1`,
+        )
+          .bind(postId)
+          .first<{ id: string; status: string }>()
+      : null
 
-  // Claim (assigned buyer) for the detail view. Feed list stays lean on purpose.
-  const claim = await c.env.DB.prepare(
-    `SELECT c.responder_id, c.created_at, u.name AS responder_name
-     FROM claims c JOIN user u ON u.id = c.responder_id WHERE c.post_id = ?`,
-  )
-    .bind(c.req.param('id'))
-    .first<{ responder_id: string; created_at: number; responder_name: string }>()
+  // Batch unread message counts for every order the viewer participates in on this post.
+  const chatOrderIds: string[] = []
+  if (viewer) {
+    for (const jr of joinRows.results ?? []) {
+      if (isAuthor || jr.user_id === viewer.id) {
+        chatOrderIds.push(String(jr.id))
+      }
+    }
+    if (claimOrder && !chatOrderIds.includes(claimOrder.id)) {
+      chatOrderIds.push(claimOrder.id)
+    }
+  }
+  const unreadByOrder = new Map<string, number>()
+  if (viewer && chatOrderIds.length > 0) {
+    try {
+      const ph = chatOrderIds.map(() => '?').join(',')
+      const unreadRows = await c.env.DB.prepare(
+        `SELECT cv.order_id, COUNT(m.id) AS unread
+           FROM messages m
+           JOIN conversations cv ON cv.id = m.conversation_id
+          WHERE cv.order_id IN (${ph})
+            AND m.sender_id != ?
+            AND m.read_at IS NULL
+          GROUP BY cv.order_id`,
+      )
+        .bind(...chatOrderIds, viewer.id)
+        .all<{ order_id: string; unread: number }>()
+      for (const u of unreadRows.results ?? []) {
+        unreadByOrder.set(u.order_id, Number(u.unread ?? 0))
+      }
+    } catch {
+      /* pre-0016 fallback */
+    }
+  }
 
   // R2 detail privacy (PM decision, tighter than R1.5): per-person item
   // text, personal notes and per-person price estimates belong to the post
@@ -529,14 +894,34 @@ posts.get('/:id', async (c) => {
   const merged = [...(joinRows.results ?? []), ...(helpRows.results ?? [])].sort(
     (a, b) => Number(a.created_at) - Number(b.created_at),
   )
-  const visibleResponses = merged.map((r) =>
-    canSeeRow(r) ? r : { ...r, user_id: null, item_text: null, note: null, price_est: null },
-  )
+  const visibleResponses = merged.map((r) => {
+    if (!canSeeRow(r)) {
+      return {
+        ...r,
+        user_id: null,
+        item_text: null,
+        note: null,
+        price_est: null,
+        can_chat: false,
+        unread_messages: 0,
+      }
+    }
+    const canChat =
+      r.kind === 'join' && viewer != null && (isAuthor || r.user_id === viewer.id)
+    return {
+      ...r,
+      can_chat: canChat,
+      unread_messages: canChat ? (unreadByOrder.get(String(r.id)) ?? 0) : 0,
+    }
+  })
 
   // Coarse involvement (account ids / structured notes) keeps R1.5 rules.
+  const isPickupOwner = viewer != null && post.pickup_owner_id === viewer.id
+  const viewerHelped =
+    viewer != null && (helpRows.results ?? []).some((r) => r.user_id === viewer.id)
   const involved =
     viewer != null &&
-    (post.author_id === viewer.id ||
+    (isAuthor ||
       claim?.responder_id === viewer.id ||
       merged.some((r) => r.user_id === viewer.id))
   let visibleStructured: unknown = null
@@ -551,29 +936,530 @@ posts.get('/:id', async (c) => {
       : items.map((it) => ({ ...it, note: null }))
   }
 
+  const engagement = await loadEngagementForPosts(c.env.DB, [postId], viewer?.id ?? null)
+  const eng = engagement.get(postId)
+  const rawDetailTr = typeof post.body_translated === 'string' ? post.body_translated : null
+  const safeDetailTr =
+    rawDetailTr && !isSuspiciouslyTruncated(String(post.body ?? ''), rawDetailTr, uiLang as TargetLang)
+      ? rawDetailTr
+      : null
+  const outPost: Record<string, unknown> = {
+    ...post,
+    body_translated: safeDetailTr,
+    store_maps_uri: mapsUrlForStore(post),
+    author_id: involved ? post.author_id : null,
+    pickup_point_id: involved ? post.pickup_point_id : null,
+    status: effectiveStatus(post as never, Date.now()),
+    is_author: isAuthor,
+    viewer_helped: viewerHelped,
+    comment_count: eng?.comment_count ?? 0,
+    reactions: eng?.reactions ?? emptyReactionCounts(),
+    my_reactions: eng?.my_reactions ?? [],
+  }
+  if (post.pickup_visibility !== 'public' && !isAuthor && !isPickupOwner) {
+    outPost.pickup_point_name = null
+    outPost.pickup_point_id = null
+  }
+  delete outPost.pickup_visibility
+  delete outPost.pickup_owner_id
+  delete outPost.store_place_id
+
+  const reviewCount = Number(repRow?.n ?? 0)
+  const authorReputation = {
+    reviewCount,
+    avgScore: reviewCount > 0 && repRow?.avg != null ? Math.round(Number(repRow.avg) * 10) / 10 : null,
+  }
+
+  const menuItems = postMenuRow
+    ? parseMenuItemsJson(postMenuRow.items)
+    : storeMenuRow
+      ? parseMenuItemsJson(storeMenuRow.items)
+      : []
+
+  const menuImages = (menuImageRows.results ?? []).map((img) => ({
+    id: img.id,
+    r2_key: img.r2_key,
+    url: `/api/media/${img.r2_key}`,
+    mime_type: img.mime_type,
+    width: img.width,
+    height: img.height,
+  }))
+
   return c.json({
-    post: {
-      ...post,
-      author_id: involved ? post.author_id : null,
-      pickup_point_id: involved ? post.pickup_point_id : null,
-      status: effectiveStatus(post as never, Date.now()),
-    },
+    post: outPost,
     responses: visibleResponses,
     structured: visibleStructured,
+    menu: menuItems,
+    menu_images: menuImages,
     claim: claim
-      ? { ...claim, responder_id: involved ? claim.responder_id : null }
+      ? {
+          ...claim,
+          responder_id: involved ? claim.responder_id : null,
+          order_id: claimOrder ? claimOrder.id : null,
+          order_status: claimOrder ? claimOrder.status : null,
+          unread_messages: claimOrder ? (unreadByOrder.get(claimOrder.id) ?? 0) : 0,
+        }
       : null,
+    author_reputation: authorReputation,
   })
 })
 
-// Lazy on-read translation (cached per post+lang forever).
+/**
+ * PATCH /api/posts/:id — author edits post details, reference menu (`menuItems`),
+ * and/or their own personal items (`items`) without recreating the post or
+ * losing existing participants / share link.
+ */
+posts.patch('/:id', async (c) => {
+  const user = c.get('user')
+  const postId = c.req.param('id') ?? ''
+  const post = await c.env.DB.prepare('SELECT * FROM posts WHERE id = ?')
+    .bind(postId)
+    .first<{
+      id: string
+      kind: 'request' | 'offer'
+      lab_id: string | null
+      author_id: string
+      body: string
+      store_id: string | null
+      meet_at: number | null
+      cutoff_at: number | null
+      status: string
+      area: string | null
+      pickup_point_id: string | null
+      fee_offered: number | null
+      capacity: number | null
+      menu_url: string | null
+    }>()
+  if (!post) return c.json({ error: 'not_found' }, 404)
+  if (post.author_id !== user.id) return c.json({ error: 'forbidden' }, 403)
+  if (post.status === 'cancelled' || post.status === 'expired') {
+    return c.json({ error: 'post_terminal' }, 409)
+  }
+
+  const parsed = editPostSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body', issues: parsed.error.issues }, 400)
+  const d = parsed.data
+  const now = Date.now()
+
+  // Validate pickup point if changed
+  let nextPickupId = post.pickup_point_id
+  let nextArea = d.area !== undefined ? (d.area?.trim() || null) : post.area
+  if (d.pickupPointId !== undefined) {
+    if (d.pickupPointId) {
+      const pp = await c.env.DB
+        .prepare('SELECT owner_id, area, visibility, archived_at FROM pickup_points WHERE id = ?')
+        .bind(d.pickupPointId)
+        .first<{ owner_id: string; area: string | null; visibility: string; archived_at: number | null }>()
+      if (!pp || pp.archived_at != null) return c.json({ error: 'invalid_pickup_point' }, 400)
+      if (pp.owner_id !== user.id && pp.visibility !== 'public') {
+        return c.json({ error: 'pickup_point_not_available' }, 403)
+      }
+      nextPickupId = d.pickupPointId
+      if (d.area === undefined && nextArea == null) nextArea = pp.area
+    } else {
+      nextPickupId = null
+    }
+  }
+
+  // Validate cutoffAt if changed on an open offer
+  let nextCutoff = post.cutoff_at
+  if (d.cutoffAt !== undefined) {
+    if (post.kind === 'offer' && post.status === 'open') {
+      if (!d.cutoffAt || d.cutoffAt <= now) {
+        return c.json({ error: 'offer_requires_future_cutoff' }, 400)
+      }
+    }
+    nextCutoff = d.cutoffAt
+  }
+
+  // Validate capacity if changed on an offer (must not drop below already joined qty)
+  let nextCapacity = post.capacity
+  if (d.capacity !== undefined && post.kind === 'offer') {
+    if (d.capacity != null) {
+      const joined = await c.env.DB
+        .prepare(`SELECT COALESCE(SUM(qty), 0) AS n FROM orders WHERE post_id = ? AND status IN ${ACTIVE_SQL}`)
+        .bind(postId)
+        .first<{ n: number }>()
+      if (Number(joined?.n ?? 0) > d.capacity) {
+        return c.json({ error: 'capacity_below_joined', current: Number(joined?.n ?? 0) }, 409)
+      }
+    }
+    nextCapacity = d.capacity
+  }
+
+  const nextBody = d.body ?? post.body
+  const nextMeet = d.meetAt !== undefined ? d.meetAt : post.meet_at
+  const nextFee =
+    d.feeOffered !== undefined ? (d.feeOffered ?? 0) : post.fee_offered
+  const nextStoreId = d.storeId !== undefined ? d.storeId : post.store_id
+  let nextMenuUrl = post.menu_url ?? null
+  if (d.menuUrl !== undefined) {
+    const urlRes = normalizeMenuUrl(d.menuUrl)
+    if (!urlRes.ok) return c.json({ error: 'invalid_menu_url' }, 400)
+    nextMenuUrl = urlRes.value
+  }
+
+  let removedR2Keys: string[] = []
+  if (d.menuImages !== undefined) {
+    const existingRows = await c.env.DB.prepare(
+      'SELECT r2_key FROM post_menu_images WHERE post_id = ?',
+    )
+      .bind(postId)
+      .all<{ r2_key: string }>()
+      .catch(() => ({ results: [] as { r2_key: string }[] }))
+    const existingKeys = new Set((existingRows.results ?? []).map((r) => r.r2_key))
+    for (const img of d.menuImages) {
+      if (!img.r2Key.startsWith(`menus/${user.id}/`) && !existingKeys.has(img.r2Key)) {
+        return c.json({ error: 'invalid_menu_image' }, 403)
+      }
+    }
+    const nextKeys = new Set(d.menuImages.map((img) => img.r2Key))
+    removedR2Keys = [...existingKeys].filter((k) => !nextKeys.has(k))
+  }
+
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB
+      .prepare(
+        `UPDATE posts
+            SET body = ?, meet_at = ?, cutoff_at = ?, area = ?, pickup_point_id = ?,
+                fee_offered = ?, capacity = ?, store_id = ?, menu_url = ?
+          WHERE id = ?`,
+      )
+      .bind(
+        nextBody,
+        nextMeet,
+        nextCutoff,
+        nextArea,
+        nextPickupId,
+        nextFee,
+        nextCapacity,
+        nextStoreId,
+        nextMenuUrl,
+        postId,
+      ),
+  ]
+
+  if (d.body !== undefined && d.body !== post.body) {
+    stmts.push(c.env.DB.prepare('DELETE FROM post_translations WHERE post_id = ?').bind(postId))
+  }
+
+  if (d.items !== undefined) {
+    if (d.items.length > 0) {
+      stmts.push(
+        c.env.DB
+          .prepare(
+            `INSERT INTO structured (post_id, items, updated_at) VALUES (?, ?, ?)
+             ON CONFLICT (post_id) DO UPDATE SET items = excluded.items, updated_at = excluded.updated_at`,
+          )
+          .bind(postId, JSON.stringify(d.items), now),
+      )
+    } else {
+      stmts.push(c.env.DB.prepare('DELETE FROM structured WHERE post_id = ?').bind(postId))
+    }
+  }
+
+  if (d.menuItems !== undefined) {
+    if (d.menuItems.length > 0) {
+      stmts.push(
+        c.env.DB
+          .prepare(
+            `INSERT INTO post_menu (post_id, items, updated_at) VALUES (?, ?, ?)
+             ON CONFLICT (post_id) DO UPDATE SET items = excluded.items, updated_at = excluded.updated_at`,
+          )
+          .bind(postId, JSON.stringify(d.menuItems), now),
+      )
+      if (d.updateMenu && nextStoreId) {
+        const synced = d.menuItems.map((m) => ({
+          name: m.name,
+          qty: 1,
+          price: m.price ?? null,
+          note: m.note ?? (m.price != null ? `NT$${m.price}` : null),
+        }))
+        stmts.push(
+          c.env.DB
+            .prepare(
+              `INSERT INTO store_menu (store_id, items, updated_at, updated_by)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (store_id) DO UPDATE SET
+                 items = excluded.items,
+                 updated_at = excluded.updated_at,
+                 updated_by = excluded.updated_by`,
+            )
+            .bind(nextStoreId, JSON.stringify(synced), now, user.id),
+        )
+      }
+    } else {
+      stmts.push(c.env.DB.prepare('DELETE FROM post_menu WHERE post_id = ?').bind(postId))
+    }
+  }
+
+  if (d.menuImages !== undefined) {
+    stmts.push(c.env.DB.prepare('DELETE FROM post_menu_images WHERE post_id = ?').bind(postId))
+    d.menuImages.forEach((img, idx) => {
+      stmts.push(
+        c.env.DB.prepare(
+          `INSERT INTO post_menu_images (id, post_id, r2_key, mime_type, width, height, sort_order, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(
+          crypto.randomUUID(),
+          postId,
+          img.r2Key,
+          img.mimeType,
+          img.width ?? null,
+          img.height ?? null,
+          idx,
+          now,
+        ),
+      )
+    })
+  }
+
+  await c.env.DB.batch(stmts)
+
+  if (removedR2Keys.length > 0 && c.env.MEDIA) {
+    c.executionCtx.waitUntil(
+      (async () => {
+        for (const key of removedR2Keys) {
+          try {
+            const stillRef = await c.env.DB.prepare(
+              'SELECT 1 AS ok FROM post_menu_images WHERE r2_key = ? LIMIT 1',
+            )
+              .bind(key)
+              .first<{ ok: number }>()
+            if (!stillRef) {
+              await c.env.MEDIA.delete(key)
+            }
+          } catch (err) {
+            console.warn('[posts] cleanup removed R2 key failed', key, String(err))
+          }
+        }
+      })(),
+    )
+  }
+
+  if (d.cutoffAt !== undefined && nextCutoff && post.status === 'open') {
+    const channelName = post.lab_id ?? OPEN_MARKETPLACE_CHANNEL
+    const stub = c.env.FEED_CHANNELS.get(c.env.FEED_CHANNELS.idFromName(channelName))
+    c.executionCtx.waitUntil(stub.scheduleWake(nextCutoff))
+  }
+
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: postId, reason: 'edited' })
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'feed', id: postId, reason: 'edited' })
+  return c.json({ ok: true })
+})
+
+// Lazy on-read / on-demand translation via local AI (cached per post+lang).
 posts.post('/:id/translate', async (c) => {
-  const req = (await c.req.json().catch(() => ({}))) as { lang?: string }
+  const req = (await c.req.json().catch(() => ({}))) as { lang?: string; force?: boolean }
   const lang = req.lang === 'en' || req.lang === 'zh-TW' ? req.lang : null
   if (!lang) return c.json({ error: 'invalid_lang' }, 400)
-  const translated = await translatePost(c.env, c.req.param('id') ?? '', lang)
-  if (translated == null) return c.json({ error: 'not_found' }, 404)
-  return c.json({ translated })
+
+  const ip = c.req.raw.headers.get('cf-connecting-ip') ?? 'local'
+  const hour = Math.floor(Date.now() / 3_600_000)
+  if (await isTranslateRateLimited(c.env.DB, `tr:pub:${hour}:${ip}`, 160)) {
+    return c.json({ error: 'rate_limited' }, 429)
+  }
+
+  try {
+    const res = await translatePost(c.env, c.req.param('id') ?? '', lang, {
+      force: Boolean(req.force),
+    })
+    if (!res) return c.json({ error: 'not_found' }, 404)
+    return c.json(res)
+  } catch (err) {
+    console.error('[translate:post] failed', String(err))
+    return c.json({ error: 'translation_failed' }, 502)
+  }
+})
+
+/**
+ * POST /api/posts/:id/translate-fields — batch-translate all visible structured
+ * fields on a post (store, school, area, pickup, reference menu, author items,
+ * participant items & notes, latest comments) while strictly respecting the
+ * exact same privacy rules as GET /api/posts/:id.
+ */
+posts.post('/:id/translate-fields', async (c) => {
+  const viewer = c.get('user') as AppUser | undefined
+  const postId = c.req.param('id') ?? ''
+  const req = (await c.req.json().catch(() => ({}))) as { lang?: string }
+  const lang = req.lang === 'en' || req.lang === 'zh-TW' ? (req.lang as TargetLang) : null
+  if (!lang) return c.json({ error: 'invalid_lang' }, 400)
+
+  const post = await c.env.DB.prepare(
+    `SELECT p.id, p.author_id, p.store_id, p.area, p.hidden_at,
+            s.canonical_name AS store_name,
+            pp.name AS pickup_point_name, pp.visibility AS pickup_visibility, pp.owner_id AS pickup_owner_id,
+            sch.name AS school_name
+       FROM posts p
+       LEFT JOIN stores s ON s.id = p.store_id
+       LEFT JOIN pickup_points pp ON pp.id = p.pickup_point_id
+       LEFT JOIN schools sch ON sch.id = p.school_id
+      WHERE p.id = ?`,
+  )
+    .bind(postId)
+    .first<{
+      id: string
+      author_id: string
+      store_id: string | null
+      area: string | null
+      hidden_at: number | null
+      store_name: string | null
+      pickup_point_name: string | null
+      pickup_visibility: string | null
+      pickup_owner_id: string | null
+      school_name: string | null
+    }>()
+  const viewerIsAdmin = viewer != null && isAdminEmail(c.env, viewer.email)
+  if (!post || (post.hidden_at != null && !viewerIsAdmin)) {
+    return c.json({ error: 'not_found' }, 404)
+  }
+  if (viewer && (await blockedEitherWay(c.env.DB, viewer.id, post.author_id))) {
+    return c.json({ error: 'not_found' }, 404)
+  }
+
+  const ip = c.req.raw.headers.get('cf-connecting-ip') ?? 'local'
+  const hour = Math.floor(Date.now() / 3_600_000)
+  const rlKey = viewer ? `tr:user:${Math.floor(Date.now() / 86_400_000)}:${viewer.id}` : `tr:pub:${hour}:${ip}`
+  const rlLimit = viewer ? 300 : 160
+  if (await isTranslateRateLimited(c.env.DB, rlKey, rlLimit)) {
+    return c.json({ error: 'rate_limited' }, 429)
+  }
+
+  const [joinRows, structured, postMenuRow, storeMenuRow, claim, latestComments] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT o.buyer_id AS user_id, o.item_text, o.note
+         FROM orders o
+        WHERE o.post_id = ? AND o.status NOT IN ('cancelled','expired')`,
+    )
+      .bind(postId)
+      .all<{ user_id: string; item_text: string | null; note: string | null }>(),
+    c.env.DB.prepare('SELECT items FROM structured WHERE post_id = ?')
+      .bind(postId)
+      .first<{ items: string }>(),
+    c.env.DB.prepare('SELECT items FROM post_menu WHERE post_id = ?')
+      .bind(postId)
+      .first<{ items: string }>()
+      .catch(() => null),
+    post.store_id
+      ? c.env.DB.prepare('SELECT items FROM store_menu WHERE store_id = ?')
+          .bind(post.store_id)
+          .first<{ items: string }>()
+          .catch(() => null)
+      : Promise.resolve(null),
+    c.env.DB.prepare('SELECT responder_id FROM claims WHERE post_id = ?')
+      .bind(postId)
+      .first<{ responder_id: string }>(),
+    c.env.DB.prepare(
+      `SELECT body FROM post_comments
+        WHERE post_id = ? AND deleted_at IS NULL
+        ORDER BY created_at DESC LIMIT 5`,
+    )
+      .bind(postId)
+      .all<{ body: string }>()
+      .catch(() => ({ results: [] as { body: string }[] })),
+  ])
+
+  const isAuthor = viewer != null && post.author_id === viewer.id
+  const isPickupOwner = viewer != null && post.pickup_owner_id === viewer.id
+  const canSeeRow = (uid: string) =>
+    viewer != null && (isAuthor || claim?.responder_id === viewer.id || uid === viewer.id)
+  const involved =
+    viewer != null &&
+    (isAuthor ||
+      claim?.responder_id === viewer.id ||
+      (joinRows.results ?? []).some((r) => r.user_id === viewer.id))
+
+  const batchItems: { text: string; context: TranslateContext }[] = []
+  const push = (val: string | null | undefined, context: TranslateContext) => {
+    if (typeof val === 'string' && val.trim()) {
+      batchItems.push({ text: val.trim(), context })
+    }
+  }
+
+  push(post.store_name, 'place')
+  push(post.school_name, 'place')
+  push(post.area, 'place')
+  if (post.pickup_visibility === 'public' || isAuthor || isPickupOwner) {
+    push(post.pickup_point_name, 'place')
+  }
+
+  const menuList = postMenuRow
+    ? parseMenuItemsJson(postMenuRow.items)
+    : storeMenuRow
+      ? parseMenuItemsJson(storeMenuRow.items)
+      : []
+  for (const m of menuList) {
+    push(m.name, 'item')
+    push(m.note, 'note')
+  }
+
+  if (structured?.items) {
+    try {
+      const items = JSON.parse(structured.items) as { name?: string; note?: string | null }[]
+      for (const it of items) {
+        push(it.name, 'item')
+        if (involved) push(it.note, 'note')
+      }
+    } catch {
+      /* ignore malformed JSON */
+    }
+  }
+
+  for (const r of joinRows.results ?? []) {
+    if (!canSeeRow(r.user_id)) continue
+    push(r.item_text, 'item')
+    push(r.note, 'note')
+  }
+
+  for (const cm of latestComments.results ?? []) {
+    push(cm.body, 'comment')
+  }
+
+  try {
+    const res = await translateBatch(c.env, batchItems, lang)
+    return c.json({ translations: res.translations })
+  } catch (err) {
+    console.error('[translate:post-fields] failed', String(err))
+    return c.json({ error: 'translation_failed' }, 502)
+  }
+})
+
+// On-demand / auto translation for public post comments via local AI.
+posts.post('/:id/comments/:commentId/translate', async (c) => {
+  const req = (await c.req.json().catch(() => ({}))) as { lang?: string; force?: boolean }
+  const lang = req.lang === 'en' || req.lang === 'zh-TW' ? req.lang : null
+  if (!lang) return c.json({ error: 'invalid_lang' }, 400)
+
+  const postId = c.req.param('id') ?? ''
+  const commentId = c.req.param('commentId') ?? ''
+  const row = await c.env.DB
+    .prepare(
+      `SELECT cm.body
+         FROM post_comments cm
+         JOIN posts p ON p.id = cm.post_id
+        WHERE cm.id = ? AND cm.post_id = ? AND cm.deleted_at IS NULL AND p.hidden_at IS NULL`,
+    )
+    .bind(commentId, postId)
+    .first<{ body: string }>()
+  if (!row) return c.json({ error: 'not_found' }, 404)
+
+  const ip = c.req.raw.headers.get('cf-connecting-ip') ?? 'local'
+  const hour = Math.floor(Date.now() / 3_600_000)
+  if (await isTranslateRateLimited(c.env.DB, `tr:pub:${hour}:${ip}`, 160)) {
+    return c.json({ error: 'rate_limited' }, 429)
+  }
+
+  try {
+    const res = await translateText(c.env, row.body, lang, {
+      context: 'comment',
+      force: Boolean(req.force),
+    })
+    if (!res) return c.json({ error: 'not_found' }, 404)
+    return c.json(res)
+  } catch (err) {
+    console.error('[translate:comment] failed', String(err))
+    return c.json({ error: 'translation_failed' }, 502)
+  }
 })
 
 // OFFER: aggregated shopping list (order sheet) for whoever is going to buy.
@@ -642,14 +1528,15 @@ posts.get('/:id/order-sheet', async (c) => {
     })
   }
 
-  // R2: group members are read from ORDERS in ACTIVE states. Declined,
-  // cancelled and expired buyers left the run and no longer appear here,
-  // in its totals, or in the cutoff notification list (review B-3).
+  // R2+R4: group members are read from ORDERS in confirmed/completed states
+  // (including `settled`, matching join_count/mine/responses so settling an
+  // order never wipes it from the shopping list). Declined, cancelled, and
+  // expired buyers dropped out and do not appear here (review B-3).
   const joins = await c.env.DB.prepare(
     `SELECT o.buyer_id AS user_id, o.item_text, o.qty, o.note,
-            o.meal_price_est AS price_est, u.name AS user_name
+            COALESCE(o.meal_price_actual, o.meal_price_est) AS price_est, u.name AS user_name
      FROM orders o JOIN user u ON u.id = o.buyer_id
-     WHERE o.post_id = ?1 AND o.status IN ('accepted','buying','bought','at_pickup','picked_up')
+     WHERE o.post_id = ?1 AND o.status IN ('accepted','buying','bought','at_pickup','picked_up','settled')
      ORDER BY o.created_at`,
   )
     .bind(post.id)
@@ -851,6 +1738,9 @@ posts.post('/:id/join', async (c) => {
   ])
   if ((insertRes[0]?.meta?.changes ?? 0) === 1) {
     fireOutbox(c, [notifyJob])
+    broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: 'joined' })
+    c.executionCtx.waitUntil(syncTelegramOrderCards(c.env, orderId))
+    c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
     return c.json({ ok: true, order_id: orderId })
   }
 
@@ -941,6 +1831,9 @@ posts.post('/:id/join', async (c) => {
       buildOrderConditionalOutboxInsert(db, rejoinJob, existing.id, 'accepted'),
     ])
     fireOutbox(c, [rejoinJob])
+    broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: 'rejoined' })
+    c.executionCtx.waitUntil(syncTelegramOrderCards(c.env, existing.id))
+    c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
     return c.json({ ok: true, order_id: existing.id })
   }
   const cur = await db
@@ -1006,6 +1899,9 @@ posts.post('/:id/leave', async (c) => {
     buildOrderConditionalOutboxInsert(db, job, order.id, 'cancelled'),
   ])
   fireOutbox(c, [job])
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: 'left' })
+  c.executionCtx.waitUntil(syncTelegramOrderCards(c.env, order.id))
+  c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
   return c.json({ ok: true })
 })
 
@@ -1029,6 +1925,7 @@ posts.post('/:id/help', async (c) => {
   )
     .bind(crypto.randomUUID(), post.id, user.id, Date.now())
     .run()
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: 'helped' })
   return c.json({ ok: true })
 })
 
@@ -1161,6 +2058,9 @@ posts.post('/:id/claim', async (c) => {
   stmts.push(buildOrderConditionalOutboxInsert(db, job, orderId, 'accepted'))
   await db.batch(stmts)
   fireOutbox(c, [job])
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: 'claimed' })
+  c.executionCtx.waitUntil(syncTelegramOrderCards(c.env, orderId))
+  c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
   return c.json({ ok: true })
 })
 
@@ -1204,7 +2104,11 @@ async function close(c: Context<AppEnv>, status: 'closed' | 'cancelled') {
     .prepare(`SELECT id, buyer_id FROM orders WHERE post_id = ? AND status ${cascadeFrom}`)
     .bind(post.id)
     .all<{ id: string; buyer_id: string }>()
-  if ((affected.results ?? []).length === 0) return c.json({ ok: true })
+  if ((affected.results ?? []).length === 0) {
+    broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: status })
+    c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
+    return c.json({ ok: true })
+  }
   const stmts: D1PreparedStatement[] = [
     db
       .prepare(
@@ -1237,8 +2141,323 @@ async function close(c: Context<AppEnv>, status: 'closed' | 'cancelled') {
   }
   await db.batch(stmts)
   fireOutbox(c, jobs)
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: status })
+  c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
+  c.executionCtx.waitUntil(
+    Promise.all((affected.results ?? []).map((o) => syncTelegramOrderCards(c.env, o.id))),
+  )
   return c.json({ ok: true })
 }
+
+const COMMENT_RATE_LIMIT_PER_HOUR = 30
+
+const createCommentSchema = z.object({
+  body: z.string().trim().min(1).max(500),
+  replyToId: z.string().trim().min(1).max(64).nullable().optional(),
+})
+
+const deleteCommentSchema = z.object({
+  reason: z.string().trim().max(200).nullable().optional(),
+})
+
+const reactionSchema = z.object({
+  emoji: z.enum(REACTION_EMOJIS),
+})
+
+// GET /:id/comments — public read (anonymous-safe: strips author_id).
+posts.get('/:id/comments', async (c) => {
+  const viewer = c.get('user') as AppUser | undefined
+  const postId = c.req.param('id') ?? ''
+  const post = await loadPost(c, postId)
+  if (!post) return c.json({ error: 'not_found' }, 404)
+  const viewerIsAdmin = viewer != null && isAdminEmail(c.env, viewer.email)
+  if (post.hidden_at != null && !viewerIsAdmin) {
+    return c.json({ error: 'not_found' }, 404)
+  }
+  if (viewer && (await blockedEitherWay(c.env.DB, viewer.id, post.author_id))) {
+    return c.json({ error: 'not_found' }, 404)
+  }
+
+  const vid = viewer?.id ?? ''
+  const res = await c.env.DB
+    .prepare(
+      `SELECT c.id, c.post_id, c.author_id, c.reply_to_id, c.body, c.created_at,
+              u.name AS author_name,
+              (SELECT u2.name FROM post_comments p2 JOIN user u2 ON u2.id = p2.author_id WHERE p2.id = c.reply_to_id) AS reply_to_author_name,
+              EXISTS (SELECT 1 FROM school_members sm WHERE sm.user_id = c.author_id) AS author_verified
+         FROM post_comments c
+         JOIN user u ON u.id = c.author_id
+        WHERE c.post_id = ?1
+          AND c.deleted_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM blocks b
+             WHERE (b.user_id = c.author_id AND b.blocked_user_id = ?2)
+                OR (b.user_id = ?2 AND b.blocked_user_id = c.author_id)
+          )
+        ORDER BY c.created_at ASC LIMIT 100`,
+    )
+    .bind(postId, vid)
+    .all<{
+      id: string
+      post_id: string
+      author_id: string
+      reply_to_id: string | null
+      body: string
+      created_at: number
+      author_name: string
+      reply_to_author_name: string | null
+      author_verified: number
+    }>()
+
+  const comments = (res.results ?? []).map((r) => ({
+    id: r.id,
+    post_id: r.post_id,
+    author_id: viewer ? r.author_id : null,
+    author_name: r.author_name,
+    reply_to_id: r.reply_to_id,
+    reply_to_author_name: r.reply_to_author_name,
+    body: r.body,
+    created_at: r.created_at,
+    is_post_author: r.author_id === post.author_id,
+    author_verified: Boolean(r.author_verified),
+    can_delete: viewer != null && (viewer.id === r.author_id || viewerIsAdmin),
+  }))
+
+  return c.json({ comments })
+})
+
+// POST /:id/comments — signed-in discussion comment with realtime + notifications.
+posts.post('/:id/comments', async (c) => {
+  const user = c.get('user')
+  const susp = await getUserSuspension(c.env.DB, user.id)
+  if (susp.suspended) {
+    return c.json(
+      { error: 'user_suspended', suspendedUntil: susp.suspendedUntil, reason: susp.reason },
+      403,
+    )
+  }
+
+  const postId = c.req.param('id') ?? ''
+  const post = await loadPost(c, postId)
+  if (!post || post.hidden_at != null) return c.json({ error: 'not_found' }, 404)
+  if (await blockedEitherWay(c.env.DB, user.id, post.author_id)) {
+    return c.json({ error: 'blocked' }, 403)
+  }
+
+  const parsed = createCommentSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body', issues: parsed.error.issues }, 400)
+
+  // Hourly per-user comment cap (prevents flood/spam while feeling unrestricted).
+  const hour = Math.floor(Date.now() / 3_600_000)
+  try {
+    const rl = await c.env.DB
+      .prepare(
+        `INSERT INTO rate_limit_bucket (id, count, updated_at) VALUES (?, 1, ?)
+         ON CONFLICT (id) DO UPDATE SET count = count + 1, updated_at = excluded.updated_at
+         RETURNING count`,
+      )
+      .bind(`comment:user:${hour}:${user.id}`, Date.now())
+      .first<{ count: number }>()
+    if (Number(rl?.count ?? 1) > COMMENT_RATE_LIMIT_PER_HOUR) {
+      return c.json({ error: 'rate_limited' }, 429)
+    }
+  } catch {
+    /* fail open on counter error */
+  }
+
+  let replyToId: string | null = null
+  let replyParentAuthorId: string | null = null
+  let replyParentAuthorName: string | null = null
+  if (parsed.data.replyToId) {
+    const parent = await c.env.DB
+      .prepare(
+        `SELECT c.id, c.author_id, u.name AS author_name
+           FROM post_comments c JOIN user u ON u.id = c.author_id
+          WHERE c.id = ? AND c.post_id = ? AND c.deleted_at IS NULL`,
+      )
+      .bind(parsed.data.replyToId, postId)
+      .first<{ id: string; author_id: string; author_name: string }>()
+    if (!parent) return c.json({ error: 'reply_target_not_found' }, 404)
+    replyToId = parent.id
+    replyParentAuthorId = parent.author_id
+    replyParentAuthorName = parent.author_name
+  }
+
+  const id = crypto.randomUUID()
+  const now = Date.now()
+  const preview = parsed.data.body.slice(0, 60)
+
+  const stmts: D1PreparedStatement[] = [
+    c.env.DB
+      .prepare(
+        `INSERT INTO post_comments (id, post_id, author_id, reply_to_id, body, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(id, postId, user.id, replyToId, parsed.data.body, now),
+  ]
+
+  // Notify post author (if different from commenter).
+  if (post.author_id !== user.id) {
+    stmts.push(
+      c.env.DB
+        .prepare(
+          `INSERT INTO notifications (id, user_id, dedupe_key, kind, post_id, payload, created_at)
+           VALUES (?, ?, ?, 'post_comment', ?, ?, ?)
+           ON CONFLICT (dedupe_key) DO NOTHING`,
+        )
+        .bind(
+          crypto.randomUUID(),
+          post.author_id,
+          `comment:${id}:${post.author_id}`,
+          postId,
+          JSON.stringify({ actorName: user.name, preview }),
+          now,
+        ),
+    )
+  }
+
+  // Notify replied-to commenter (if distinct from both commenter and post author).
+  if (
+    replyParentAuthorId &&
+    replyParentAuthorId !== user.id &&
+    replyParentAuthorId !== post.author_id
+  ) {
+    stmts.push(
+      c.env.DB
+        .prepare(
+          `INSERT INTO notifications (id, user_id, dedupe_key, kind, post_id, payload, created_at)
+           VALUES (?, ?, ?, 'comment_reply', ?, ?, ?)
+           ON CONFLICT (dedupe_key) DO NOTHING`,
+        )
+        .bind(
+          crypto.randomUUID(),
+          replyParentAuthorId,
+          `comment-reply:${id}:${replyParentAuthorId}`,
+          postId,
+          JSON.stringify({ actorName: user.name, preview }),
+          now,
+        ),
+    )
+  }
+
+  await c.env.DB.batch(stmts)
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: postId, reason: 'comment' })
+
+  const verifiedRow = await c.env.DB
+    .prepare('SELECT 1 AS ok FROM school_members WHERE user_id = ? LIMIT 1')
+    .bind(user.id)
+    .first<{ ok: number }>()
+
+  return c.json(
+    {
+      comment: {
+        id,
+        post_id: postId,
+        author_id: user.id,
+        author_name: user.name,
+        reply_to_id: replyToId,
+        reply_to_author_name: replyParentAuthorName,
+        body: parsed.data.body,
+        created_at: now,
+        is_post_author: user.id === post.author_id,
+        author_verified: Boolean(verifiedRow),
+        can_delete: true,
+      },
+    },
+    201,
+  )
+})
+
+// DELETE /:id/comments/:commentId — author or admin soft-deletes a comment.
+posts.delete('/:id/comments/:commentId', async (c) => {
+  const user = c.get('user')
+  const postId = c.req.param('id') ?? ''
+  const commentId = c.req.param('commentId') ?? ''
+  const comment = await c.env.DB
+    .prepare('SELECT id, author_id, deleted_at FROM post_comments WHERE id = ? AND post_id = ?')
+    .bind(commentId, postId)
+    .first<{ id: string; author_id: string; deleted_at: number | null }>()
+  if (!comment || comment.deleted_at != null) return c.json({ error: 'not_found' }, 404)
+
+  const isAdmin = isAdminEmail(c.env, user.email)
+  if (comment.author_id !== user.id && !isAdmin) {
+    return c.json({ error: 'forbidden' }, 403)
+  }
+
+  const bodyParsed = deleteCommentSchema.safeParse(await c.req.json().catch(() => ({})))
+  const reason = bodyParsed.success ? (bodyParsed.data.reason ?? null) : null
+
+  await c.env.DB
+    .prepare(
+      'UPDATE post_comments SET deleted_at = ?, deleted_by = ?, delete_reason = ? WHERE id = ? AND deleted_at IS NULL',
+    )
+    .bind(Date.now(), user.id, reason, commentId)
+    .run()
+
+  if (isAdmin && comment.author_id !== user.id) {
+    await writeAuditLog(c.env.DB, {
+      adminId: user.id,
+      action: 'delete_comment',
+      targetKind: 'comment',
+      targetId: commentId,
+      note: reason,
+    })
+  }
+
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: postId, reason: 'comment_deleted' })
+  return c.json({ ok: true })
+})
+
+// POST /:id/reactions — toggle 1-tap reaction emoji on a post.
+posts.post('/:id/reactions', async (c) => {
+  const user = c.get('user')
+  const postId = c.req.param('id') ?? ''
+  const post = await loadPost(c, postId)
+  if (!post || post.hidden_at != null) return c.json({ error: 'not_found' }, 404)
+  if (await blockedEitherWay(c.env.DB, user.id, post.author_id)) {
+    return c.json({ error: 'blocked' }, 403)
+  }
+
+  const parsed = reactionSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+  const emoji = parsed.data.emoji
+
+  const existing = await c.env.DB
+    .prepare('SELECT 1 AS ok FROM post_reactions WHERE post_id = ? AND user_id = ? AND emoji = ?')
+    .bind(postId, user.id, emoji)
+    .first<{ ok: number }>()
+
+  let active: boolean
+  if (existing) {
+    await c.env.DB
+      .prepare('DELETE FROM post_reactions WHERE post_id = ? AND user_id = ? AND emoji = ?')
+      .bind(postId, user.id, emoji)
+      .run()
+    active = false
+  } else {
+    await c.env.DB
+      .prepare(
+        `INSERT INTO post_reactions (post_id, user_id, emoji, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (post_id, user_id, emoji) DO NOTHING`,
+      )
+      .bind(postId, user.id, emoji, Date.now())
+      .run()
+    active = true
+  }
+
+  const countRows = await c.env.DB
+    .prepare('SELECT emoji, COUNT(*) AS n FROM post_reactions WHERE post_id = ? GROUP BY emoji')
+    .bind(postId)
+    .all<{ emoji: ReactionEmoji; n: number }>()
+  const counts = emptyReactionCounts()
+  for (const r of countRows.results ?? []) {
+    if (r.emoji in counts) counts[r.emoji] = Number(r.n)
+  }
+
+  broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: postId, reason: 'reaction' })
+  return c.json({ emoji, active, counts })
+})
 
 /**
  * Best-effort immediate enqueue for low latency; failures are observable
@@ -1281,5 +2500,6 @@ async function loadPost(c: { env: Env }, id: string | undefined) {
       author_id: string
       status: string
       cutoff_at: number | null
+      hidden_at: number | null
     }>()
 }

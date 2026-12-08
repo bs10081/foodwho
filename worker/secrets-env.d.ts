@@ -17,6 +17,14 @@ declare global {
     VAPID_PUBLIC_KEY?: string
     VAPID_PRIVATE_KEY?: string
     VAPID_SUBJECT?: string
+    // Optional override for inbound student-verification address (defaults to verify@shareby.cc).
+    VERIFY_EMAIL_ADDRESS?: string
+    // R5 Telegram Mini App + Bot interactive cards + Bot API 10.4 HTML widgets.
+    // Unset = fail-closed on webhook/auth, no-op on outbound Telegram sync.
+    TELEGRAM_BOT_TOKEN?: string
+    TELEGRAM_WEBHOOK_SECRET?: string
+    TELEGRAM_APP_SHORT_NAME?: string
+    TELEGRAM_API_BASE?: string
   }
 }
 

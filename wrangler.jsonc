@@ -6,21 +6,30 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "foodwho",
 	/**
-	 * B5 (correction round): serve on workers.dev. The food.shareby.cc
-	 * custom domain is NOT ready (DNS not configured), and a routes entry
-	 * would make `wrangler deploy` try to create DNS records without
-	 * approval. Switching domains is a later config change once DNS is
-	 * ready; until then the worker must stay reachable at
-	 * https://foodwho.bs10081.workers.dev (also used by APP_URL/magic
-	 * links below).
+	 * Primary production domain: https://foodwho.shareby.cc (Workers Custom Domain).
+	 * workers_dev stays true so legacy https://foodwho.bs10081.workers.dev/* links
+	 * remain reachable and redirect (301/308) to https://foodwho.shareby.cc/*.
 	 */
 	"workers_dev": true,
+	"routes": [
+		{
+			"pattern": "foodwho.shareby.cc",
+			"custom_domain": true
+		}
+	],
 	"main": "worker/index.ts",
 	"compatibility_date": "2026-10-06",
 	"compatibility_flags": ["nodejs_compat"],
 	"assets": {
+		"binding": "ASSETS",
 		"not_found_handling": "single-page-application",
-		"run_worker_first": ["/api/*"]
+		"run_worker_first": [
+			"/*",
+			"!/assets/*",
+			"!/favicon.svg",
+			"!/manifest.webmanifest",
+			"!/sw.js"
+		]
 	},
 	"observability": {
 		"enabled": true
@@ -44,6 +53,12 @@
 		{
 			"binding": "CACHE",
 			"id": "4dfefb163e07420db4b923e372186585"
+		}
+	],
+	"r2_buckets": [
+		{
+			"binding": "MEDIA",
+			"bucket_name": "foodwho-media"
 		}
 	],
 	"queues": {
@@ -102,8 +117,10 @@
 	 * these entries.
 	 */
 	"vars": {
-		"APP_URL": "https://foodwho.bs10081.workers.dev",
-		"ADMIN_EMAILS": "i@regchien.info"
+		"APP_URL": "https://foodwho.shareby.cc",
+		"ADMIN_EMAILS": "i@regchien.info",
+		"TELEGRAM_BOT_USERNAME": "foodwho_bot",
+		"TELEGRAM_WIDGET_MODE": "auto"
 	}
 	/**
 	 * Service Bindings (communicate between multiple Workers)

@@ -3,6 +3,10 @@ import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { requireUser } from '../auth/session.ts'
 import { broadcastRealtime } from '../durable-objects/realtime-hub.ts'
+import { getUserSuspension } from '../moderation/guard.ts'
+import { isTranslateRateLimited, translateText, type TargetLang } from '../ai/translate.ts'
+import { respondPrivateRequest } from '../orders/transitions.ts'
+import { notifyTelegramPrivateRequest } from '../telegram/sync.ts'
 
 /**
  * R3 private requests (D4): one-to-one requests between two users, both
@@ -133,6 +137,13 @@ privateRequests.use('*', requireUser)
 /** Create a private request (from = session user, to = target). */
 privateRequests.post('/', async (c) => {
   const user = c.get('user')
+  const susp = await getUserSuspension(c.env.DB, user.id)
+  if (susp.suspended) {
+    return c.json(
+      { error: 'user_suspended', suspendedUntil: susp.suspendedUntil, reason: susp.reason },
+      403,
+    )
+  }
   const parsed = createSchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
   const { toUserId, kind, body, postId, feeOffered } = parsed.data
@@ -202,6 +213,7 @@ privateRequests.post('/', async (c) => {
     id,
     reason: 'created',
   })
+  c.executionCtx.waitUntil(notifyTelegramPrivateRequest(c.env, id))
 
   return c.json({ id, status: 'pending', expiresAt: now + EXPIRY_MS }, 201)
 })
@@ -212,13 +224,15 @@ privateRequests.get('/inbox', async (c) => {
   await expireStale(c.env.DB, user.id)
   const res = await c.env.DB
     .prepare(
-      `SELECT ${PR_COLUMNS_Q}, u.name AS from_name
-         FROM private_requests pr JOIN user u ON u.id = pr.from_user_id
+      `SELECT ${PR_COLUMNS_Q}, u.name AS from_name, o.id AS order_id
+         FROM private_requests pr
+         JOIN user u ON u.id = pr.from_user_id
+         LEFT JOIN orders o ON o.private_request_id = pr.id
         WHERE pr.to_user_id = ?
         ORDER BY pr.created_at DESC LIMIT 100`,
     )
     .bind(user.id)
-    .all<PRRow & { from_name: string }>()
+    .all<PRRow & { from_name: string; order_id: string | null }>()
   return c.json({ requests: res.results ?? [] })
 })
 
@@ -228,13 +242,15 @@ privateRequests.get('/sent', async (c) => {
   await expireStale(c.env.DB, user.id)
   const res = await c.env.DB
     .prepare(
-      `SELECT ${PR_COLUMNS_Q}, u.name AS to_name
-         FROM private_requests pr JOIN user u ON u.id = pr.to_user_id
+      `SELECT ${PR_COLUMNS_Q}, u.name AS to_name, o.id AS order_id
+         FROM private_requests pr
+         JOIN user u ON u.id = pr.to_user_id
+         LEFT JOIN orders o ON o.private_request_id = pr.id
         WHERE pr.from_user_id = ?
         ORDER BY pr.created_at DESC LIMIT 100`,
     )
     .bind(user.id)
-    .all<PRRow & { to_name: string }>()
+    .all<PRRow & { to_name: string; order_id: string | null }>()
   return c.json({ requests: res.results ?? [] })
 })
 
@@ -269,66 +285,30 @@ async function transition(
     .first<PRRow>()
 }
 
-/** Notify the counterparty of an accept/decline (in-app, best-effort). */
-async function notifyCounterparty(
-  env: Env,
-  row: PRRow,
-  actorId: string,
-  kind: string,
-): Promise<void> {
-  const recipientId = actorId === row.from_user_id ? row.to_user_id : row.from_user_id
-  await notifyPrivate(env.DB, recipientId, row.id, kind, {
-    requestId: row.id,
-    preview: row.body.slice(0, 60),
-  }).catch((err) => console.error('[private-requests] notify failed', String(err)))
-}
-
-/**
- * Plan 2026-12-06 D4: an ACCEPTED private request joins the orders state
- * machine. Mapping by kind: ask_buy -> buyer=sender, runner=target;
- * offer_run -> runner=sender, buyer=target. post_id stays NULL; orders.ts
- * synthesizes post_kind/author_id so roleOf/cancelAllowed/isHostDecline work
- * unchanged. Order starts at `accepted` with a `created` timeline event.
- */
-async function createOrderForRequest(db: D1Database, row: PRRow): Promise<string> {
-  const now = Date.now()
-  const orderId = crypto.randomUUID()
-  const askBuy = row.kind === 'ask_buy'
-  const buyerId = askBuy ? row.from_user_id : row.to_user_id
-  const runnerId = askBuy ? row.to_user_id : row.from_user_id
-  await db.batch([
-    db.prepare(
-      `INSERT INTO orders (id, post_id, private_request_id, source, buyer_id, runner_id, item_text, qty, fee_amount, status, created_at, updated_at)
-       VALUES (?, NULL, ?, 'private_request', ?, ?, ?, 1, ?, 'accepted', ?, ?)`,
-    ).bind(orderId, row.id, buyerId, runnerId, row.body, row.fee_offered ?? 0, now, now),
-    db.prepare(
-      `INSERT INTO order_events (id, order_id, type, actor_id, at, data) VALUES (?, ?, 'created', ?, ?, ?)`,
-    ).bind(crypto.randomUUID(), orderId, buyerId, now, JSON.stringify({ source: 'private_request', requestId: row.id })),
-  ])
-  return orderId
-}
-
 /** Accept: the target agrees (pending -> accepted) and an order is created. */
 privateRequests.post('/:id/accept', async (c) => {
   const user = c.get('user')
-  const row = await transition(c.env.DB, c.req.param('id') ?? '', user.id, 'pending', 'accepted', false)
-  if (!row) return c.json({ error: 'not_pending' }, 409)
-  // Plan D4: accepted private requests join the orders state machine.
-  const orderId = await createOrderForRequest(c.env.DB, row)
-  await notifyCounterparty(c.env, row, user.id, 'private_request_accepted')
-  broadcastRealtime(c.env, c.executionCtx, { scope: 'private_request', id: row.id, reason: 'accepted' })
-  broadcastRealtime(c.env, c.executionCtx, { scope: 'order', id: orderId, reason: 'accepted' })
-  return c.json({ id: row.id, status: row.status, orderId })
+  const id = c.req.param('id') ?? ''
+  const res = await respondPrivateRequest(c.env, c.executionCtx, {
+    requestId: id,
+    actorId: user.id,
+    decision: 'accept',
+  })
+  if (!res.ok) return c.json({ error: res.error }, res.status)
+  return c.json({ id, status: res.status, orderId: res.orderId })
 })
 
 /** Decline: the target refuses (pending -> declined). */
 privateRequests.post('/:id/decline', async (c) => {
   const user = c.get('user')
-  const row = await transition(c.env.DB, c.req.param('id') ?? '', user.id, 'pending', 'declined', false)
-  if (!row) return c.json({ error: 'not_pending' }, 409)
-  await notifyCounterparty(c.env, row, user.id, 'private_request_declined')
-  broadcastRealtime(c.env, c.executionCtx, { scope: 'private_request', id: row.id, reason: 'declined' })
-  return c.json({ id: row.id, status: row.status })
+  const id = c.req.param('id') ?? ''
+  const res = await respondPrivateRequest(c.env, c.executionCtx, {
+    requestId: id,
+    actorId: user.id,
+    decision: 'decline',
+  })
+  if (!res.ok) return c.json({ error: res.error }, res.status)
+  return c.json({ id, status: res.status })
 })
 
 /** Cancel: the sender withdraws (pending -> cancelled). */
@@ -338,4 +318,43 @@ privateRequests.post('/:id/cancel', async (c) => {
   if (!row) return c.json({ error: 'not_pending' }, 409)
   broadcastRealtime(c.env, c.executionCtx, { scope: 'private_request', id: row.id, reason: 'cancelled' })
   return c.json({ id: row.id, status: row.status })
+})
+
+const translateRequestSchema = z.object({
+  lang: z.enum(['zh-TW', 'en']),
+  force: z.boolean().optional(),
+})
+
+/** POST /api/private-requests/:id/translate — translate a request (parties only). */
+privateRequests.post('/:id/translate', async (c) => {
+  const user = c.get('user')
+  const parsed = translateRequestSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+
+  const row = await c.env.DB
+    .prepare(
+      'SELECT body, from_user_id, to_user_id FROM private_requests WHERE id = ?',
+    )
+    .bind(c.req.param('id') ?? '')
+    .first<{ body: string; from_user_id: string; to_user_id: string }>()
+  if (!row || (row.from_user_id !== user.id && row.to_user_id !== user.id)) {
+    return c.json({ error: 'not_found' }, 404)
+  }
+
+  const day = Math.floor(Date.now() / 86_400_000)
+  if (await isTranslateRateLimited(c.env.DB, `tr:user:${day}:${user.id}`, 300)) {
+    return c.json({ error: 'rate_limited' }, 429)
+  }
+
+  try {
+    const res = await translateText(c.env, row.body, parsed.data.lang as TargetLang, {
+      context: 'request',
+      force: Boolean(parsed.data.force),
+    })
+    if (!res) return c.json({ error: 'not_found' }, 404)
+    return c.json(res)
+  } catch (err) {
+    console.error('[translate:private-request] failed', String(err))
+    return c.json({ error: 'translation_failed' }, 502)
+  }
 })

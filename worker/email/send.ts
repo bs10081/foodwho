@@ -251,6 +251,130 @@ export async function sendLoginEmail(env: Env, to: string, url: string): Promise
   })
 }
 
+export async function sendStudentVerifyEmail(
+  env: Env,
+  input: {
+    id: string
+    to: string
+    schoolName: string
+    otpCode: string
+    confirmUrl: string
+  },
+): Promise<void> {
+  const { id, to, schoolName, otpCode, confirmUrl } = input
+  const subject = `Foodwho 學生身分驗證碼：${otpCode}`
+  const text = [
+    `你好，你正在進行「${schoolName}」的 Foodwho 學生認證。`,
+    '',
+    `方法一：在 Foodwho 頁面輸入這組 6 位數驗證碼：${otpCode}`,
+    `方法二：直接點選下方連結完成認證（24 小時內有效）：`,
+    confirmUrl,
+    '',
+    '如果這不是你本人的操作，請直接忽略這封信。',
+    '',
+    `---`,
+    `Hi, you requested student verification for "${schoolName}" on Foodwho.`,
+    `Option 1: Enter this 6-digit code in Foodwho: ${otpCode}`,
+    `Option 2: Open this link to confirm (valid 24 hours): ${confirmUrl}`,
+  ].join('\n')
+
+  const esc = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+  const html = `<!doctype html>
+<html lang="zh-TW">
+<body style="margin:0;padding:24px;background:#faf8f5;font-family:-apple-system,BlinkMacSystemFont,'Noto Sans TC','Segoe UI',sans-serif;color:#1c1917;">
+  <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #e7e5e4;border-radius:20px;padding:28px;">
+    <div style="font-size:13px;font-weight:700;color:#ea580c;letter-spacing:0.04em;">FOODWHO 學生認證</div>
+    <h1 style="margin:8px 0 12px;font-size:20px;line-height:1.35;">確認你的「${esc(schoolName)}」學生身分</h1>
+    <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#57534e;">
+      請在 Foodwho 頁面輸入下方 6 位數驗證碼，或直接點選按鈕完成認證（24 小時內有效）：
+    </p>
+    <div style="margin:0 0 20px;padding:16px;border-radius:14px;background:#fff7ed;border:1px solid #fed7aa;text-align:center;">
+      <div style="font-size:11px;font-weight:600;color:#9a3412;margin-bottom:6px;">6 位數驗證碼</div>
+      <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:30px;font-weight:800;letter-spacing:0.25em;color:#1c1917;">${esc(otpCode)}</div>
+    </div>
+    <div style="text-align:center;margin:0 0 22px;">
+      <a href="${esc(confirmUrl)}" style="display:inline-block;padding:12px 24px;border-radius:12px;background:#ea580c;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">立即完成學生認證</a>
+    </div>
+    <p style="margin:0;font-size:12px;line-height:1.6;color:#78716c;">
+      若按鈕無法開啟，請複製此連結到瀏覽器：<br/>
+      <span style="word-break:break-all;color:#57534e;">${esc(confirmUrl)}</span>
+    </p>
+    <hr style="border:none;border-top:1px solid #f5f5f4;margin:18px 0;" />
+    <p style="margin:0;font-size:11px;color:#a8a29e;">
+      如果這不是你本人的操作，請直接忽略這封信。<br/>
+      If you did not request this verification, you can safely ignore this email.
+    </p>
+  </div>
+</body>
+</html>`
+
+  await sendMail(env, {
+    to,
+    subject,
+    text,
+    html,
+    idempotencyKey: `student-verify/${id}`,
+  })
+}
+
+export async function sendTelegramLinkEmail(
+  env: Env,
+  input: {
+    id: string
+    to: string
+    otpCode: string
+    telegramName: string
+  },
+): Promise<void> {
+  const { id, to, otpCode, telegramName } = input
+  const subject = `Foodwho Telegram 帳號綁定驗證碼：${otpCode}`
+  const text = [
+    `你好，你正在將 Telegram 帳號「${telegramName}」綁定至既有的 Foodwho 帳號。`,
+    '',
+    `請在 Foodwho Telegram Mini App 內輸入這組 6 位數驗證碼（10 分鐘內有效）：${otpCode}`,
+    '',
+    '如果這不是你本人的操作，請直接忽略這封信，你的帳號不會受到任何影響。',
+    '',
+    '---',
+    `Hi, you requested to link Telegram account "${telegramName}" to your existing Foodwho account.`,
+    `Enter this 6-digit code in the Telegram Mini App (valid 10 minutes): ${otpCode}`,
+  ].join('\n')
+
+  const esc = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+  const html = `<!doctype html>
+<html lang="zh-TW">
+<body style="margin:0;padding:24px;background:#faf8f5;font-family:-apple-system,BlinkMacSystemFont,'Noto Sans TC','Segoe UI',sans-serif;color:#1c1917;">
+  <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #e7e5e4;border-radius:20px;padding:28px;">
+    <div style="font-size:13px;font-weight:700;color:#ea580c;letter-spacing:0.04em;">FOODWHO × TELEGRAM</div>
+    <h1 style="margin:8px 0 12px;font-size:20px;line-height:1.35;">綁定你的 Telegram 帳號</h1>
+    <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#57534e;">
+      你正在將 Telegram 帳號 <strong>${esc(telegramName)}</strong> 連結至既有的 Foodwho 帳號，請在 Telegram Mini App 輸入以下 6 位數驗證碼（10 分鐘內有效）：
+    </p>
+    <div style="margin:0 0 20px;padding:16px;border-radius:14px;background:#fff7ed;border:1px solid #fed7aa;text-align:center;">
+      <div style="font-size:11px;font-weight:600;color:#9a3412;margin-bottom:6px;">6 位數綁定驗證碼</div>
+      <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:30px;font-weight:800;letter-spacing:0.25em;color:#1c1917;">${esc(otpCode)}</div>
+    </div>
+    <p style="margin:0;font-size:11px;color:#a8a29e;">
+      如果這不是你本人的操作，請直接忽略這封信。<br/>
+      If you did not request this, you can safely ignore this email.
+    </p>
+  </div>
+</body>
+</html>`
+
+  await sendMail(env, {
+    to,
+    subject,
+    text,
+    html,
+    idempotencyKey: `tg-link/${id}`,
+  })
+}
+
 export async function runEmailJob(env: Env, job: EmailJob): Promise<void> {
   switch (job.type) {
     case 'magic_link':

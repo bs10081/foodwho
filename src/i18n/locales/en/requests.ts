@@ -13,6 +13,7 @@ export default {
     bodyPlaceholder: 'e.g. Are you grabbing lunch today? Can you bring me a chicken leg rice? Errand fee 30.',
     feeLabel: 'Errand fee',
     submit: 'Send',
+    sentToast: 'Private request sent',
     needLogin: 'Sign in first',
   },
   kind: {
@@ -24,7 +25,8 @@ export default {
     to: 'To {{name}}',
     fee: 'Errand fee ${{fee}}',
     expires: 'expires {{time}}',
-    acceptedNote: 'Agreed — contact each other to arrange pickup and payment.',
+    acceptedNote: 'Agreed — open order chat to coordinate pickup and payment.',
+    openOrderChat: 'Open order chat',
   },
   status: {
     pending: 'Awaiting reply',

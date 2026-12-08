@@ -2,11 +2,10 @@ import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { api, type ProfilePatch } from '../lib/api.ts'
+import { invalidateCache } from '../lib/cache.ts'
 import { rememberLang, type AppLang, SUPPORTED_LANGS } from '../i18n/index.ts'
+import { useToast } from '../lib/toast-context.ts'
 
-// The lab-affiliation field was removed (2026-11-02, PM: unnecessary for the
-// open marketplace). user.labId stays in the schema untouched - legacy values
-// simply stop being edited anywhere; post community tags remain separate.
 export function ProfileForm(props: {
   initial: {
     name: string
@@ -18,6 +17,7 @@ export function ProfileForm(props: {
   onSaved?: () => void
 }) {
   const { t, i18n } = useTranslation('settings')
+  const { toast } = useToast()
   const [name, setName] = useState(props.initial.name)
   const [defaultArea, setDefaultArea] = useState(props.initial.defaultArea ?? '')
   const [lang, setLang] = useState(props.initial.lang)
@@ -37,11 +37,13 @@ export function ProfileForm(props: {
         defaultArea: defaultArea.trim() || null,
       }
       await api('/api/me', { method: 'PATCH', body })
+      invalidateCache('/api/me')
       if (body.lang && body.lang !== i18n.language) {
         void i18n.changeLanguage(body.lang)
       }
       rememberLang(body.lang ?? 'zh-TW')
       setStatus('saved')
+      toast(t('profile.saved'))
       props.onSaved?.()
     } catch {
       setStatus('error')
@@ -51,25 +53,25 @@ export function ProfileForm(props: {
   return (
     <form onSubmit={onSubmit} className="space-y-4">
       <label className="block">
-        <span className="text-sm font-medium">{t('profile.name')}</span>
+        <span className="text-xs font-bold text-stone-700">{t('profile.name')}</span>
         <input
           value={name}
           required
           maxLength={40}
           onChange={(e) => setName(e.target.value)}
-          className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
+          className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
         />
       </label>
 
       <label className="block">
-        <span className="text-sm font-medium">{t('profile.defaultArea')}</span>
+        <span className="text-xs font-bold text-stone-700">{t('profile.defaultArea')}</span>
         <input
           value={defaultArea}
           list="profile-areas"
           maxLength={40}
           onChange={(e) => setDefaultArea(e.target.value)}
           placeholder={t('profile.defaultAreaPlaceholder')}
-          className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
+          className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
         />
         <datalist id="profile-areas">
           {(props.suggestedAreas ?? []).map((a) => (
@@ -79,11 +81,11 @@ export function ProfileForm(props: {
       </label>
 
       <label className="block">
-        <span className="text-sm font-medium">{t('profile.lang')}</span>
+        <span className="text-xs font-bold text-stone-700">{t('profile.lang')}</span>
         <select
           value={lang}
           onChange={(e) => setLang(e.target.value)}
-          className="mt-1 w-full rounded-md border border-stone-300 bg-white px-3 py-2 text-sm"
+          className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm focus:border-orange-500 focus:outline-none"
         >
           {SUPPORTED_LANGS.map((code) => (
             <option key={code} value={code}>
@@ -93,11 +95,12 @@ export function ProfileForm(props: {
         </select>
       </label>
 
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex cursor-pointer items-center gap-2.5 text-sm text-stone-700">
         <input
           type="checkbox"
           checked={notifyEmail}
           onChange={(e) => setNotifyEmail(e.target.checked)}
+          className="h-4 w-4 accent-orange-600"
         />
         {t('profile.notifyEmail')}
       </label>
@@ -105,16 +108,13 @@ export function ProfileForm(props: {
       <button
         type="submit"
         disabled={status === 'saving'}
-        className="cursor-pointer rounded-md bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+        className="cursor-pointer rounded-xl bg-orange-600 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-orange-700 disabled:opacity-50"
       >
         {t('profile.save')}
       </button>
 
-      {status === 'saved' && (
-        <p className="text-sm text-emerald-700">{t('profile.saved')}</p>
-      )}
       {status === 'error' && (
-        <p className="text-sm text-red-700">{t('errors:generic', 'Error')}</p>
+        <p className="text-xs font-medium text-red-700">{t('errors:generic', 'Error')}</p>
       )}
     </form>
   )

@@ -4,3 +4,8 @@ BOOTSTRAP_SECRET=<random secret for /api/_bootstrap endpoints>
 SMTP_ENC_KEY=<random base64 32B key for encrypting the SMTP password>
 APP_URL=http://localhost:5199
 ADMIN_EMAILS=
+# Optional: Telegram Mini App & Bot integration
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_WEBHOOK_SECRET=
+TELEGRAM_BOT_USERNAME=foodwho_bot
+TELEGRAM_WIDGET_MODE=auto

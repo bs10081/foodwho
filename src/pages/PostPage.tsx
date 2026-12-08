@@ -1,0 +1,2335 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useTranslation } from 'react-i18next'
+
+import { api, ApiError } from '../lib/api.ts'
+import { useSession } from '../lib/auth-client.ts'
+import { invalidateCache, useCachedQuery, useMe } from '../lib/cache.ts'
+import type { FeedPost, OrderSheet, PostDetail } from '../lib/feed-types.ts'
+import { buildShareInviteText, copyToClipboard, postShareUrl } from '../lib/share.ts'
+import {
+  avatarInitial,
+  avatarTone,
+  formatClock,
+  formatCountdown,
+  formatRelative,
+} from '../lib/time.ts'
+import { useRealtime } from '../lib/use-realtime.ts'
+import { CommentsThread, ReactionBar } from '../components/CommentsSection.tsx'
+import { ImageLightbox } from '../components/ImageLightbox.tsx'
+import { InlineTranslate } from '../components/InlineTranslate.tsx'
+import { OrderChatPanel } from '../components/OrderChatPanel.tsx'
+import { PostEditPanel } from '../components/PostEditPanel.tsx'
+import { ReputationBadge, ReputationModal } from '../components/ReputationCard.tsx'
+import { ReportModal } from '../components/ReportModal.tsx'
+import { ShareSheet } from '../components/ShareSheet.tsx'
+import { TranslateText } from '../components/TranslateText.tsx'
+import {
+  normalizeTargetLang,
+  requestPostFieldsTranslation,
+  useAutoTranslate,
+  type TranslateApiResponse,
+} from '../lib/translate.ts'
+import { useToast } from '../lib/toast-context.ts'
+import {
+  IconArrowLeft,
+  IconBookOpen,
+  IconCheck,
+  IconClock,
+  IconCopy,
+  IconDollar,
+  IconExternalLink,
+  IconFlag,
+  IconGlobe,
+  IconHand,
+  IconImage,
+  IconLanguages,
+  IconLink,
+  IconList,
+  IconMapPin,
+  IconMessage,
+  IconMinus,
+  IconPencil,
+  IconPlus,
+  IconReceipt,
+  IconSchool,
+  IconSend,
+  IconShare,
+  IconShield,
+  IconSparkles,
+  IconStore,
+  IconUsers,
+  IconX,
+  IconZoomIn,
+} from '../components/Icons.tsx'
+
+type BootstrappedPost = {
+  id: string
+  kind: 'offer' | 'request'
+  status: FeedPost['status']
+  body: string
+  lang: FeedPost['lang']
+  meet_at: number | null
+  cutoff_at: number | null
+  created_at: number
+  area: string | null
+  pickup_point_name: string | null
+  fee_offered: number | null
+  capacity: number | null
+  author_name: string
+  store_name: string | null
+  store_maps_uri: string | null
+  school_name: string | null
+  join_count: number
+  help_count: number
+  claim_name: string | null
+  items: { name: string; qty: number }[]
+}
+
+function readBootstrappedPost(id: string): PostDetail | null {
+  try {
+    const el = document.getElementById('__FOODWHO_POST__')
+    if (!el?.textContent) return null
+    const raw = JSON.parse(el.textContent) as BootstrappedPost
+    if (raw.id !== id) return null
+    return {
+      post: {
+        id: raw.id,
+        kind: raw.kind,
+        lab_id: null,
+        author_id: null,
+        author_name: raw.author_name,
+        body: raw.body,
+        lang: raw.lang,
+        meet_at: raw.meet_at,
+        cutoff_at: raw.cutoff_at,
+        status: raw.status,
+        created_at: raw.created_at,
+        join_count: raw.join_count,
+        help_count: raw.help_count,
+        mine: 0,
+        capacity: raw.capacity,
+        claim_name: raw.claim_name,
+        area: raw.area,
+        pickup_point_name: raw.pickup_point_name,
+        fee_offered: raw.fee_offered,
+        store_name: raw.store_name,
+        store_maps_uri: raw.store_maps_uri,
+        school_name: raw.school_name,
+        store_id: null,
+      },
+      claim: raw.claim_name
+        ? { responder_id: null, responder_name: raw.claim_name, created_at: raw.created_at }
+        : null,
+      responses: [],
+      structured: raw.items.length > 0 ? raw.items : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+function sheetToText(sheet: OrderSheet, t: (k: string) => string): string {
+  const out = [`${t('orderSheetTitle')}${sheet.store_name ? ` — ${sheet.store_name}` : ''}`]
+  for (const l of sheet.lines) {
+    out.push(`- ${l.item ?? t('unspecifiedItem')} x${l.qty}`)
+    for (const b of l.buyers) {
+      const note = b.note ? ` (${b.note})` : ''
+      const price = b.price_est != null ? ` $${b.price_est}x${b.qty}` : ''
+      out.push(`    ${b.user_name} x${b.qty}${note}${price}`)
+    }
+  }
+  if (sheet.total != null) {
+    out.push(`${t('totalLabel')}${sheet.partial ? ' ~' : ':'} $${sheet.total}`)
+  }
+  return out.join('\n')
+}
+
+const DRAFT_KEY = (id: string) => `foodwho.joinDraft.${id}`
+
+const STATUS_BADGE: Record<string, string> = {
+  open: 'bg-emerald-50 text-emerald-700 ring-emerald-200/80',
+  claimed: 'bg-sky-50 text-sky-700 ring-sky-200/80',
+  closed: 'bg-stone-100 text-stone-600 ring-stone-200/80',
+  cancelled: 'bg-stone-100 text-stone-500 ring-stone-200/80',
+  expired: 'bg-amber-50 text-amber-800 ring-amber-200/80',
+}
+
+export function PostPage() {
+  const { id = '' } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const navigate = useNavigate()
+  const { t, i18n } = useTranslation('feed')
+  const { data: session } = useSession()
+  const me = useMe()
+  const isAdmin = Boolean(me.data?.isAdmin)
+  const { toast } = useToast()
+
+  const uiLang = i18n.language
+  const targetLang = normalizeTargetLang(uiLang)
+  const autoTranslate = useAutoTranslate()
+  const [bodyWantsTranslated, setBodyWantsTranslated] = useState(false)
+  const [manualFieldsTranslated, setManualFieldsTranslated] = useState(false)
+  const [fieldsDoneKey, setFieldsDoneKey] = useState('')
+  const fieldsTranslated = bodyWantsTranslated || manualFieldsTranslated || autoTranslate
+
+  const justCreated = searchParams.get('created') === '1'
+  const detailKey = id ? `/api/posts/${id}?lang=${encodeURIComponent(uiLang)}` : null
+  const fetchDetail = useCallback(() => api<PostDetail>(detailKey!), [detailKey])
+  const detailQuery = useCachedQuery<PostDetail>(detailKey, fetchDetail, {
+    ttlMs: 5_000,
+    pollMs: 45_000,
+  })
+
+  const bootstrap = useMemo(() => (id ? readBootstrappedPost(id) : null), [id])
+  const detail = detailQuery.data ?? bootstrap
+  const post = detail?.post ?? null
+
+  const fieldsReqKey = `${id}:${targetLang}:${detail?.responses?.length ?? 0}:${detail?.menu?.length ?? 0}`
+  const fieldsBusy = fieldsTranslated && Boolean(id) && fieldsDoneKey !== fieldsReqKey
+
+  const isOffer = post?.kind === 'offer'
+  const isAuthor = Boolean(
+    post?.is_author || (session?.user?.id && post?.author_id && post.author_id === session.user.id),
+  )
+
+  const sheetKey =
+    id && isOffer && (isAuthor || (post?.join_count ?? 0) > 0)
+      ? `/api/posts/${id}/order-sheet`
+      : null
+  const fetchSheet = useCallback(() => api<OrderSheet>(sheetKey!), [sheetKey])
+  const sheetQuery = useCachedQuery<OrderSheet>(sheetKey, fetchSheet, {
+    ttlMs: 8_000,
+    pollMs: 45_000,
+  })
+
+  // Tick live countdown every 15s
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const [commentsRefreshTick, setCommentsRefreshTick] = useState(0)
+
+  // Batch-translate all visible structured fields (store, menu, shopping list, activity, notes)
+  // whenever Auto-Translate is active or the user clicked "Translate post / items".
+  useEffect(() => {
+    if (!id || !fieldsTranslated) return
+    let alive = true
+    void requestPostFieldsTranslation(id, targetLang)
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setFieldsDoneKey(fieldsReqKey)
+      })
+    return () => {
+      alive = false
+    }
+  }, [id, fieldsTranslated, targetLang, fieldsReqKey])
+
+  // Realtime live updates for this post!
+  useRealtime((ev) => {
+    if ((ev.scope === 'post' && ev.id === id) || ev.scope === 'order' || ev.scope === 'message') {
+      void detailQuery.refresh()
+      if (sheetKey) void sheetQuery.refresh()
+      if (ev.reason === 'comment' || ev.reason === 'comment_deleted' || ev.reason === 'moderated') {
+        setCommentsRefreshTick((n) => n + 1)
+      }
+    } else if (ev.reason === 'reconnect') {
+      void detailQuery.refresh()
+      if (sheetKey) void sheetQuery.refresh()
+      setCommentsRefreshTick((n) => n + 1)
+    }
+  })
+
+  // Join composer state (restores draft saved before login bounce!)
+  const [itemText, setItemText] = useState(() => {
+    try {
+      const saved = id ? sessionStorage.getItem(DRAFT_KEY(id)) : null
+      return saved ? (JSON.parse(saved) as { itemText?: string }).itemText ?? '' : ''
+    } catch {
+      return ''
+    }
+  })
+  const [qty, setQty] = useState(() => {
+    try {
+      const saved = id ? sessionStorage.getItem(DRAFT_KEY(id)) : null
+      return saved ? Math.max(1, Number((JSON.parse(saved) as { qty?: number }).qty) || 1) : 1
+    } catch {
+      return 1
+    }
+  })
+  const [priceEst, setPriceEst] = useState(() => {
+    try {
+      const saved = id ? sessionStorage.getItem(DRAFT_KEY(id)) : null
+      return saved ? (JSON.parse(saved) as { priceEst?: string }).priceEst ?? '' : ''
+    } catch {
+      return ''
+    }
+  })
+  const [note, setNote] = useState(() => {
+    try {
+      const saved = id ? sessionStorage.getItem(DRAFT_KEY(id)) : null
+      return saved ? (JSON.parse(saved) as { note?: string }).note ?? '' : ''
+    } catch {
+      return ''
+    }
+  })
+
+  const [shareOpen, setShareOpen] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [repOpen, setRepOpen] = useState(false)
+  const [editingPost, setEditingPost] = useState(() => searchParams.get('edit') === '1')
+  const [editingMyOrder, setEditingMyOrder] = useState(false)
+  const [editOrderItem, setEditOrderItem] = useState('')
+  const [editOrderQty, setEditOrderQty] = useState(1)
+  const [editOrderNote, setEditOrderNote] = useState('')
+  const [editOrderPrice, setEditOrderPrice] = useState('')
+  const [editOrderBusy, setEditOrderBusy] = useState(false)
+  const [editOrderErr, setEditOrderErr] = useState<string | null>(null)
+  const joinFormRef = useRef<HTMLElement>(null)
+
+  // R4: Original menu photo lightbox, host inline manual meal add, in-place Activity chat & host quick-edit
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
+  const focusChatParam = searchParams.get('chat')
+  const [manualChatOrderId, setManualChatOrderId] = useState<string | null | undefined>(undefined)
+  const openChatOrderId = manualChatOrderId !== undefined ? manualChatOrderId : focusChatParam
+  const setOpenChatOrderId = (next: string | null) => setManualChatOrderId(next)
+  const [showJoinedChat, setShowJoinedChat] = useState(false)
+  const [showClaimChat, setShowClaimChat] = useState(false)
+  const [draftMention, setDraftMention] = useState<{ text: string; seq: number } | null>(null)
+
+  const [hostAddOpen, setHostAddOpen] = useState(false)
+  const [hostItemName, setHostItemName] = useState('')
+  const [hostItemQty, setHostItemQty] = useState(1)
+  const [hostItemPrice, setHostItemPrice] = useState('')
+  const [hostItemNote, setHostItemNote] = useState('')
+
+  const [hostEditOrderId, setHostEditOrderId] = useState<string | null>(null)
+  const [hostEditItem, setHostEditItem] = useState('')
+  const [hostEditQty, setHostEditQty] = useState(1)
+  const [hostEditPrice, setHostEditPrice] = useState('')
+  const [hostEditNote, setHostEditNote] = useState('')
+  const [hostEditBusy, setHostEditBusy] = useState(false)
+  const [hostEditErr, setHostEditErr] = useState<string | null>(null)
+
+  const focusSection = searchParams.get('focus')
+  const focusNotifKey = `${focusSection ?? ''}:${searchParams.get('n') ?? ''}`
+  const activitySectionRef = useRef<HTMLElement>(null)
+  const commentsSectionRef = useRef<HTMLElement>(null)
+  const activityRowRefs = useRef<Record<string, HTMLLIElement | null>>({})
+  useEffect(() => {
+    if (!focusChatParam) return
+    const timer = setTimeout(() => {
+      activityRowRefs.current[focusChatParam]?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      })
+    }, 220)
+    return () => clearTimeout(timer)
+  }, [focusChatParam, detail?.responses?.length])
+
+  useEffect(() => {
+    if (!focusSection || !post) return
+    const target =
+      focusSection === 'comments'
+        ? commentsSectionRef.current
+        : focusSection === 'activity'
+          ? activitySectionRef.current
+          : null
+    if (!target) return
+    const timer = setTimeout(() => {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 160)
+    return () => clearTimeout(timer)
+  }, [focusSection, focusNotifKey, post])
+  const [commentCountOverride, setCommentCountOverride] = useState<{
+    postId: string
+    count: number
+  } | null>(null)
+  const commentCount =
+    commentCountOverride?.postId === id ? commentCountOverride.count : (post?.comment_count ?? 0)
+  const handleCommentCount = useCallback(
+    (count: number) => setCommentCountOverride({ postId: id, count }),
+    [id],
+  )
+
+  async function toggleAdminHide() {
+    if (!post) return
+    setBusy(true)
+    try {
+      const path = post.hidden_at
+        ? `/api/admin/mod/posts/${post.id}/restore`
+        : `/api/admin/mod/posts/${post.id}/hide`
+      await api(path, {
+        method: 'POST',
+        body: post.hidden_at ? {} : { reason: 'hidden_from_post_page' },
+      })
+      toast(post.hidden_at ? t('adminMod.postRestoredToast') : t('adminMod.postHiddenToast'), 'info')
+      invalidateCache('/api/posts/feed')
+      invalidateCache('/api/posts/areas')
+      await detailQuery.refresh()
+    } catch {
+      toast(t('actionError.failed'), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const [busy, setBusy] = useState(false)
+  const [confirmHostAction, setConfirmHostAction] = useState<'close' | 'cancel' | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [copiedSheet, setCopiedSheet] = useState(false)
+  const claimingRef = useRef(false)
+
+  // Update browser document title smoothly on client navigation
+  useEffect(() => {
+    if (!post) return
+    const head = post.store_name ?? post.body.slice(0, 24)
+    document.title = `${head}｜Foodwho`
+    return () => {
+      document.title = 'Foodwho｜校園順路團與代買媒合'
+    }
+  }, [post])
+
+  if (detailQuery.status === 'error' && !post) {
+    return (
+      <div className="mx-auto max-w-2xl animate-fw-fade-up py-12 text-center">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100 text-stone-400">
+          <IconStore size={26} />
+        </div>
+        <h1 className="mt-4 text-lg font-bold text-stone-900">{t('postPage.notFoundTitle')}</h1>
+        <p className="mt-1 text-sm text-stone-500">{t('postPage.notFoundDesc')}</p>
+        <Link
+          to="/"
+          className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-orange-700"
+        >
+          <IconArrowLeft size={16} />
+          {t('postPage.backHome')}
+        </Link>
+      </div>
+    )
+  }
+
+  if (!post || !detail) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-4" aria-busy="true">
+        <div className="h-6 w-28 rounded-lg fw-skeleton" />
+        <div className="h-72 rounded-3xl border border-stone-200/70 bg-white p-6">
+          <div className="h-5 w-24 rounded-full fw-skeleton" />
+          <div className="mt-4 h-8 w-2/3 rounded-xl fw-skeleton" />
+          <div className="mt-3 h-16 w-full rounded-xl fw-skeleton" />
+          <div className="mt-5 grid grid-cols-3 gap-3">
+            <div className="h-20 rounded-2xl fw-skeleton" />
+            <div className="h-20 rounded-2xl fw-skeleton" />
+            <div className="h-20 rounded-2xl fw-skeleton" />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const signedIn = Boolean(session?.user)
+  const pastCutoff = post.cutoff_at != null && post.cutoff_at < now
+  const effectiveStatus = post.status === 'open' && pastCutoff ? 'expired' : post.status
+  const isOpen = effectiveStatus === 'open' && detail.claim == null
+  const joined = post.kind === 'offer' && post.mine > 0
+  const viewerHelped = Boolean(post.viewer_helped)
+  const myResponse = signedIn
+    ? detail.responses.find((r) => r.user_id === session?.user?.id && r.kind === 'join')
+    : null
+  const countdown = formatCountdown(post.cutoff_at, now, uiLang)
+  const seatPct =
+    post.capacity && post.capacity > 0
+      ? Math.min(100, Math.round((post.join_count / post.capacity) * 100))
+      : null
+
+  async function refreshAll() {
+    invalidateCache('/api/posts/feed')
+    invalidateCache('/api/orders/mine')
+    await detailQuery.refresh()
+    if (sheetKey) await sheetQuery.refresh()
+  }
+
+  async function handleJoin() {
+    if (!post) return
+    if (!signedIn) {
+      try {
+        sessionStorage.setItem(DRAFT_KEY(post.id), JSON.stringify({ itemText, qty, priceEst, note }))
+      } catch {
+        /* ignore */
+      }
+      navigate(`/login?next=${encodeURIComponent(`/p/${post.id}`)}`)
+      return
+    }
+    setBusy(true)
+    setActionError(null)
+    try {
+      await api(`/api/posts/${post.id}/join`, {
+        method: 'POST',
+        body: {
+          itemText: itemText.trim() || null,
+          qty: Math.min(10, Math.max(1, qty)),
+          note: note.trim() || null,
+          priceEst: priceEst && Number(priceEst) > 0 ? Math.floor(Number(priceEst)) : null,
+        },
+      })
+      try {
+        sessionStorage.removeItem(DRAFT_KEY(post.id))
+      } catch {
+        /* ignore */
+      }
+      setItemText('')
+      setQty(1)
+      setPriceEst('')
+      setNote('')
+      toast(t('postPage.joinedToast'))
+      await refreshAll()
+    } catch (e) {
+      const status = e instanceof ApiError ? e.status : null
+      if (status === 410) setActionError(t('actionError.closed'))
+      else if (status === 409 && e instanceof ApiError && e.code === 'declined_by_host') {
+        setActionError(t('actionError.declinedByHost'))
+      } else if (status === 409 && e instanceof ApiError && e.code === 'capacity_full') {
+        setActionError(t('postPage.capacityFull'))
+      } else if (status === 409) {
+        setActionError(t('actionError.stale'))
+      } else {
+        setActionError(t('actionError.failed'))
+      }
+      await refreshAll()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleSimpleAction(path: 'leave' | 'help' | 'close' | 'cancel', toastMsg: string) {
+    if (!post) return
+    if (!signedIn) {
+      navigate(`/login?next=${encodeURIComponent(`/p/${post.id}`)}`)
+      return
+    }
+    setBusy(true)
+    setActionError(null)
+    try {
+      await api(`/api/posts/${post.id}/${path}`, { method: 'POST', body: {} })
+      setConfirmHostAction(null)
+      toast(toastMsg)
+      await refreshAll()
+    } catch (e) {
+      const status = e instanceof ApiError ? e.status : null
+      if (status === 410) setActionError(t('actionError.closed'))
+      else if (status === 409) setActionError(t('actionError.stale'))
+      else setActionError(t('actionError.failed'))
+      await refreshAll()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleClaim(responderId: string) {
+    if (!post || claimingRef.current) return
+    claimingRef.current = true
+    setBusy(true)
+    setActionError(null)
+    try {
+      await api(`/api/posts/${post.id}/claim`, { method: 'POST', body: { responderId } })
+      toast(t('postPage.claimedToast'))
+      await refreshAll()
+    } catch {
+      setActionError(t('claimError.conflict'))
+      await refreshAll()
+    } finally {
+      claimingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  async function quickCopyInvite() {
+    if (!post) return
+    const ok = await copyToClipboard(buildShareInviteText(post, uiLang, detail?.structured))
+    if (ok) toast(t('share.copiedInvite'))
+  }
+
+  async function quickCopyLink() {
+    if (!post) return
+    const ok = await copyToClipboard(postShareUrl(post.id))
+    if (ok) toast(t('share.copiedLink'))
+  }
+
+  function pickMenuItem(name: string, price?: number | null, itemNote?: string | null) {
+    if (editingMyOrder) {
+      setEditOrderItem(name)
+      if (price != null) {
+        setEditOrderPrice(String(price))
+      } else if (itemNote) {
+        const m = itemNote.match(/(\d{2,4})/)
+        if (m) setEditOrderPrice(m[1])
+      }
+      return
+    }
+    setItemText(name)
+    if (price != null) {
+      setPriceEst(String(price))
+    } else if (itemNote) {
+      const m = itemNote.match(/(\d{2,4})/)
+      if (m) setPriceEst(m[1])
+    }
+    joinFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
+  async function addMenuItemToHostList(name: string, price?: number | null) {
+    if (!post || !detail) return
+    setBusy(true)
+    try {
+      const cur = (detail.structured ?? []).map((it) => ({
+        name: it.name,
+        qty: Math.max(1, it.qty ?? 1),
+        note: it.note ?? null,
+      }))
+      const idx = cur.findIndex((x) => x.name.trim() === name.trim())
+      const next =
+        idx >= 0
+          ? cur.map((x, i) => (i === idx ? { ...x, qty: Math.min(20, x.qty + 1) } : x))
+          : [...cur, { name, qty: 1, note: price != null ? `NT$${price}` : null }]
+      await api(`/api/posts/${post.id}`, { method: 'PATCH', body: { items: next } })
+      toast(t('postPage.addedToMySheetToast', { name }))
+      await refreshAll()
+    } catch {
+      toast(t('actionError.failed'), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function addHostManualMeal(e: React.FormEvent) {
+    e.preventDefault()
+    const cleanName = hostItemName.trim()
+    if (!post || !detail || !cleanName) return
+    setBusy(true)
+    try {
+      const p = hostItemPrice.trim() !== '' ? Math.max(0, Math.floor(Number(hostItemPrice))) : null
+      const extraNote = hostItemNote.trim()
+      const combinedNote =
+        p != null && !Number.isNaN(p)
+          ? extraNote
+            ? `NT$${p} · ${extraNote}`
+            : `NT$${p}`
+          : extraNote || null
+      const cur = (detail.structured ?? []).map((it) => ({
+        name: it.name,
+        qty: Math.max(1, it.qty ?? 1),
+        note: it.note ?? null,
+      }))
+      const next = [
+        ...cur,
+        { name: cleanName, qty: Math.min(20, Math.max(1, hostItemQty)), note: combinedNote },
+      ]
+      await api(`/api/posts/${post.id}`, { method: 'PATCH', body: { items: next } })
+      setHostItemName('')
+      setHostItemQty(1)
+      setHostItemPrice('')
+      setHostItemNote('')
+      setHostAddOpen(false)
+      toast(t('postPage.addedToMySheetToast', { name: cleanName }))
+      await refreshAll()
+    } catch {
+      toast(t('actionError.failed'), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeHostStructuredItem(index: number) {
+    if (!post || !detail?.structured) return
+    setBusy(true)
+    try {
+      const next = detail.structured
+        .filter((_, idx) => idx !== index)
+        .map((it) => ({ name: it.name, qty: Math.max(1, it.qty ?? 1), note: it.note ?? null }))
+      await api(`/api/posts/${post.id}`, { method: 'PATCH', body: { items: next } })
+      toast(t('postEdit.savedToast'))
+      await refreshAll()
+    } catch {
+      toast(t('actionError.failed'), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function openHostOrderEdit(r: PostDetail['responses'][number]) {
+    setHostEditOrderId(r.id)
+    setHostEditItem(r.item_text ?? '')
+    setHostEditQty(Math.max(1, r.qty || 1))
+    setHostEditPrice(r.price_est != null ? String(r.price_est) : '')
+    setHostEditNote(r.note ?? '')
+    setHostEditErr(null)
+  }
+
+  async function saveHostOrderEdit(e: React.FormEvent, orderId: string, orderStatus?: string) {
+    e.preventDefault()
+    setHostEditBusy(true)
+    setHostEditErr(null)
+    try {
+      const numPrice =
+        hostEditPrice.trim() !== '' ? Math.max(0, Math.floor(Number(hostEditPrice))) : null
+      const isBoughtOrLater =
+        orderStatus === 'bought' || orderStatus === 'at_pickup' || orderStatus === 'picked_up'
+      const body: Record<string, unknown> = {
+        itemText: hostEditItem.trim() || null,
+        qty: Math.min(10, Math.max(1, hostEditQty)),
+        note: hostEditNote.trim() || null,
+        ...(isBoughtOrLater
+          ? { mealPriceActual: numPrice != null && !Number.isNaN(numPrice) ? numPrice : null }
+          : { mealPriceEst: numPrice != null && !Number.isNaN(numPrice) ? numPrice : null }),
+      }
+      await api(`/api/orders/${orderId}`, { method: 'PATCH', body })
+      setHostEditOrderId(null)
+      toast(t('orders.editedToast'))
+      await refreshAll()
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'capacity_full') {
+        setHostEditErr(t('postPage.capacityFull'))
+      } else {
+        setHostEditErr(t('orders.actionFailed'))
+      }
+    } finally {
+      setHostEditBusy(false)
+    }
+  }
+
+  function mentionHelperInComments(name: string) {
+    setDraftMention((prev) => ({ text: `@${name} `, seq: (prev?.seq ?? 0) + 1 }))
+  }
+
+  function startEditMyOrder() {
+    if (!myResponse) return
+    setEditOrderItem(myResponse.item_text ?? '')
+    setEditOrderQty(Math.max(1, myResponse.qty || 1))
+    setEditOrderNote(myResponse.note ?? '')
+    setEditOrderPrice(myResponse.price_est != null ? String(myResponse.price_est) : '')
+    setEditOrderErr(null)
+    setEditingMyOrder(true)
+  }
+
+  async function saveMyOrderEdit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!myResponse) return
+    const lockedAfterBuying =
+      myResponse.order_status != null &&
+      myResponse.order_status !== 'requested' &&
+      myResponse.order_status !== 'accepted'
+    setEditOrderBusy(true)
+    setEditOrderErr(null)
+    try {
+      const numPrice =
+        editOrderPrice.trim() !== '' ? Math.max(0, Math.floor(Number(editOrderPrice))) : null
+      const body = lockedAfterBuying
+        ? {
+            note: editOrderNote.trim() || null,
+            ...(numPrice != null && !Number.isNaN(numPrice) ? { mealPriceActual: numPrice } : {}),
+          }
+        : {
+            itemText: editOrderItem.trim() || null,
+            qty: Math.min(10, Math.max(1, editOrderQty)),
+            note: editOrderNote.trim() || null,
+            mealPriceEst: numPrice != null && !Number.isNaN(numPrice) ? numPrice : null,
+          }
+      await api(`/api/orders/${myResponse.id}`, { method: 'PATCH', body })
+      setEditingMyOrder(false)
+      toast(t('orders.editedToast'))
+      await refreshAll()
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'capacity_full') {
+        setEditOrderErr(t('postPage.capacityFull'))
+      } else if (err instanceof ApiError && err.code === 'locked_after_buying') {
+        setEditOrderErr(t('orders.lockedAfterBuying'))
+      } else {
+        setEditOrderErr(t('orders.actionFailed'))
+      }
+    } finally {
+      setEditOrderBusy(false)
+    }
+  }
+
+  const sheet = sheetQuery.data ?? null
+  const menuList = detail.menu ?? []
+  const menuImages = detail.menu_images ?? []
+  let menuUrlHost: string | null = null
+  if (post.menu_url) {
+    try {
+      menuUrlHost = new URL(post.menu_url).hostname.replace(/^www\./, '')
+    } catch {
+      menuUrlHost = post.menu_url
+    }
+  }
+  const hasMenuCard = menuList.length > 0 || menuImages.length > 0 || Boolean(post.menu_url)
+  const canAuthorEdit = isAuthor && post.status !== 'cancelled' && post.status !== 'expired'
+  const myOrderEditable =
+    myResponse != null &&
+    myResponse.order_status !== 'settled' &&
+    myResponse.order_status !== 'cancelled' &&
+    myResponse.order_status !== 'expired'
+  const myOrderLockedItem =
+    myResponse?.order_status != null &&
+    myResponse.order_status !== 'requested' &&
+    myResponse.order_status !== 'accepted'
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-4 animate-fw-fade-up">
+      {/* Top breadcrumb bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link
+          to="/"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-sm font-medium text-stone-600 transition hover:bg-stone-200/60 hover:text-stone-900"
+        >
+          <IconArrowLeft size={16} className="shrink-0" />
+          {t('postPage.backFeed')}
+        </Link>
+
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {canAuthorEdit && !editingPost && (
+            <button
+              type="button"
+              onClick={() => setEditingPost(true)}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-bold text-stone-700 shadow-2xs transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+            >
+              <IconPencil size={13} className="shrink-0" />
+              {t('postEdit.editBtn')}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-stone-800 active:scale-[0.98]"
+          >
+            <IconShare size={14} className="shrink-0" />
+            {t('share.button')}
+          </button>
+        </div>
+      </div>
+
+      {/* Post-publish instant share celebration banner */}
+      {justCreated && (
+        <div className="rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50 via-amber-50/70 to-white p-4 shadow-xs dark:border-orange-500/30 dark:from-orange-500/15 dark:via-amber-500/5 dark:to-stone-900">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-orange-600 text-white shadow-sm">
+                <IconSparkles size={16} />
+              </span>
+              <div>
+                <h2 className="text-sm font-bold text-stone-900">{t('postPage.createdBannerTitle')}</h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-stone-600">
+                  {t('postPage.createdBannerDesc')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSearchParams({}, { replace: true })}
+              className="cursor-pointer text-xs text-stone-400 hover:text-stone-600"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void quickCopyInvite()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-orange-700"
+            >
+              <IconCopy size={14} />
+              {t('share.copyInviteBtn')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void quickCopyLink()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-orange-200 bg-white px-3 py-2 text-xs font-semibold text-orange-800 transition hover:bg-orange-50"
+            >
+              <IconLink size={14} />
+              {t('share.copyLink')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50"
+            >
+              <IconShare size={14} />
+              {t('share.moreOptions')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Hero Order Card */}
+      <article className="overflow-hidden rounded-3xl border border-stone-200/80 bg-white shadow-sm">
+        {/* Accent top ribbon */}
+        <div
+          className={`h-2 w-full ${
+            !isOpen
+              ? 'bg-stone-300'
+              : isOffer
+                ? 'bg-gradient-to-r from-orange-600 via-orange-500 to-amber-400'
+                : 'bg-gradient-to-r from-sky-600 via-sky-500 to-cyan-400'
+          }`}
+        />
+
+        <div className="p-5 sm:p-6">
+          {/* Header badges */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${
+                isOffer ? 'bg-orange-100 text-orange-800' : 'bg-sky-100 text-sky-800'
+              }`}
+            >
+              {t(`kind.${post.kind}`)}
+            </span>
+
+            <span
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${
+                STATUS_BADGE[effectiveStatus] ?? STATUS_BADGE.closed
+              }`}
+            >
+              {effectiveStatus === 'open' && (
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+              )}
+              {t(`status.${effectiveStatus}`)}
+            </span>
+
+            {post.school_name && (
+              <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
+                <IconSchool size={13} className="shrink-0" />
+                <span className="truncate">
+                  <InlineTranslate
+                    text={post.school_name}
+                    targetLang={uiLang}
+                    active={fieldsTranslated}
+                    linkify={false}
+                  />
+                </span>
+              </span>
+            )}
+
+            <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-stone-400">
+              {formatRelative(post.created_at, now, uiLang)}
+            </span>
+          </div>
+
+          {/* Store / Headline */}
+          {post.store_name && (
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">
+                <InlineTranslate
+                  text={post.store_name}
+                  targetLang={uiLang}
+                  active={fieldsTranslated}
+                  showOriginalSubtle
+                  linkify={false}
+                  originalClassName="ml-2 text-sm font-medium text-stone-400"
+                />
+              </h1>
+              {post.store_maps_uri && (
+                <a
+                  href={post.store_maps_uri}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-700 transition hover:border-stone-300 hover:bg-stone-100"
+                >
+                  <IconMapPin size={13} className="text-orange-600" />
+                  Google Maps
+                  <IconExternalLink size={12} className="text-stone-400" />
+                </a>
+              )}
+              {post.menu_url && (
+                <a
+                  href={post.menu_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-800 transition hover:bg-sky-100"
+                >
+                  <IconGlobe size={13} className="text-sky-600" />
+                  {t('menu.onlineMenuBtn')}
+                  <IconExternalLink size={12} className="text-sky-500" />
+                </a>
+              )}
+            </div>
+          )}
+
+          {/* Author row */}
+          <div className="mt-3 flex flex-wrap items-center gap-2.5">
+            <span
+              className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${avatarTone(post.author_name)}`}
+            >
+              {avatarInitial(post.author_name)}
+            </span>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <button
+                type="button"
+                onClick={() => setRepOpen(true)}
+                className="cursor-pointer font-semibold text-stone-900 underline-offset-2 hover:underline"
+                title={t('reputation.viewProfile')}
+              >
+                {post.author_name}
+              </button>
+              {detail.author_reputation && detail.author_reputation.reviewCount > 0 && (
+                <ReputationBadge
+                  avgScore={detail.author_reputation.avgScore}
+                  reviewCount={detail.author_reputation.reviewCount}
+                  onClick={() => setRepOpen(true)}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Post body with X-style Local AI translation */}
+          <TranslateText
+            text={post.body}
+            cacheKey={`post:${post.id}`}
+            targetLang={uiLang}
+            prefetchedTranslation={post.body_translated}
+            allowAuto={post.status !== 'cancelled'}
+            variant="post"
+            className="mt-4"
+            textClassName="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-stone-800"
+            onDisplayChange={setBodyWantsTranslated}
+            fetcher={(target, opts) =>
+              api<TranslateApiResponse>(`/api/posts/${post.id}/translate`, {
+                method: 'POST',
+                body: { lang: target, ...(opts?.force ? { force: true } : {}) },
+              })
+            }
+          />
+
+          {/* Telemetry bento grid */}
+          <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {/* Time tile */}
+            <div className="min-w-0 rounded-2xl border border-stone-200/70 bg-stone-50/80 p-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500">
+                <IconClock size={13} className="shrink-0" />
+                <span className="truncate">{t('cutoffLabel')}</span>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+                <span className="shrink-0 whitespace-nowrap text-lg font-extrabold leading-tight text-stone-900">
+                  {post.cutoff_at ? formatClock(post.cutoff_at, uiLang) : '—'}
+                </span>
+                {countdown && isOpen && (
+                  <span
+                    className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold leading-snug ${
+                      countdown.urgent
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-emerald-100/90 text-emerald-800'
+                    }`}
+                  >
+                    {countdown.label}
+                  </span>
+                )}
+              </div>
+              {post.meet_at && (
+                <div className="mt-1.5 whitespace-nowrap text-[11px] text-stone-500 tabular-nums">
+                  {t('meetLabel')} {formatClock(post.meet_at, uiLang)}
+                </div>
+              )}
+            </div>
+
+            {/* Location tile */}
+            <div className="min-w-0 rounded-2xl border border-stone-200/70 bg-stone-50/80 p-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500">
+                <IconMapPin size={13} className="shrink-0" />
+                <span className="truncate">{t('postPage.locationTile')}</span>
+              </div>
+              <div className="mt-1 line-clamp-2 break-words text-sm font-bold leading-snug text-stone-900">
+                {post.pickup_point_name || post.area ? (
+                  <InlineTranslate
+                    text={post.pickup_point_name || post.area}
+                    targetLang={uiLang}
+                    active={fieldsTranslated}
+                    linkify={false}
+                  />
+                ) : (
+                  t('postPage.locationFlexible')
+                )}
+              </div>
+              {post.pickup_point_name && post.area && (
+                <div className="mt-0.5 truncate text-[11px] text-stone-500">
+                  <InlineTranslate
+                    text={post.area}
+                    targetLang={uiLang}
+                    active={fieldsTranslated}
+                    linkify={false}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Participants OR Fee tile */}
+            <div className="col-span-2 min-w-0 rounded-2xl border border-stone-200/70 bg-stone-50/80 p-3 sm:col-span-1">
+              {isOffer ? (
+                <>
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500">
+                    <IconUsers size={13} />
+                    {t('postPage.participantsTile')}
+                  </div>
+                  <div className="mt-1 flex items-baseline gap-1 tabular-nums">
+                    <span className="text-lg font-extrabold text-stone-900">
+                      {post.capacity != null ? `${post.join_count} / ${post.capacity}` : post.join_count}
+                    </span>
+                    <span className="text-xs text-stone-500">{t('postPage.peopleUnit')}</span>
+                  </div>
+                  {seatPct != null && (
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-500 transition-all"
+                        style={{ width: `${seatPct}%` }}
+                      />
+                    </div>
+                  )}
+                  <div className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 tabular-nums">
+                    <IconDollar size={12} />
+                    {t('feeBadge', { fee: post.fee_offered ?? 0 })}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500">
+                    <IconDollar size={13} />
+                    {t('orders.feeLabel')}
+                  </div>
+                  <div className="mt-1 text-lg font-extrabold text-emerald-700 tabular-nums">
+                    {post.fee_offered != null ? `NT$${post.fee_offered}` : t('postPage.feeDiscuss')}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-stone-500">
+                    {t('actions.helpCount', { count: post.help_count })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+
+          {detail.claim && (
+            <div className="mt-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-sky-900 ring-1 ring-sky-200/70">
+                <span className="inline-flex items-center gap-2">
+                  <IconCheck size={15} className="text-sky-600" />
+                  {t('claimedBuyer', { name: detail.claim.responder_name })}
+                </span>
+                {signedIn && detail.claim.order_id && (
+                  <button
+                    type="button"
+                    onClick={() => setShowClaimChat((v) => !v)}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      (detail.claim.unread_messages ?? 0) > 0 && !showClaimChat
+                        ? 'bg-sky-600 text-white shadow-xs hover:bg-sky-700'
+                        : 'bg-white text-sky-700 ring-1 ring-sky-200 hover:bg-sky-100/70'
+                    }`}
+                  >
+                    <IconMessage size={13} />
+                    {showClaimChat ? t('orders.chatClose') : t('postPage.openOrderChat')}
+                    {(detail.claim.unread_messages ?? 0) > 0 && !showClaimChat && (
+                      <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] font-extrabold text-sky-700">
+                        {detail.claim.unread_messages}
+                      </span>
+                    )}
+                  </button>
+                )}
+              </div>
+              {showClaimChat && signedIn && session?.user?.id && detail.claim.order_id && (
+                <OrderChatPanel
+                  orderId={detail.claim.order_id}
+                  counterpartyName={isAuthor ? detail.claim.responder_name : post.author_name}
+                  currentUserId={session.user.id}
+                  compact
+                  onRead={() => void detailQuery.refresh()}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Reactions + Report / Admin quick actions */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3">
+            <ReactionBar
+              postId={post.id}
+              initialCounts={post.reactions}
+              initialMine={post.my_reactions}
+              signedIn={signedIn}
+            />
+            <div className="flex items-center gap-2 text-xs">
+              {signedIn && !isAuthor && (
+                <button
+                  type="button"
+                  onClick={() => setReportOpen(true)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-stone-400 hover:bg-red-50 hover:text-red-600"
+                >
+                  <IconFlag size={12} />
+                  {t('actions.report')}
+                </button>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void toggleAdminHide()}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-stone-100 px-2.5 py-1 font-semibold text-stone-700 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                >
+                  <IconShield size={12} />
+                  {post.hidden_at ? t('adminMod.restorePost') : t('adminMod.hidePost')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </article>
+
+      {/* Inline Post + Menu + Personal Items Editor (Author only) */}
+      {canAuthorEdit && editingPost && (
+        <PostEditPanel
+          detail={detail}
+          onCancel={() => {
+            setEditingPost(false)
+            if (searchParams.get('edit')) setSearchParams({}, { replace: true })
+          }}
+          onSaved={async () => {
+            setEditingPost(false)
+            if (searchParams.get('edit')) setSearchParams({}, { replace: true })
+            await refreshAll()
+          }}
+        />
+      )}
+
+      {/* Dedicated Reference Menu Card (Original Photos + Menu URL + Clickable Items) */}
+      {hasMenuCard && (
+        <section className="rounded-3xl border border-amber-200/90 bg-white p-5 shadow-sm">
+          <div className="space-y-2">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-orange-600">
+                  <IconBookOpen size={15} />
+                </span>
+                <h2 className="min-w-0 text-sm font-bold text-stone-900">
+                  {menuList.length > 0
+                    ? t('postPage.menuTitle', { count: menuList.length })
+                    : t('menu.sectionTitleSimple')}
+                </h2>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={fieldsBusy}
+                  onClick={() => setManualFieldsTranslated((v) => !v)}
+                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                    fieldsTranslated
+                      ? 'border-sky-200 bg-sky-50 text-sky-700'
+                      : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+                  }`}
+                >
+                  <IconLanguages size={12} className="shrink-0" />
+                  {fieldsBusy
+                    ? t('common:translate.translating')
+                    : fieldsTranslated
+                      ? t('common:translate.showOriginal')
+                      : t('menu.translateItemsBtn')}
+                </button>
+                {canAuthorEdit && !editingPost && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingPost(true)}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                  >
+                    <IconPencil size={12} className="shrink-0" />
+                    {t('postEdit.editMenuBtn')}
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="text-xs leading-relaxed text-stone-500">
+              {isAuthor
+                ? t('postPage.menuHintHost')
+                : isOffer && isOpen
+                  ? t('postPage.menuHintBuyer')
+                  : t('postPage.menuHintReadOnly')}
+            </p>
+          </div>
+
+          {/* Dedicated External Online Menu Link */}
+          {post.menu_url && (
+            <a
+              href={post.menu_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 flex items-center justify-between gap-2 rounded-2xl border border-sky-200/90 bg-sky-50/70 px-3.5 py-2.5 text-xs font-bold text-sky-900 transition hover:bg-sky-100/70"
+            >
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <IconGlobe size={15} className="shrink-0 text-sky-600" />
+                <span className="truncate">{t('menu.openOnlineMenuCta')}</span>
+                {menuUrlHost && (
+                  <span className="truncate font-normal text-sky-700/80">({menuUrlHost})</span>
+                )}
+              </span>
+              <IconExternalLink size={14} className="shrink-0 text-sky-600" />
+            </a>
+          )}
+
+          {/* Original Uploaded Menu Photos (Zoomable Gallery) */}
+          {menuImages.length > 0 && (
+            <div className="mt-3">
+              <div className="mb-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-bold text-stone-600">
+                <IconImage size={13} className="shrink-0 text-orange-600" />
+                <span>
+                  {t('menu.originalPhotosTitle')} ({menuImages.length})
+                </span>
+                <span className="font-normal text-stone-400">· {t('menu.tapToZoom')}</span>
+              </div>
+              <div className="flex gap-2.5 overflow-x-auto pb-1">
+                {menuImages.map((img, i) => (
+                  <button
+                    key={img.r2_key}
+                    type="button"
+                    onClick={() => setLightboxIdx(i)}
+                    className="group relative h-28 w-28 shrink-0 cursor-zoom-in overflow-hidden rounded-2xl border border-amber-200/90 bg-stone-100 shadow-2xs transition hover:border-orange-400"
+                  >
+                    <img
+                      src={img.url}
+                      alt={t('menu.originalPhotoAlt', { n: i + 1 })}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
+                    />
+                    <span className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs">
+                      <IconZoomIn size={12} />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {menuList.length > 0 && (
+          <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {menuList.map((m, idx) => {
+              const selected =
+                (!isAuthor && !joined && itemText.trim() === m.name.trim()) ||
+                (editingMyOrder && editOrderItem.trim() === m.name.trim())
+              const clickableBuyer = !isAuthor && ((isOffer && isOpen && !joined) || editingMyOrder)
+              return (
+                <div
+                  key={`${m.name}-${idx}`}
+                  onClick={clickableBuyer ? () => pickMenuItem(m.name, m.price, m.note) : undefined}
+                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs transition ${
+                    selected
+                      ? 'border-orange-500 bg-orange-50 ring-1 ring-orange-400/40'
+                      : clickableBuyer
+                        ? 'cursor-pointer border-stone-200/80 bg-stone-50/70 hover:border-orange-300 hover:bg-orange-50/50'
+                        : 'border-stone-200/70 bg-stone-50/60'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="break-words font-bold text-stone-900">
+                      <InlineTranslate
+                        text={m.name}
+                        targetLang={uiLang}
+                        active={fieldsTranslated}
+                        showOriginalSubtle
+                        linkify={false}
+                      />
+                    </div>
+                    {m.note && (
+                      <div className="break-words text-[11px] text-stone-500">
+                        <InlineTranslate
+                          text={m.note}
+                          targetLang={uiLang}
+                          active={fieldsTranslated}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {m.price != null && (
+                      <span className="whitespace-nowrap font-extrabold text-orange-700 tabular-nums">
+                        NT${m.price}
+                      </span>
+                    )}
+                    {clickableBuyer && (
+                      <span className="whitespace-nowrap rounded-lg bg-orange-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                        {t('postPage.menuPickBtn')}
+                      </span>
+                    )}
+                    {isAuthor && canAuthorEdit && isOffer && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void addMenuItemToHostList(m.name, m.price)}
+                        className="cursor-pointer whitespace-nowrap rounded-lg border border-orange-200 bg-white px-2 py-0.5 text-[10px] font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+                      >
+                        {t('compose.pickForMyselfShort')}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          )}
+        </section>
+      )}
+
+      {/* Actionable Panel: Join Offer / Help Request / Joined State */}
+      {isOffer && !isAuthor && isOpen && !joined && (
+        <section ref={joinFormRef} className="rounded-3xl border border-orange-200/80 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-stone-900">{t('postPage.joinCardTitle')}</h2>
+            {!signedIn && (
+              <span className="whitespace-nowrap rounded-full bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-700">
+                {t('postPage.signInAfterFill')}
+              </span>
+            )}
+          </div>
+
+          {/* Quick-pick chips fallback when no dedicated menu exists but author listed own items */}
+          {menuList.length === 0 && detail.structured && detail.structured.length > 0 && (
+            <div className="mt-3">
+              <p className="text-xs font-medium text-stone-500">{t('postPage.quickPickMenu')}</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {detail.structured.map((it, idx) => {
+                  const active = itemText.trim() === it.name.trim()
+                  return (
+                    <button
+                      key={`${it.name}-${idx}`}
+                      type="button"
+                      onClick={() => pickMenuItem(it.name, null, it.note)}
+                      className={`cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                        active
+                          ? 'bg-orange-600 text-white shadow-xs'
+                          : 'border border-stone-200 bg-stone-50 text-stone-700 hover:border-orange-300 hover:bg-orange-50'
+                      }`}
+                    >
+                      <InlineTranslate
+                        text={it.name}
+                        targetLang={uiLang}
+                        active={fieldsTranslated}
+                        linkify={false}
+                      />
+                      {it.note ? (
+                        <>
+                          {' · '}
+                          <InlineTranslate
+                            text={it.note}
+                            targetLang={uiLang}
+                            active={fieldsTranslated}
+                            linkify={false}
+                          />
+                        </>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-4 space-y-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_auto]">
+              <input
+                value={itemText}
+                onChange={(e) => setItemText(e.target.value)}
+                maxLength={200}
+                placeholder={t('postPage.itemInputPlaceholder')}
+                className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+              />
+              {/* Qty stepper */}
+              <div className="flex items-center justify-between rounded-xl border border-stone-300 bg-stone-50 px-2 py-1 sm:w-32">
+                <button
+                  type="button"
+                  onClick={() => setQty((q) => Math.max(1, q - 1))}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
+                  aria-label="Decrease quantity"
+                >
+                  <IconMinus size={14} />
+                </button>
+                <span className="text-sm font-bold text-stone-900 tabular-nums">×{qty}</span>
+                <button
+                  type="button"
+                  onClick={() => setQty((q) => Math.min(10, q + 1))}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
+                  aria-label="Increase quantity"
+                >
+                  <IconPlus size={14} />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <input
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                maxLength={200}
+                placeholder={t('postPage.notePlaceholder')}
+                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+              />
+              <input
+                type="number"
+                min={0}
+                max={10000}
+                value={priceEst}
+                onChange={(e) => setPriceEst(e.target.value)}
+                placeholder={t('actions.pricePrompt')}
+                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleJoin()}
+              className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-600 to-orange-500 px-5 py-3 text-sm font-bold text-white shadow-sm shadow-orange-600/20 transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.99] disabled:opacity-50"
+            >
+              <IconPlus size={16} />
+              {signedIn ? t('postPage.joinSubmit') : t('postPage.loginToJoin')}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Already joined state (with inline Buyer Order Editor!) */}
+      {isOffer && joined && (
+        <section className="rounded-3xl border border-emerald-200 bg-emerald-50/70 p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white">
+                <IconCheck size={18} />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-emerald-950">{t('postPage.alreadyJoinedTitle')}</h2>
+                {myResponse && (
+                  <p className="break-words text-xs text-emerald-800">
+                    {myResponse.item_text ? (
+                      <InlineTranslate
+                        text={myResponse.item_text}
+                        targetLang={uiLang}
+                        active={fieldsTranslated}
+                        showOriginalSubtle
+                        linkify={false}
+                      />
+                    ) : (
+                      t('unspecifiedItem')
+                    )}{' '}
+                    ×{myResponse.qty}
+                    {myResponse.note ? (
+                      <>
+                        （
+                        <InlineTranslate
+                          text={myResponse.note}
+                          targetLang={uiLang}
+                          active={fieldsTranslated}
+                        />
+                        ）
+                      </>
+                    ) : null}
+                    {myResponse.price_est != null ? ` · NT$${myResponse.price_est}` : ''}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {myResponse?.can_chat && (
+                <button
+                  type="button"
+                  onClick={() => setShowJoinedChat((v) => !v)}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                    (myResponse.unread_messages ?? 0) > 0 && !showJoinedChat
+                      ? 'bg-sky-600 text-white shadow-xs hover:bg-sky-700'
+                      : 'border border-sky-200 bg-white text-sky-700 hover:bg-sky-50'
+                  }`}
+                >
+                  <IconMessage size={13} />
+                  {showJoinedChat ? t('orders.chatClose') : t('postPage.chatWithHost')}
+                  {(myResponse.unread_messages ?? 0) > 0 && !showJoinedChat && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] font-extrabold text-sky-700">
+                      {myResponse.unread_messages}
+                    </span>
+                  )}
+                </button>
+              )}
+              {myOrderEditable && !editingMyOrder && (
+                <button
+                  type="button"
+                  onClick={startEditMyOrder}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-emerald-300 bg-white px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-50"
+                >
+                  <IconPencil size={12} />
+                  {t('orders.editOrderBtn')}
+                </button>
+              )}
+              <Link
+                to="/orders"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <IconReceipt size={14} />
+                {t('postPage.goOrders')}
+              </Link>
+              {isOpen && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSimpleAction('leave', t('postPage.leftToast'))}
+                  className="cursor-pointer rounded-xl border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"
+                >
+                  {t('actions.leave')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {editingMyOrder && myResponse && (
+            <form
+              onSubmit={(e) => void saveMyOrderEdit(e)}
+              className="animate-fw-fade-up mt-3.5 space-y-2.5 rounded-2xl border border-emerald-200 bg-white p-3.5 text-xs"
+            >
+              <div className="font-bold text-stone-900">{t('orders.editOrderTitle')}</div>
+              {myOrderLockedItem && (
+                <p className="text-[11px] text-amber-800">{t('orders.lockedAfterBuyingHint')}</p>
+              )}
+              {!myOrderLockedItem && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+                  <input
+                    value={editOrderItem}
+                    onChange={(e) => setEditOrderItem(e.target.value)}
+                    maxLength={200}
+                    placeholder={t('postPage.itemInputPlaceholder')}
+                    className="rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                  />
+                  <div className="flex items-center justify-between rounded-xl border border-stone-300 bg-stone-50 px-2 py-1 sm:w-28">
+                    <button
+                      type="button"
+                      onClick={() => setEditOrderQty((q) => Math.max(1, q - 1))}
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-600 hover:bg-white"
+                    >
+                      <IconMinus size={12} />
+                    </button>
+                    <span className="font-bold tabular-nums">×{editOrderQty}</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditOrderQty((q) => Math.min(10, q + 1))}
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-600 hover:bg-white"
+                    >
+                      <IconPlus size={12} />
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  value={editOrderNote}
+                  onChange={(e) => setEditOrderNote(e.target.value)}
+                  maxLength={200}
+                  placeholder={t('postPage.notePlaceholder')}
+                  className="rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  value={editOrderPrice}
+                  onChange={(e) => setEditOrderPrice(e.target.value)}
+                  placeholder={
+                    myOrderLockedItem ? t('orders.priceOptionalPlaceholder') : t('actions.pricePrompt')
+                  }
+                  className="rounded-xl border border-stone-300 px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+              {editOrderErr && <p className="text-xs font-medium text-red-700">{editOrderErr}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={editOrderBusy}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-emerald-600 px-4 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <IconCheck size={13} />
+                  {t('orders.saveEditBtn')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingMyOrder(false)}
+                  className="cursor-pointer rounded-xl border border-stone-200 px-3 py-1.5 font-semibold text-stone-600 hover:bg-stone-50"
+                >
+                  {t('actions.cancel')}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {showJoinedChat && myResponse && session?.user?.id && (
+            <div className="mt-3.5">
+              <OrderChatPanel
+                orderId={myResponse.id}
+                counterpartyName={post.author_name}
+                currentUserId={session.user.id}
+                compact
+                onRead={() => void detailQuery.refresh()}
+              />
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Request help CTA */}
+      {!isOffer && !isAuthor && isOpen && (
+        <section className="rounded-3xl border border-sky-200/80 bg-white p-5 shadow-sm">
+          {viewerHelped ? (
+            <div className="flex flex-col gap-2.5 text-sm font-semibold text-sky-800 sm:flex-row sm:items-center sm:justify-between">
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <IconCheck size={18} className="shrink-0 text-sky-600" />
+                <span>{t('postPage.helpedWaiting')}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => mentionHelperInComments(post.author_name)}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 self-start whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-700 hover:bg-sky-100 sm:self-auto"
+              >
+                <IconMessage size={13} />
+                {t('postPage.askInComments')}
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-stone-900">{t('postPage.helpCardTitle')}</h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-stone-500">{t('postPage.helpCardDesc')}</p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSimpleAction('help', t('postPage.helpedToast'))}
+                className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-2xl bg-sky-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-sky-700 disabled:opacity-50"
+              >
+                <IconHand size={16} />
+                {signedIn ? t('actions.help') : t('postPage.loginToHelp')}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Author controls (open, claimed, or closed so host can always edit menu/items!) */}
+      {canAuthorEdit && (
+        <section className="rounded-3xl border border-stone-200/80 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-stone-900">{t('postPage.hostControls')}</h2>
+              <p className="mt-0.5 text-xs leading-relaxed text-stone-500">{t('postPage.hostControlsDesc')}</p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {confirmHostAction ? (
+                <>
+                  <span className="text-xs font-semibold text-amber-800">
+                    {confirmHostAction === 'close'
+                      ? t('postPage.confirmClose')
+                      : t('postPage.confirmCancel')}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void handleSimpleAction(
+                        confirmHostAction,
+                        confirmHostAction === 'close'
+                          ? t('postPage.closedToast')
+                          : t('postPage.cancelledToast'),
+                      )
+                    }
+                    className="cursor-pointer rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-800"
+                  >
+                    {t('postPage.confirmYes')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmHostAction(null)}
+                    className="cursor-pointer rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50"
+                  >
+                    {t('orders.reviewCancel')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  {!editingPost && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingPost(true)}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-2 text-xs font-bold text-orange-800 hover:bg-orange-100"
+                    >
+                      <IconPencil size={13} />
+                      {t('postEdit.editBtn')}
+                    </button>
+                  )}
+                  <Link
+                    to="/orders"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-stone-100 px-3 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-200/80"
+                  >
+                    <IconReceipt size={14} />
+                    {t('postPage.manageOrders')}
+                  </Link>
+                  {isOpen && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmHostAction('close')}
+                        className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                      >
+                        {t('actions.close')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmHostAction('cancel')}
+                        className="cursor-pointer rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+                      >
+                        {t('actions.cancel')}
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800"
+        >
+          {actionError}
+        </div>
+      )}
+
+      {/* Aggregated Order Sheet (for offers with orders or host) */}
+      {isOffer && sheet && (
+        <section className="rounded-3xl border border-stone-200/80 bg-white p-5 shadow-sm">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <IconList size={17} className="shrink-0 text-orange-600" />
+              <h2 className="text-sm font-bold text-stone-900">{t('orderSheetTitle')}</h2>
+              {sheet.restricted && (
+                <span className="whitespace-nowrap rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-500">
+                  {t('postPage.privacyProtected')}
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {isAuthor && canAuthorEdit && (
+                <button
+                  type="button"
+                  onClick={() => setHostAddOpen((v) => !v)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-orange-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition hover:bg-orange-700"
+                >
+                  <IconPlus size={13} />
+                  {t('postPage.hostAddOwnMealBtn')}
+                </button>
+              )}
+              {sheet.lines.length > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (await copyToClipboard(sheetToText(sheet, t))) {
+                      setCopiedSheet(true)
+                      toast(t('actions.copied'))
+                      setTimeout(() => setCopiedSheet(false), 2000)
+                    }
+                  }}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-1.5 text-xs font-semibold text-orange-800 transition hover:bg-orange-100"
+                >
+                  {copiedSheet ? <IconCheck size={13} /> : <IconCopy size={13} />}
+                  {copiedSheet ? t('actions.copied') : t('actions.copyList')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Host inline manual add-meal form (NOT restricted to menu items!) */}
+          {isAuthor && canAuthorEdit && hostAddOpen && (
+            <form
+              onSubmit={(e) => void addHostManualMeal(e)}
+              className="animate-fw-fade-up mt-3 space-y-2 rounded-2xl border border-orange-200/90 bg-orange-50/50 p-3.5 text-xs"
+            >
+              <div className="font-bold text-orange-950">{t('postPage.hostAddOwnMealTitle')}</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+                <input
+                  value={hostItemName}
+                  onChange={(e) => setHostItemName(e.target.value)}
+                  required
+                  maxLength={200}
+                  placeholder={t('postPage.itemInputPlaceholder')}
+                  className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                />
+                <div className="flex items-center justify-between rounded-xl border border-stone-300 bg-white px-2 py-1 sm:w-28">
+                  <button
+                    type="button"
+                    onClick={() => setHostItemQty((q) => Math.max(1, q - 1))}
+                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-600 hover:bg-stone-100"
+                  >
+                    <IconMinus size={12} />
+                  </button>
+                  <span className="font-bold tabular-nums">×{hostItemQty}</span>
+                  <button
+                    type="button"
+                    onClick={() => setHostItemQty((q) => Math.min(20, q + 1))}
+                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-600 hover:bg-stone-100"
+                  >
+                    <IconPlus size={12} />
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  value={hostItemNote}
+                  onChange={(e) => setHostItemNote(e.target.value)}
+                  maxLength={120}
+                  placeholder={t('postPage.notePlaceholder')}
+                  className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  value={hostItemPrice}
+                  onChange={(e) => setHostItemPrice(e.target.value)}
+                  placeholder={t('actions.pricePrompt')}
+                  className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={busy || !hostItemName.trim()}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-orange-600 px-4 py-1.5 font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+                >
+                  <IconCheck size={13} />
+                  {t('postPage.hostAddOwnMealSubmit')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHostAddOpen(false)}
+                  className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 font-semibold text-stone-600 hover:bg-stone-50"
+                >
+                  {t('actions.cancel')}
+                </button>
+              </div>
+              {detail.structured && detail.structured.length > 0 && (
+                <div className="border-t border-orange-200/70 pt-2">
+                  <p className="mb-1 text-[11px] font-semibold text-stone-500">
+                    {t('postPage.hostOwnItemsList')}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {detail.structured.map((it, i) => (
+                      <span
+                        key={`${it.name}-${i}`}
+                        className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-stone-700"
+                      >
+                        {it.name} ×{it.qty ?? 1}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void removeHostStructuredItem(i)}
+                          className="cursor-pointer text-stone-400 hover:text-red-600"
+                          aria-label="Remove"
+                        >
+                          <IconX size={11} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </form>
+          )}
+
+          {sheet.lines.length === 0 && !sheet.others ? (
+            <p className="mt-3 text-xs text-stone-400">{t('postPage.noOrdersYet')}</p>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              {sheet.lines.map((l, idx) => (
+                <div
+                  key={`${l.item ?? 'none'}-${idx}`}
+                  className="rounded-2xl border border-stone-100 bg-stone-50/70 p-3"
+                >
+                  <div className="flex items-start justify-between gap-2 text-sm font-bold text-stone-900">
+                    <span className="min-w-0 break-words">
+                      {l.item ? (
+                        <InlineTranslate
+                          text={l.item}
+                          targetLang={uiLang}
+                          active={fieldsTranslated}
+                          showOriginalSubtle
+                          linkify={false}
+                        />
+                      ) : (
+                        t('unspecifiedItem')
+                      )}{' '}
+                      <span className="whitespace-nowrap text-orange-600 tabular-nums">×{l.qty}</span>
+                    </span>
+                    {l.subtotal != null && (
+                      <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-stone-600 tabular-nums">
+                        NT${l.subtotal}
+                      </span>
+                    )}
+                  </div>
+                  <ul className="mt-1.5 space-y-1 text-xs text-stone-600">
+                    {l.buyers.map((b, j) => (
+                      <li key={`${b.user_name}-${j}`} className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-stone-800">{b.user_name}</span>
+                        <span className="whitespace-nowrap text-stone-400 tabular-nums">×{b.qty}</span>
+                        {b.note && (
+                          <span className="max-w-full break-words rounded bg-white px-1.5 py-0.5 text-[11px] text-stone-600 ring-1 ring-stone-200/70">
+                            <InlineTranslate
+                              text={b.note}
+                              targetLang={uiLang}
+                              active={fieldsTranslated}
+                            />
+                          </span>
+                        )}
+                        {b.price_est != null && (
+                          <span className="ml-auto shrink-0 whitespace-nowrap text-stone-500 tabular-nums">
+                            NT${b.price_est}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {sheet.others && (
+                <p className="rounded-xl bg-stone-50 px-3 py-2 text-xs text-stone-500">
+                  {t('postPage.othersSummary', {
+                    people: sheet.others.people,
+                    qty: sheet.others.qty,
+                  })}
+                </p>
+              )}
+              {sheet.total != null && (
+                <div className="flex items-center justify-between border-t border-stone-100 pt-3 text-sm font-bold text-stone-900">
+                  <span>
+                    {t('totalLabel')}
+                    {sheet.partial && (
+                      <span className="ml-1 text-xs font-normal text-stone-400">
+                        {t('totalPartial')}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-base text-orange-700 tabular-nums">
+                    {sheet.partial ? '≈ ' : ''}NT${sheet.total}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Participants / Helpers List */}
+      <section
+        ref={activitySectionRef}
+        className={`rounded-3xl border bg-white p-5 shadow-sm transition ${
+          focusSection === 'activity'
+            ? 'animate-fw-focus-ring border-orange-400 ring-2 ring-orange-300/70'
+            : 'border-stone-200/80'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-stone-900">
+            {isOffer
+              ? t('postPage.participantsHeading', { count: detail.responses.length })
+              : t('postPage.helpersHeading', { count: detail.responses.length })}
+          </h2>
+          {signedIn && !isAuthor && post.author_id && (
+            <Link
+              to={`/requests?to=${post.author_id}&toName=${encodeURIComponent(post.author_name)}&post=${post.id}`}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-orange-700 hover:text-orange-800"
+            >
+              <IconSend size={13} />
+              {t('actions.sendRequest')}
+            </Link>
+          )}
+        </div>
+
+        {detail.responses.length === 0 ? (
+          <p className="mt-3 text-xs text-stone-400">
+            {isOffer ? t('postPage.noParticipantsYet') : t('postPage.noHelpersYet')}
+          </p>
+        ) : (
+          <ul className="mt-3 divide-y divide-stone-100">
+            {detail.responses.map((r) => {
+              const chatOpen = openChatOrderId === r.id
+              const hostEditingThis = hostEditOrderId === r.id
+              const canHostEditRow =
+                isAuthor &&
+                r.kind === 'join' &&
+                r.order_status !== 'settled' &&
+                r.order_status !== 'cancelled' &&
+                r.order_status !== 'expired'
+              const unread = r.unread_messages ?? 0
+              return (
+                <li
+                  key={r.id}
+                  ref={(el) => {
+                    activityRowRefs.current[r.id] = el
+                  }}
+                  className="space-y-2.5 py-3"
+                >
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <span
+                        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${avatarTone(r.user_name)}`}
+                      >
+                        {avatarInitial(r.user_name)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                          <span className="font-semibold text-stone-900">{r.user_name}</span>
+                          {r.kind === 'join' && (
+                            <span className="whitespace-nowrap rounded-full bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-700 tabular-nums">
+                              ×{r.qty}
+                            </span>
+                          )}
+                          {r.item_text && (
+                            <span className="break-words text-stone-700">
+                              <InlineTranslate
+                                text={r.item_text}
+                                targetLang={uiLang}
+                                active={fieldsTranslated}
+                                showOriginalSubtle
+                                linkify={false}
+                              />
+                            </span>
+                          )}
+                          {r.price_est != null && (
+                            <span className="whitespace-nowrap text-xs text-stone-500 tabular-nums">
+                              NT${r.price_est}
+                            </span>
+                          )}
+                        </div>
+                        {r.note && (
+                          <p className="mt-0.5 break-words text-xs leading-relaxed text-stone-500">
+                            <InlineTranslate
+                              text={r.note}
+                              targetLang={uiLang}
+                              active={fieldsTranslated}
+                            />
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Contextual row actions: In-place order chat, host quick edit, or request helper actions */}
+                    {(r.can_chat ||
+                      canHostEditRow ||
+                      (isAuthor && !isOffer && isOpen && r.kind === 'help' && r.user_id)) && (
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 pl-9 sm:pl-0">
+                      {r.can_chat && (
+                        <button
+                          type="button"
+                          onClick={() => setOpenChatOrderId(chatOpen ? null : r.id)}
+                          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-bold transition ${
+                            unread > 0 && !chatOpen
+                              ? 'bg-sky-600 text-white shadow-xs hover:bg-sky-700'
+                              : chatOpen
+                                ? 'bg-sky-100 text-sky-900'
+                                : 'bg-sky-50 text-sky-700 hover:bg-sky-100'
+                          }`}
+                        >
+                          <IconMessage size={12} />
+                          {chatOpen ? t('orders.chatClose') : t('orders.chatCta')}
+                          {unread > 0 && !chatOpen && (
+                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[10px] font-extrabold text-sky-700 tabular-nums">
+                              {unread > 9 ? '9+' : unread}
+                            </span>
+                          )}
+                        </button>
+                      )}
+
+                      {canHostEditRow && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            hostEditingThis ? setHostEditOrderId(null) : openHostOrderEdit(r)
+                          }
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                        >
+                          <IconPencil size={11} />
+                          {t('postPage.hostQuickEditBtn')}
+                        </button>
+                      )}
+
+                      {isAuthor && !isOffer && isOpen && r.kind === 'help' && r.user_id && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => mentionHelperInComments(r.user_name)}
+                            className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100"
+                          >
+                            <IconMessage size={12} />
+                            {t('postPage.askHelperFirst')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleClaim(r.user_id!)}
+                            className="shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                          >
+                            {t('actions.claim')}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    )}
+                  </div>
+
+                  {/* Host inline quick-edit form for a buyer's order (right beside chat!) */}
+                  {hostEditingThis && (
+                    <form
+                      onSubmit={(e) => void saveHostOrderEdit(e, r.id, r.order_status)}
+                      className="animate-fw-fade-up ml-0 space-y-2 rounded-2xl border border-orange-200/90 bg-orange-50/40 p-3 text-xs sm:ml-9"
+                    >
+                      <div className="font-bold text-stone-900">
+                        {t('postPage.hostQuickEditTitle', { name: r.user_name })}
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+                        <input
+                          value={hostEditItem}
+                          onChange={(e) => setHostEditItem(e.target.value)}
+                          maxLength={200}
+                          placeholder={t('postPage.itemInputPlaceholder')}
+                          className="rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
+                        />
+                        <div className="flex items-center justify-between rounded-xl border border-stone-300 bg-white px-1.5 py-0.5 sm:w-28">
+                          <button
+                            type="button"
+                            onClick={() => setHostEditQty((q) => Math.max(1, q - 1))}
+                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-600 hover:bg-stone-100"
+                          >
+                            <IconMinus size={11} />
+                          </button>
+                          <span className="font-bold tabular-nums">×{hostEditQty}</span>
+                          <button
+                            type="button"
+                            onClick={() => setHostEditQty((q) => Math.min(10, q + 1))}
+                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-600 hover:bg-stone-100"
+                          >
+                            <IconPlus size={11} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <input
+                          value={hostEditNote}
+                          onChange={(e) => setHostEditNote(e.target.value)}
+                          maxLength={200}
+                          placeholder={t('postPage.notePlaceholder')}
+                          className="rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          max={10000}
+                          value={hostEditPrice}
+                          onChange={(e) => setHostEditPrice(e.target.value)}
+                          placeholder={t('actions.pricePrompt')}
+                          className="rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
+                        />
+                      </div>
+                      {hostEditErr && (
+                        <p className="text-xs font-medium text-red-700">{hostEditErr}</p>
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          disabled={hostEditBusy}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-orange-600 px-3.5 py-1.5 font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+                        >
+                          <IconCheck size={12} />
+                          {t('orders.saveEditBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHostEditOrderId(null)}
+                          className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 font-semibold text-stone-600 hover:bg-stone-50"
+                        >
+                          {t('actions.cancel')}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* In-place 1-on-1 Order Chat directly inside Activity row! */}
+                  {chatOpen && r.can_chat && session?.user?.id && (
+                    <div className="ml-0 sm:ml-9">
+                      <OrderChatPanel
+                        orderId={r.id}
+                        counterpartyName={isAuthor ? r.user_name : post.author_name}
+                        currentUserId={session.user.id}
+                        compact
+                        onRead={() => void detailQuery.refresh()}
+                      />
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </section>
+
+      {/* Public Comments / Campus Discussion */}
+      <section
+        ref={commentsSectionRef}
+        className={`rounded-3xl border bg-white p-5 shadow-sm transition ${
+          focusSection === 'comments'
+            ? 'animate-fw-focus-ring border-orange-400 ring-2 ring-orange-300/70'
+            : 'border-stone-200/80'
+        }`}
+      >
+        <div className="mb-3 flex items-center gap-2">
+          <IconMessage size={16} className="text-orange-600" />
+          <h2 className="text-sm font-bold text-stone-900">
+            {t('comments.heading', { count: commentCount })}
+          </h2>
+        </div>
+        <CommentsThread
+          postId={post.id}
+          postKind={post.kind}
+          signedIn={signedIn}
+          lang={uiLang}
+          onCountChange={handleCommentCount}
+          refreshTick={commentsRefreshTick}
+          draftMention={draftMention}
+        />
+      </section>
+
+      <ImageLightbox
+        images={menuImages}
+        index={lightboxIdx}
+        onClose={() => setLightboxIdx(null)}
+        onChangeIndex={setLightboxIdx}
+      />
+
+      <ShareSheet
+        post={post}
+        lang={uiLang}
+        items={detail.structured}
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+      />
+
+      <ReportModal
+        open={reportOpen}
+        onClose={() => setReportOpen(false)}
+        kind="post"
+        targetId={post.id}
+        targetPreview={`${post.author_name}：${post.body}`}
+      />
+
+      <ReputationModal
+        open={repOpen}
+        onClose={() => setRepOpen(false)}
+        postId={post.id}
+        fallbackName={post.author_name}
+        lang={uiLang}
+      />
+    </div>
+  )
+}

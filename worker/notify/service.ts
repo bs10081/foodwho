@@ -7,6 +7,7 @@ import {
   type MailInput,
 } from '../email/send.ts'
 import { sendPush } from '../push/send.ts'
+import { sendTelegramSimpleNotice } from '../telegram/sync.ts'
 
 /**
  * Materializes an in-app notification row (dedupe-protected) for each
@@ -168,11 +169,27 @@ export async function processNotification(
           .bind(r.userId)
           .first<{ lang: string }>()
         const { subject, body } = renderNotification(pu?.lang ?? 'zh-TW', event.kind, r.vars)
+        const notifUrl =
+          event.kind === 'order_update'
+            ? event.orderId
+              ? `/orders?order=${encodeURIComponent(event.orderId)}`
+              : '/orders'
+            : event.kind === 'join_notify'
+              ? `/p/${post.id}?focus=activity`
+              : `/p/${post.id}`
         await sendPush(env, r.userId, {
           title: subject,
           body,
-          url: event.kind === 'order_update' ? '/orders' : `/?post=${post.id}`,
+          url: notifUrl,
         })
+        // Telegram acceleration for post-level events (order_update uses live in-place Order Cards)
+        if (event.kind !== 'order_update') {
+          await sendTelegramSimpleNotice(env, r.userId, {
+            title: subject,
+            body,
+            path: notifUrl,
+          })
+        }
       } catch {
         /* best-effort: push is an acceleration layer, never critical */
       }
@@ -227,11 +244,12 @@ export async function processNotification(
     }
 
     const { subject, body } = renderNotification(user.lang ?? 'zh-TW', event.kind, r.vars)
+    const postLink = env.APP_URL ? `${env.APP_URL.replace(/\/$/, '')}/p/${post.id}` : ''
     try {
       await mail(env, {
         to: user.email,
         subject: `🍱 ${subject}`,
-        text: [body, '', `— Foodwho · post ${post.id}`].join('\n'),
+        text: [body, ...(postLink ? ['', postLink] : []), '', `— Foodwho · post ${post.id}`].join('\n'),
         // Stable provider idempotency key: the notifications row id is fixed
         // per logical email, so a queue redelivery of the same job replays
         // the same request and Resend dedupes it (24h window) instead of

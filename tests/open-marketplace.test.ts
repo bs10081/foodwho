@@ -175,6 +175,53 @@ describe('r1 posts: publish without a community, with area/pickup/fee', () => {
     expect(rows.results.map((r) => r.fee_offered).sort((x, y) => x - y)).toEqual([0, 50])
   })
 
+  it('offers also support errand fee (default 0), editing feeOffered, and snapshotting into joined orders', async () => {
+    const defOffer = await createPost(annaCookie, {
+      kind: 'offer',
+      body: '下山買五十嵐，不收跑腿費預設 0 元！',
+      cutoffAt: Date.now() + 2 * 3_600_000,
+      labId: null,
+    })
+    expect(defOffer.res.status).toBe(201)
+    const defRow = await firstRow(
+      env.DB.prepare('SELECT fee_offered FROM posts WHERE id = ?').bind(defOffer.id),
+      'default offer fee',
+    )
+    expect(defRow.fee_offered).toBe(0)
+
+    const paidOffer = await createPost(annaCookie, {
+      kind: 'offer',
+      body: '騎車去埔里市區買雞排，酌收一點油錢！',
+      cutoffAt: Date.now() + 2 * 3_600_000,
+      labId: null,
+      feeOffered: 25,
+    })
+    expect(paidOffer.res.status).toBe(201)
+
+    // Author can edit offer feeOffered from 25 -> 15
+    const patchRes = await call(annaCookie, 'PATCH', `/api/posts/${paidOffer.id}`, {
+      feeOffered: 15,
+    })
+    expect(patchRes.status).toBe(200)
+    const updatedRow = await firstRow(
+      env.DB.prepare('SELECT fee_offered FROM posts WHERE id = ?').bind(paidOffer.id),
+      'edited offer fee',
+    )
+    expect(updatedRow.fee_offered).toBe(15)
+
+    // Buyer joining snapshots fee_amount = 15 onto the order
+    const joinRes = await call(benCookie, 'POST', `/api/posts/${paidOffer.id}/join`, {
+      itemText: '香雞排小辣',
+      qty: 1,
+    })
+    expect(joinRes.status).toBe(200)
+    const ordRow = await firstRow(
+      env.DB.prepare('SELECT fee_amount FROM orders WHERE post_id = ?').bind(paidOffer.id),
+      'joined order fee snapshot',
+    )
+    expect(ordRow.fee_amount).toBe(15)
+  })
+
   it('unknown pickup point → 400; someone else\'s private point → 403', async () => {
     const ghost = await call(annaCookie, 'POST', '/api/posts', {
       kind: 'offer',

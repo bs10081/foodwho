@@ -13,6 +13,7 @@ export default {
     bodyPlaceholder: '例：你今天要帶午餐嗎？幫我帶一份雞腿飯，跑腿費 30。',
     feeLabel: '跑腿費',
     submit: '送出',
+    sentToast: '已送出私人請求',
     needLogin: '請先登入',
   },
   kind: {
@@ -24,7 +25,8 @@ export default {
     to: '給 {{name}}',
     fee: '跑腿費 ${{fee}}',
     expires: '到期 {{time}}',
-    acceptedNote: '雙方已成立，請自行聯絡安排取餐與付款。',
+    acceptedNote: '雙方已成立，可直接開啟訂單對話安排取餐與付款。',
+    openOrderChat: '開啟訂單對話',
   },
   status: {
     pending: '等待回應',

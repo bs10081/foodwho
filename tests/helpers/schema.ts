@@ -21,6 +21,13 @@ import sql0017 from '../../migrations/0017_push_subscriptions.sql?raw'
 import sql0018 from '../../migrations/0018_colleges.sql?raw'
 import sql0019 from '../../migrations/0019_student_verifications.sql?raw'
 import sql0020 from '../../migrations/0020_store_menu.sql?raw'
+import sql0021 from '../../migrations/0021_student_verify_dual.sql?raw'
+import sql0022 from '../../migrations/0022_comments_moderation.sql?raw'
+import sql0023 from '../../migrations/0023_translations.sql?raw'
+import sql0024 from '../../migrations/0024_post_menu.sql?raw'
+import sql0025 from '../../migrations/0025_menu_media_links.sql?raw'
+import sql0026 from '../../migrations/0026_telegram.sql?raw'
+import sql0027 from '../../migrations/0027_request_logs.sql?raw'
 
 /** Run each statement separately (fine for plain DDL/DML files). */
 export async function execSql(sql: string): Promise<void> {
@@ -85,4 +92,11 @@ export async function applyAppSchema(): Promise<void> {
   await execSql(sql0018) // R3 NCNU colleges as community-tag units
   await execSql(sql0019) // R3 student_verifications (inbound-email verification)
   await execSql(sql0020) // R3 AI enhancement: store_menu (shared store menu)
+  await execSql(sql0021) // R3 student verification v2 (outbound OTP/token + inbound logs)
+  await execBatch(sql0022) // R4 comments, reactions, user_moderation, reports rebuild (defer_foreign_keys)
+  await execSql(sql0023) // R4 user_prefs.auto_translate + text_translations cache
+  await execSql(sql0024) // R4 post_menu (reference menu separate from author's own items)
+  await execSql(sql0025) // R4 menu_url, post_menu_images (R2), user_prefs.onboarding_seen_at
+  await execSql(sql0026) // R5 Telegram Mini App links, bind tokens, live order/post cards
+  await execSql(sql0027) // R5.5 Structured traffic, error, Telegram, and client debug log capture
 }

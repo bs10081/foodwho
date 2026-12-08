@@ -1,62 +1,292 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
 import { api, ApiError, type OrderRow, type OrdersMine } from '../lib/api.ts'
+import { invalidateCache, mutateCache, useCachedQuery } from '../lib/cache.ts'
+import { tgHapticNotify, tgHapticSelection } from '../lib/telegram.ts'
+import { useRealtime } from '../lib/use-realtime.ts'
+import { avatarInitial, avatarTone, formatClock, formatRelative } from '../lib/time.ts'
+import { InlineTranslate } from './InlineTranslate.tsx'
 import { OrderExtras } from './OrderExtras.tsx'
+import { ReputationModal } from './ReputationCard.tsx'
+import { TranslateText } from './TranslateText.tsx'
+import {
+  normalizeTargetLang,
+  requestBatchTextTranslations,
+  useAutoTranslate,
+  type TranslateApiResponse,
+  type TranslateContext,
+} from '../lib/translate.ts'
+import { useToast } from '../lib/toast-context.ts'
+import {
+  IconCheck,
+  IconCheckCircle,
+  IconChevronRight,
+  IconClock,
+  IconMapPin,
+  IconMinus,
+  IconNavigation,
+  IconPackageCheck,
+  IconPencil,
+  IconPlus,
+  IconReceipt,
+  IconShoppingBag,
+  IconShoppingCart,
+  IconSparkles,
+  IconStar,
+  IconTruck,
+  IconUsers,
+  IconXCircle,
+} from './Icons.tsx'
 
-// R2 "訂單" tab: my orders in both roles (買家／跑腿者 switch on one
-// account), each card showing the state-machine timeline and ONLY the
-// next actions the server computed for this role (next_actions comes from
-// /api/orders/mine - the UI never re-implements the transition table).
+const STATUS_ICON_MAP: Record<string, typeof IconClock> = {
+  requested: IconClock,
+  accepted: IconCheck,
+  buying: IconShoppingCart,
+  bought: IconPackageCheck,
+  at_pickup: IconNavigation,
+  picked_up: IconShoppingBag,
+  settled: IconCheckCircle,
+  cancelled: IconXCircle,
+  expired: IconClock,
+}
+
+const ACTION_NEXT_STATUS: Record<string, string> = {
+  start_buying: 'buying',
+  mark_bought: 'bought',
+  arrived: 'at_pickup',
+  picked_up: 'picked_up',
+  settle: 'settled',
+  cancel: 'cancelled',
+  decline: 'cancelled',
+  runner_released: 'cancelled',
+}
 
 const FLOW: string[] = ['accepted', 'buying', 'bought', 'at_pickup', 'picked_up', 'settled']
+const ACTIVE_SET = new Set(['accepted', 'buying', 'bought', 'at_pickup', 'picked_up'])
 
-function StatusChips({ status }: { status: string }) {
+function StatusSteps({ status, needsReview }: { status: string; needsReview?: boolean }) {
   const { t } = useTranslation('feed')
+  const StatusIcon = STATUS_ICON_MAP[status] ?? IconClock
   if (status === 'cancelled' || status === 'expired') {
     return (
-      <span className="rounded-full bg-stone-200 px-2 py-0.5 text-xs font-semibold text-stone-600">
+      <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-semibold text-stone-500">
+        <StatusIcon size={12} />
         {t(`orders.status.${status}`)}
       </span>
     )
   }
   const idx = FLOW.indexOf(status)
   return (
-    <ol className="flex items-center gap-1" aria-label={t('orders.flowLabel')}>
-      {FLOW.map((s, i) => (
-        <li key={s} className="flex items-center">
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <span
-            title={t(`orders.status.${s}`)}
-            className={`inline-block h-2.5 w-2.5 rounded-full ${
-              i < idx ? 'bg-emerald-500' : i === idx ? 'bg-orange-600 ring-2 ring-orange-300' : 'bg-stone-300'
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+              status === 'settled'
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-orange-50 text-orange-700'
             }`}
-          />
-          {i < FLOW.length - 1 && <span className="mx-0.5 w-2 border-t border-stone-300" />}
-        </li>
-      ))}
-      <li className="ml-2 rounded-full bg-orange-100 px-2 py-0.5 text-xs font-semibold text-orange-800">
-        {t(`orders.status.${status}`)}
-      </li>
-    </ol>
+          >
+            <StatusIcon size={12} />
+            {t(`orders.status.${status}`)}
+          </span>
+          {needsReview && (
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+              <IconStar size={10} className="fill-amber-400 text-amber-500" />
+              {t('orders.needsReviewBadge')}
+            </span>
+          )}
+        </div>
+        <span className="text-[11px] font-semibold text-stone-400 tabular-nums">
+          {Math.max(1, idx + 1)}/{FLOW.length}
+        </span>
+      </div>
+      <ol className="flex items-center gap-1" aria-label={t('orders.flowLabel')}>
+        {FLOW.map((s, i) => (
+          <li key={s} className="flex flex-1 items-center">
+            <span
+              title={t(`orders.status.${s}`)}
+              className={`h-1.5 w-full rounded-full transition-colors ${
+                i < idx
+                  ? 'bg-emerald-500'
+                  : i === idx
+                    ? status === 'settled'
+                      ? 'bg-emerald-500'
+                      : 'bg-orange-500'
+                    : 'bg-stone-200'
+              }`}
+            />
+          </li>
+        ))}
+      </ol>
+    </div>
   )
 }
 
-function OrderCard({ row, onAct }: { row: OrderRow; onAct: (r: OrderRow, action: string, extra?: Record<string, unknown>) => Promise<void> }) {
+function OrderCard({
+  row,
+  lang,
+  isFocused = false,
+  focusNonce = '',
+  defaultChatOpen = false,
+  onAct,
+  onProgress,
+  onEditOrder,
+  onRefresh,
+}: {
+  row: OrderRow
+  lang: string
+  isFocused?: boolean
+  focusNonce?: string
+  defaultChatOpen?: boolean
+  onAct: (r: OrderRow, action: string, extra?: Record<string, unknown>) => Promise<void>
+  onProgress: (r: OrderRow, body: Record<string, unknown>) => Promise<void>
+  onEditOrder: (r: OrderRow, body: Record<string, unknown>) => Promise<void>
+  onRefresh: () => Promise<void>
+}) {
   const { t } = useTranslation('feed')
-  const [busy, setBusy] = useState(false)
-  const [priceOpen, setPriceOpen] = useState(false)
-  const [price, setPrice] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const { toast } = useToast()
   const o = row.order
+  const isActive = ACTIVE_SET.has(o.status)
+
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [justSettled, setJustSettled] = useState(false)
+  const [repOpen, setRepOpen] = useState(false)
+  const [now] = useState(() => Date.now())
+
+  // Unified Runner / Buyer progress + detail + bidirectional order editor
+  const [panelMode, setPanelMode] = useState<
+    'closed' | 'runner_progress' | 'buyer_complete' | 'note' | 'edit_order'
+  >('closed')
+  const [targetAction, setTargetAction] = useState<string>('progress_update')
+  const [price, setPrice] = useState('')
+  const [pickupLocation, setPickupLocation] = useState('')
+  const [detailText, setDetailText] = useState('')
+  const [etaMinutes, setEtaMinutes] = useState<number | null>(null)
+
+  // Order-edit fields (both buyer & runner)
+  const [editItem, setEditItem] = useState('')
+  const [editQty, setEditQty] = useState(1)
+  const [editNote, setEditNote] = useState('')
+  const [editPriceEst, setEditPriceEst] = useState('')
+  const [editPriceActual, setEditPriceActual] = useState('')
+  const [editFee, setEditFee] = useState('')
+
+  const buyerItemLocked =
+    row.role === 'buyer' && o.status !== 'requested' && o.status !== 'accepted'
+  const canEditFee =
+    row.role === 'runner' ||
+    (row.role === 'buyer' && !buyerItemLocked && row.post.kind === 'request')
+
+  const counterparty = row.role === 'buyer' ? row.post.runner_name : row.post.buyer_name
+  const postTarget = row.post.id == null ? '/requests' : `/p/${row.post.id}`
+
+  function resetComposer() {
+    setPanelMode('closed')
+    setPrice('')
+    setPickupLocation('')
+    setDetailText('')
+    setEtaMinutes(null)
+    setError(null)
+  }
+
+  function openEditOrderPanel() {
+    setEditItem(o.item_text ?? '')
+    setEditQty(Math.max(1, o.qty || 1))
+    setEditNote(o.note ?? '')
+    setEditPriceEst(o.meal_price_est != null ? String(o.meal_price_est) : '')
+    setEditPriceActual(o.meal_price_actual != null ? String(o.meal_price_actual) : '')
+    setEditFee(String(o.fee_amount ?? 0))
+    setError(null)
+    setPanelMode('edit_order')
+  }
+
+  async function submitEditOrder(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const numEst =
+        editPriceEst.trim() !== '' ? Math.max(0, Math.floor(Number(editPriceEst))) : null
+      const numActual =
+        editPriceActual.trim() !== '' ? Math.max(0, Math.floor(Number(editPriceActual))) : null
+      const numFee = editFee.trim() !== '' ? Math.min(500, Math.max(0, Math.floor(Number(editFee)))) : 0
+
+      const body: Record<string, unknown> = {
+        note: editNote.trim() || null,
+      }
+      if (!buyerItemLocked) {
+        body.itemText = editItem.trim() || null
+        body.qty = Math.min(10, Math.max(1, editQty))
+        body.mealPriceEst = numEst != null && !Number.isNaN(numEst) ? numEst : null
+      }
+      if (row.role === 'runner' || buyerItemLocked) {
+        body.mealPriceActual = numActual != null && !Number.isNaN(numActual) ? numActual : null
+      }
+      if (canEditFee && !Number.isNaN(numFee)) {
+        body.feeAmount = numFee
+      }
+
+      await onEditOrder(row, body)
+      resetComposer()
+      toast(t('orders.editedToast'))
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'capacity_full') {
+        setError(t('postPage.capacityFull'))
+      } else if (err instanceof ApiError && err.code === 'locked_after_buying') {
+        setError(t('orders.lockedAfterBuying'))
+      } else {
+        setError(t('orders.actionFailed'))
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function openRunnerPanel(defaultAction: string) {
+    setTargetAction(defaultAction)
+    setPrice(
+      o.meal_price_actual != null
+        ? String(o.meal_price_actual)
+        : o.meal_price_est != null
+          ? String(o.meal_price_est)
+          : '',
+    )
+    setPickupLocation(row.latest_detail?.pickup_location ?? row.post.pickup_point_name ?? '')
+    setDetailText('')
+    setEtaMinutes(null)
+    setError(null)
+    setPanelMode('runner_progress')
+  }
+
+  function openBuyerComplete() {
+    setPrice(
+      o.meal_price_actual != null
+        ? String(o.meal_price_actual)
+        : o.meal_price_est != null
+          ? String(o.meal_price_est)
+          : '',
+    )
+    setDetailText('')
+    setError(null)
+    setPanelMode('buyer_complete')
+  }
 
   async function act(action: string, extra?: Record<string, unknown>) {
     setBusy(true)
     setError(null)
     try {
       await onAct(row, action, extra)
-      setPriceOpen(false)
-      setPrice('')
+      resetComposer()
+      if (action === 'settle') {
+        setJustSettled(true)
+        toast(t('orders.settledToast'))
+      } else {
+        toast(t('orders.updatedToast'))
+      }
     } catch (err) {
       setError(err instanceof ApiError ? t('orders.actionFailed') : t('orders.actionFailed'))
     } finally {
@@ -64,211 +294,1090 @@ function OrderCard({ row, onAct }: { row: OrderRow; onAct: (r: OrderRow, action:
     }
   }
 
-  const counterparty =
-    row.role === 'buyer' ? row.post.runner_name : row.post.buyer_name
+  async function submitProgressPanel(e: React.FormEvent) {
+    e.preventDefault()
+    const numPrice = price.trim() !== '' ? Math.max(0, Math.floor(Number(price))) : undefined
+    const etaAt = etaMinutes != null ? Date.now() + etaMinutes * 60_000 : undefined
+    const cleanDetail = detailText.trim() || undefined
+    const cleanLoc = pickupLocation.trim() || undefined
+
+    if (panelMode === 'buyer_complete') {
+      await act('settle', {
+        ...(numPrice !== undefined && !Number.isNaN(numPrice) ? { mealPriceActual: numPrice } : {}),
+        ...(cleanDetail ? { detail: cleanDetail } : {}),
+      })
+      return
+    }
+
+    if (panelMode === 'note' || targetAction === 'progress_update') {
+      if (!cleanDetail && numPrice === undefined && etaAt === undefined && !cleanLoc) {
+        setError(t('orders.progressNeedContent'))
+        return
+      }
+      setBusy(true)
+      setError(null)
+      try {
+        await onProgress(row, {
+          ...(cleanDetail ? { detail: cleanDetail } : {}),
+          ...(numPrice !== undefined && !Number.isNaN(numPrice) ? { mealPriceActual: numPrice } : {}),
+          ...(etaAt !== undefined ? { etaAt } : {}),
+          ...(cleanLoc ? { pickupLocation: cleanLoc } : {}),
+        })
+        resetComposer()
+        toast(t('orders.progressSentToast'))
+      } catch {
+        setError(t('orders.actionFailed'))
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+
+    // Runner advancing to a chosen stage with optional detail/price/ETA/location!
+    if (targetAction === 'mark_bought' && (numPrice === undefined || Number.isNaN(numPrice))) {
+      setError(t('orders.priceRequired'))
+      return
+    }
+    await act(targetAction, {
+      ...(numPrice !== undefined && !Number.isNaN(numPrice) ? { mealPriceActual: numPrice } : {}),
+      ...(cleanDetail ? { detail: cleanDetail } : {}),
+      ...(etaAt !== undefined ? { etaAt } : {}),
+      ...(cleanLoc ? { pickupLocation: cleanLoc } : {}),
+    })
+  }
+
+  // Forward actions available for the runner dropdown (excludes cancel/decline/runner_released).
+  const runnerForwardActions = row.next_actions.filter(
+    (a) => a === 'start_buying' || a === 'mark_bought' || a === 'arrived' || a === 'settle',
+  )
+  const primaryRunnerAction = runnerForwardActions[0] ?? null
+  const windingActions = row.next_actions.filter(
+    (a) => a === 'cancel' || a === 'decline' || a === 'runner_released',
+  )
+
+  const cardRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!isFocused && !defaultChatOpen) return
+    const timer = setTimeout(() => {
+      cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 90)
+    return () => clearTimeout(timer)
+  }, [isFocused, defaultChatOpen, focusNonce])
 
   return (
-    <article className="rounded-lg border border-stone-200 bg-white p-3 shadow-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded bg-stone-100 px-1.5 py-0.5 text-xs text-stone-500">
-          {t(row.post.kind === 'offer' ? 'orders.kindOffer' : 'orders.kindRequest')}
-        </span>
-        {row.post.id == null ? (
-          // Private-request order (no post): link to the requests page.
-          <Link to="/requests" className="font-medium text-stone-800 hover:underline">
-            {row.post.body || t('orders.privateRequestTitle')}
-          </Link>
-        ) : (
-          <Link to={`/?post=${row.post.id}`} className="font-medium text-stone-800 hover:underline">
-            {row.post.store_name || row.post.body || row.post.id}
-          </Link>
-        )}
-        <span className="ml-auto">
-          <StatusChips status={o.status} />
-        </span>
+    <article
+      ref={cardRef}
+      id={`order-${o.id}`}
+      className={`rounded-2xl border bg-white p-4 shadow-[0_1px_2px_rgba(28,25,23,0.04)] transition hover:border-stone-300/80 ${
+        defaultChatOpen
+          ? 'animate-fw-focus-ring border-sky-400 ring-2 ring-sky-300/70'
+          : isFocused
+            ? 'animate-fw-focus-ring border-orange-400 ring-2 ring-orange-300/80'
+            : 'border-stone-200/80'
+      }`}
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span
+              className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                row.post.kind === 'offer'
+                  ? 'bg-orange-100/90 text-orange-800'
+                  : 'bg-sky-100/90 text-sky-800'
+              }`}
+            >
+              {t(row.post.kind === 'offer' ? 'orders.kindOffer' : 'orders.kindRequest')}
+            </span>
+            <Link
+              to={postTarget}
+              className="inline-flex min-w-0 flex-1 items-center gap-1 text-sm font-bold text-stone-900 hover:text-orange-700"
+            >
+              <span className="truncate">
+                {row.post.id == null ? (
+                  row.post.body ? (
+                    <InlineTranslate text={row.post.body} targetLang={lang} linkify={false} />
+                  ) : (
+                    t('orders.privateRequestTitle')
+                  )
+                ) : row.post.store_name ? (
+                  <InlineTranslate
+                    text={row.post.store_name}
+                    targetLang={lang}
+                    showOriginalSubtle
+                    linkify={false}
+                  />
+                ) : row.post.body ? (
+                  <InlineTranslate text={row.post.body} targetLang={lang} linkify={false} />
+                ) : (
+                  row.post.id
+                )}
+              </span>
+              <IconChevronRight size={14} className="shrink-0 text-stone-400" />
+            </Link>
+          </div>
+
+          <div className="mt-2 flex items-center gap-2 text-xs text-stone-500">
+            <button
+              type="button"
+              onClick={() => setRepOpen(true)}
+              className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full pr-2 transition hover:bg-stone-100"
+              title={t('reputation.viewProfile')}
+            >
+              <span
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${avatarTone(counterparty)}`}
+              >
+                {avatarInitial(counterparty)}
+              </span>
+              <span className="truncate">
+                {row.role === 'buyer' ? t('orders.runnerLabel') : t('orders.buyerLabel')}：
+                <span className="font-semibold text-stone-800 underline-offset-2 hover:underline">
+                  {counterparty}
+                </span>
+              </span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-stone-600 sm:grid-cols-3">
-        <p>
-          {row.role === 'buyer' ? t('orders.runnerLabel') : t('orders.buyerLabel')}:{' '}
-          <span className="font-medium text-stone-800">{counterparty}</span>
-        </p>
-        <p>
-          {t('orders.qtyLabel')}: <span className="font-medium text-stone-800">×{o.qty}</span>
-        </p>
-        {o.item_text && (
-          <p>
-            {t('orders.itemLabel')}: <span className="text-stone-800">{o.item_text}</span>
-          </p>
-        )}
-        {o.meal_price_actual != null ? (
-          <p>
-            {t('orders.actualLabel')}:{' '}
-            <span className="font-medium text-stone-800">${o.meal_price_actual}</span>
-          </p>
-        ) : o.meal_price_est != null ? (
-          <p>
-            {t('orders.estLabel')}: <span className="text-stone-800">≈${o.meal_price_est}</span>
-          </p>
-        ) : null}
-        <p>
-          {t('orders.feeLabel')}: <span className="text-stone-800">${o.fee_amount}</span>
-        </p>
-        {row.post.pickup_point_name && (
-          <p>
-            {t('orders.pickupLabel')}: <span className="text-stone-800">{row.post.pickup_point_name}</span>
-          </p>
-        )}
+      {/* Step Progress */}
+      <div className="mt-3">
+        <StatusSteps status={o.status} needsReview={o.status === 'settled' && !row.my_review} />
       </div>
 
-      {o.legacy && (
-        <p className="mt-1 text-xs text-stone-400">{t('orders.legacyNote')}</p>
+      {/* Live Progress Detail Banner (ETA / Location / Latest Note) */}
+      {row.latest_detail && (
+        <div className="mt-3 rounded-2xl border border-sky-200/80 bg-sky-50/60 px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-sky-950">
+            {row.latest_detail.pickup_location && (
+              <span className="inline-flex min-w-0 items-center gap-1 break-words font-bold">
+                <IconMapPin size={12} className="shrink-0 text-sky-600" />
+                {row.latest_detail.pickup_location}
+              </span>
+            )}
+            {row.latest_detail.eta_at && (
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-white px-2 py-0.5 font-bold text-sky-700 ring-1 ring-sky-200/80 tabular-nums">
+                <IconClock size={11} className="shrink-0" />
+                {t('orders.etaPrefix')} {formatClock(row.latest_detail.eta_at, lang)}
+              </span>
+            )}
+            <span className="ml-auto shrink-0 whitespace-nowrap text-[10px] text-sky-700/70">
+              {row.latest_detail.actor_name ? `${row.latest_detail.actor_name} · ` : ''}
+              {formatRelative(row.latest_detail.at, now, lang)}
+            </span>
+          </div>
+          {row.latest_detail.detail && (
+            <TranslateText
+              text={row.latest_detail.detail}
+              cacheKey={`order-note:${o.id}:${row.latest_detail.at}`}
+              targetLang={lang}
+              variant="note"
+              className="mt-1"
+              textClassName="leading-relaxed text-sky-900"
+              fetcher={(target) =>
+                api<TranslateApiResponse>('/api/ai/translate', {
+                  method: 'POST',
+                  body: { text: row.latest_detail!.detail, lang: target, context: 'note' },
+                })
+              }
+            />
+          )}
+        </div>
       )}
 
+      {/* Details grid */}
+      <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-stone-50/90 p-3 text-xs sm:grid-cols-3">
+        {o.item_text && (
+          <div className="col-span-2 min-w-0 sm:col-span-1">
+            <span className="text-stone-400">{t('orders.itemLabel')}</span>
+            <p className="mt-0.5 break-words font-semibold text-stone-900">
+              <InlineTranslate
+                text={o.item_text}
+                targetLang={lang}
+                showOriginalSubtle
+                linkify={false}
+              />{' '}
+              <span className="whitespace-nowrap text-orange-600 tabular-nums">×{o.qty}</span>
+            </p>
+          </div>
+        )}
+        {!o.item_text && (
+          <div className="min-w-0">
+            <span className="text-stone-400">{t('orders.qtyLabel')}</span>
+            <p className="mt-0.5 font-semibold text-stone-900 tabular-nums">×{o.qty}</p>
+          </div>
+        )}
+        {o.meal_price_actual != null ? (
+          <div className="min-w-0">
+            <span className="text-stone-400">{t('orders.actualLabel')}</span>
+            <p className="mt-0.5 whitespace-nowrap font-bold text-stone-900 tabular-nums">
+              NT${o.meal_price_actual}
+            </p>
+          </div>
+        ) : o.meal_price_est != null ? (
+          <div className="min-w-0">
+            <span className="text-stone-400">{t('orders.estLabel')}</span>
+            <p className="mt-0.5 whitespace-nowrap font-semibold text-stone-800 tabular-nums">
+              ≈ NT${o.meal_price_est}
+            </p>
+          </div>
+        ) : null}
+        <div className="min-w-0">
+          <span className="text-stone-400">{t('orders.feeLabel')}</span>
+          <p className="mt-0.5 whitespace-nowrap font-semibold text-emerald-700 tabular-nums">NT${o.fee_amount}</p>
+        </div>
+        {o.note && (
+          <div className="col-span-2 min-w-0 break-words sm:col-span-3">
+            <span className="text-stone-400">{t('orders.noteLabel')}：</span>
+            <span className="font-medium text-stone-700">
+              <InlineTranslate text={o.note} targetLang={lang} />
+            </span>
+          </div>
+        )}
+        {row.post.pickup_point_name && (
+          <div className="col-span-2 min-w-0 sm:col-span-3">
+            <span className="inline-flex items-start gap-1 break-words text-stone-500">
+              <IconMapPin size={12} className="mt-0.5 shrink-0 text-stone-400" />
+              <span>
+                {t('orders.pickupLabel')}：
+                <span className="font-semibold text-stone-800">
+                  <InlineTranslate
+                    text={row.post.pickup_point_name}
+                    targetLang={lang}
+                    showOriginalSubtle
+                    linkify={false}
+                  />
+                </span>
+              </span>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {o.legacy && <p className="mt-2 text-xs text-stone-400">{t('orders.legacyNote')}</p>}
+
+      {/* Rich Timeline (shows actor + price + location + ETA + note!) */}
       {row.events.length > 0 && (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-xs text-stone-500">
+        <details className="mt-2.5">
+          <summary className="cursor-pointer text-xs font-medium text-stone-500 hover:text-stone-800">
             {t('orders.timeline', { count: row.events.length })}
           </summary>
-          <ol className="mt-1 space-y-0.5 text-xs text-stone-500">
+          <ol className="mt-2 space-y-1.5 border-l-2 border-stone-200 pl-3 text-xs text-stone-500">
             {row.events.map((e) => (
-              <li key={e.id}>
-                <span className="text-stone-400">{new Date(e.at).toLocaleString()}</span>{' '}
-                {t(`orders.events.${e.type}`, e.type)}
+              <li key={e.id} className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {e.actor_name && (
+                    <span className="font-bold text-stone-800">{e.actor_name}</span>
+                  )}
+                  <span className="font-medium text-stone-700">
+                    {t(`orders.events.${e.type}`, { defaultValue: e.type })}
+                  </span>
+                  {e.data?.meal_price_actual != null && (
+                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 tabular-nums">
+                      NT${e.data.meal_price_actual}
+                    </span>
+                  )}
+                  {e.data?.pickup_location && (
+                    <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">
+                      📍 {e.data.pickup_location}
+                    </span>
+                  )}
+                  {e.data?.eta_at && (
+                    <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-600 tabular-nums">
+                      ⏰ {formatClock(e.data.eta_at, lang)}
+                    </span>
+                  )}
+                  <span className="text-[10px] text-stone-400 tabular-nums">
+                    {new Date(e.at).toLocaleString()}
+                  </span>
+                </div>
+                {e.data?.changes && (
+                  <p className="text-[11px] text-stone-600">
+                    {Object.entries(e.data.changes)
+                      .map(([field, [prev, next]]) => {
+                        const label = t(`orders.editFields.${field}`, { defaultValue: field })
+                        return `${label}：${prev ?? '—'} → ${next ?? '—'}`
+                      })
+                      .join(' · ')}
+                  </p>
+                )}
+                {e.data?.detail && (
+                  <TranslateText
+                    text={e.data.detail}
+                    cacheKey={`order-ev:${e.id}`}
+                    targetLang={lang}
+                    variant="note"
+                    textClassName="text-[11px] text-stone-600"
+                    fetcher={(target) =>
+                      api<TranslateApiResponse>('/api/ai/translate', {
+                        method: 'POST',
+                        body: { text: e.data!.detail, lang: target, context: 'note' },
+                      })
+                    }
+                  />
+                )}
               </li>
             ))}
           </ol>
         </details>
       )}
 
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {row.next_actions.map((action) =>
-          action === 'mark_bought' ? (
-            priceOpen ? (
-              <span key={action} className="flex items-center gap-1">
-                <input
-                  type="number"
-                  min={0}
-                  value={price}
-                  placeholder={t('orders.pricePlaceholder')}
-                  onChange={(e) => setPrice(e.target.value)}
-                  className="w-24 rounded-md border border-stone-300 bg-white px-2 py-1 text-sm"
-                />
-                <button
-                  onClick={() => void act('mark_bought', { mealPriceActual: Math.max(0, Math.floor(Number(price)) || 0) })}
-                  disabled={busy}
-                  className="cursor-pointer rounded-md bg-orange-600 px-3 py-1 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
-                >
-                  {t('orders.priceConfirm')}
-                </button>
-              </span>
-            ) : (
-              <button
-                key={action}
-                onClick={() => setPriceOpen(true)}
-                disabled={busy}
-                className="cursor-pointer rounded-md bg-orange-600 px-3 py-1 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
-              >
-                {t(`orders.actions.${action}`)}
-              </button>
-            )
-          ) : (
-            <button
-              key={action}
-              onClick={() => void act(action)}
-              disabled={busy}
-              className={`cursor-pointer rounded-md px-3 py-1 text-sm font-semibold disabled:opacity-50 ${
-                action === 'cancel' || action === 'decline' || action === 'runner_released'
-                  ? 'border border-stone-300 text-stone-600 hover:bg-stone-100'
-                  : 'bg-orange-600 text-white hover:bg-orange-700'
-              }`}
-            >
-              {t(`orders.actions.${action}`)}
-            </button>
-          ),
-        )}
-        {o.status === 'settled' && (
-          <span className="text-xs text-emerald-700">{t('orders.settledNote')}</span>
-        )}
-      </div>
+      {/* Bidirectional Action Controls */}
+      {(isActive || o.status === 'settled') && (
+        <div className="mt-3.5 space-y-2.5 border-t border-stone-100 pt-3">
+          {panelMode === 'closed' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {/* BUYER CONTROLS: 1-click Complete & Review + optional Picked Up + Quick Note */}
+              {row.role === 'buyer' && (
+                <>
+                  {row.next_actions.includes('settle') && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={openBuyerComplete}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <IconCheck size={14} />
+                      {t('orders.buyerCompleteCta')}
+                    </button>
+                  )}
+                  {row.next_actions.includes('picked_up') && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void act('picked_up')}
+                      className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                    >
+                      {t('orders.actions.picked_up')}
+                    </button>
+                  )}
+                  {isActive && (
+                    <button
+                      type="button"
+                      onClick={openEditOrderPanel}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                    >
+                      <IconPencil size={12} />
+                      {t('orders.editOrderBtn')}
+                    </button>
+                  )}
+                  {isActive && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailText('')
+                        setError(null)
+                        setPanelMode('note')
+                      }}
+                      className="cursor-pointer rounded-xl border border-stone-200 bg-stone-50/80 px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-100"
+                    >
+                      {t('orders.addNoteBtn')}
+                    </button>
+                  )}
+                </>
+              )}
 
-      {/* R3 Phase 5+7: review (settled) + chat (buyer/runner). */}
+              {/* RUNNER CONTROLS: Primary next step + flexible progress/detail + edit order */}
+              {row.role === 'runner' && (
+                <>
+                  {primaryRunnerAction && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        primaryRunnerAction === 'start_buying'
+                          ? void act('start_buying')
+                          : openRunnerPanel(primaryRunnerAction)
+                      }
+                      className="cursor-pointer rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-orange-700 disabled:opacity-50"
+                    >
+                      {t(`orders.actions.${primaryRunnerAction}`)}
+                    </button>
+                  )}
+                  {isActive && (
+                    <button
+                      type="button"
+                      onClick={() => openRunnerPanel('progress_update')}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-2 text-xs font-bold text-orange-800 transition hover:bg-orange-100/70"
+                    >
+                      <IconSparkles size={13} />
+                      {t('orders.runnerProgressBtn')}
+                    </button>
+                  )}
+                  {isActive && (
+                    <button
+                      type="button"
+                      onClick={openEditOrderPanel}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                    >
+                      <IconPencil size={12} />
+                      {t('orders.editOrderBtn')}
+                    </button>
+                  )}
+                </>
+              )}
+
+              {/* Winding down actions (cancel / decline / release) */}
+              {windingActions.map((action) => (
+                <button
+                  key={action}
+                  type="button"
+                  onClick={() => void act(action)}
+                  disabled={busy}
+                  className="ml-auto cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                >
+                  {t(`orders.actions.${action}`)}
+                </button>
+              ))}
+
+              {o.status === 'settled' && (
+                <span className="text-xs font-medium text-emerald-700">
+                  {t('orders.settledNote')}
+                </span>
+              )}
+            </div>
+          ) : panelMode === 'edit_order' ? (
+            /* Bidirectional Order Content Editor (Buyer & Runner) */
+            <form
+              onSubmit={(e) => void submitEditOrder(e)}
+              className="animate-fw-fade-up space-y-2.5 rounded-2xl border border-sky-200/90 bg-sky-50/40 p-3.5 text-xs"
+            >
+              <div className="font-bold text-stone-900">{t('orders.editOrderTitle')}</div>
+              {buyerItemLocked && (
+                <p className="text-[11px] text-amber-800">{t('orders.lockedAfterBuyingHint')}</p>
+              )}
+
+              {!buyerItemLocked && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+                  <input
+                    value={editItem}
+                    onChange={(e) => setEditItem(e.target.value)}
+                    maxLength={200}
+                    placeholder={t('postPage.itemInputPlaceholder')}
+                    className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                  />
+                  <div className="flex items-center justify-between rounded-xl border border-stone-300 bg-white px-2 py-1 sm:w-28">
+                    <button
+                      type="button"
+                      onClick={() => setEditQty((q) => Math.max(1, q - 1))}
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-600 hover:bg-stone-100"
+                    >
+                      <IconMinus size={12} />
+                    </button>
+                    <span className="font-bold tabular-nums">×{editQty}</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditQty((q) => Math.min(10, q + 1))}
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-stone-600 hover:bg-stone-100"
+                    >
+                      <IconPlus size={12} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <input
+                value={editNote}
+                onChange={(e) => setEditNote(e.target.value)}
+                maxLength={200}
+                placeholder={t('postPage.notePlaceholder')}
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+              />
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {!buyerItemLocked && (
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-stone-500">
+                      {t('orders.estLabel')}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      value={editPriceEst}
+                      onChange={(e) => setEditPriceEst(e.target.value)}
+                      placeholder="NT$"
+                      className="mt-0.5 w-full rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
+                    />
+                  </label>
+                )}
+                {(row.role === 'runner' || buyerItemLocked) && (
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-stone-500">
+                      {t('orders.actualLabel')}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      value={editPriceActual}
+                      onChange={(e) => setEditPriceActual(e.target.value)}
+                      placeholder="NT$"
+                      className="mt-0.5 w-full rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
+                    />
+                  </label>
+                )}
+                {canEditFee && (
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-stone-500">
+                      {t('orders.feeLabel')}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={500}
+                      value={editFee}
+                      onChange={(e) => setEditFee(e.target.value)}
+                      placeholder="0"
+                      className="mt-0.5 w-full rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-sky-600 px-4 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-sky-700 disabled:opacity-50"
+                >
+                  <IconCheck size={13} />
+                  {t('orders.saveEditBtn')}
+                </button>
+                <button
+                  type="button"
+                  onClick={resetComposer}
+                  className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50"
+                >
+                  {t('orders.reviewCancel')}
+                </button>
+              </div>
+            </form>
+          ) : (
+            /* Expanded Progress / Detail / Buyer Complete Form */
+            <form
+              onSubmit={(e) => void submitProgressPanel(e)}
+              className="animate-fw-fade-up space-y-2.5 rounded-2xl border border-orange-200/80 bg-orange-50/40 p-3.5 text-xs"
+            >
+              <div className="font-bold text-stone-900">
+                {panelMode === 'buyer_complete'
+                  ? t('orders.buyerCompleteTitle')
+                  : panelMode === 'note'
+                    ? t('orders.addNoteTitle')
+                    : t('orders.runnerProgressTitle')}
+              </div>
+
+              {/* Runner jump-to-stage selector */}
+              {panelMode === 'runner_progress' && (
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTargetAction('progress_update')}
+                    className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                      targetAction === 'progress_update'
+                        ? 'bg-stone-900 text-white'
+                        : 'border border-stone-200 bg-white text-stone-600'
+                    }`}
+                  >
+                    {t('orders.stageKeepCurrent')}
+                  </button>
+                  {runnerForwardActions.map((actKey) => (
+                    <button
+                      key={actKey}
+                      type="button"
+                      onClick={() => setTargetAction(actKey)}
+                      className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                        targetAction === actKey
+                          ? 'bg-orange-600 text-white'
+                          : 'border border-stone-200 bg-white text-stone-600 hover:border-orange-300'
+                      }`}
+                    >
+                      {t(`orders.actions.${actKey}`)}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Actual meal price + pickup location */}
+              {panelMode !== 'note' && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={10000}
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    placeholder={
+                      targetAction === 'mark_bought'
+                        ? t('orders.pricePlaceholder')
+                        : t('orders.priceOptionalPlaceholder')
+                    }
+                    className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                  />
+                  {panelMode === 'runner_progress' && (
+                    <input
+                      value={pickupLocation}
+                      onChange={(e) => setPickupLocation(e.target.value)}
+                      maxLength={120}
+                      placeholder={t('orders.pickupLocPlaceholder')}
+                      className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Quick ETA chips for runner */}
+              {panelMode === 'runner_progress' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-stone-500">
+                    {t('orders.etaQuickLabel')}：
+                  </span>
+                  {[5, 10, 20, 30].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setEtaMinutes(etaMinutes === m ? null : m)}
+                      className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                        etaMinutes === m
+                          ? 'bg-sky-600 text-white'
+                          : 'border border-stone-200 bg-white text-stone-600 hover:border-sky-300'
+                      }`}
+                    >
+                      +{m}m
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Detail / Note input */}
+              <input
+                value={detailText}
+                onChange={(e) => setDetailText(e.target.value)}
+                maxLength={300}
+                placeholder={
+                  panelMode === 'buyer_complete'
+                    ? t('orders.buyerCompleteNotePlaceholder')
+                    : t('orders.detailPlaceholder')
+                }
+                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className={`inline-flex cursor-pointer items-center gap-1 rounded-xl px-4 py-1.5 text-xs font-bold text-white shadow-xs disabled:opacity-50 ${
+                    panelMode === 'buyer_complete'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-orange-600 hover:bg-orange-700'
+                  }`}
+                >
+                  <IconCheck size={13} />
+                  {panelMode === 'buyer_complete'
+                    ? t('orders.buyerCompleteConfirm')
+                    : t('orders.saveProgressBtn')}
+                </button>
+                <button
+                  type="button"
+                  onClick={resetComposer}
+                  className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50"
+                >
+                  {t('orders.reviewCancel')}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Review + Order Chat */}
       <OrderExtras
         orderId={o.id}
         orderStatus={o.status}
+        role={row.role}
+        counterpartyName={counterparty}
         currentUserId={row.role === 'buyer' ? o.buyer_id : o.runner_id}
+        myReview={row.my_review}
+        counterpartyReview={row.counterparty_review}
+        unreadMessages={row.unread_messages ?? 0}
+        defaultChatOpen={defaultChatOpen}
+        autoOpenReview={justSettled}
+        onReviewSaved={onRefresh}
+        onChatRead={() => void onRefresh()}
       />
 
-      {error && <p className="mt-1 text-sm text-red-700">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+          {error}
+        </p>
+      )}
+
+      <ReputationModal
+        open={repOpen}
+        onClose={() => setRepOpen(false)}
+        userId={row.post.counterparty_id}
+        fallbackName={counterparty}
+        lang={lang}
+      />
     </article>
   )
 }
 
-export function OrdersView({ empty }: { empty: string }) {
+function RunnerGroupBatchBar({
+  postId,
+  label,
+  count,
+  onDone,
+}: {
+  postId: string
+  label: string
+  count: number
+  onDone: () => Promise<void>
+}) {
   const { t } = useTranslation('feed')
-  const [role, setRole] = useState<'buyer' | 'runner'>('buyer')
-  const [data, setData] = useState<OrdersMine | null>(null)
-  const [error, setError] = useState(false)
+  const { toast } = useToast()
+  const [open, setOpen] = useState(false)
+  const [action, setAction] = useState<'start_buying' | 'arrived' | 'settle' | 'progress_update'>(
+    'arrived',
+  )
+  const [loc, setLoc] = useState('')
+  const [detail, setDetail] = useState('')
+  const [busy, setBusy] = useState(false)
 
-  async function load() {
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
     try {
-      setData(await api<OrdersMine>('/api/orders/mine'))
-      setError(false)
+      await api(`/api/orders/post/${postId}/batch-progress`, {
+        method: 'POST',
+        body: {
+          action,
+          ...(loc.trim() ? { pickupLocation: loc.trim() } : {}),
+          ...(detail.trim() ? { detail: detail.trim() } : {}),
+        },
+      })
+      setOpen(false)
+      setLoc('')
+      setDetail('')
+      toast(t('orders.batchUpdatedToast', { count }))
+      await onDone()
     } catch {
-      setError(true)
+      toast(t('orders.actionFailed'), 'error')
+    } finally {
+      setBusy(false)
     }
   }
 
+  return (
+    <div className="rounded-2xl border border-orange-200/80 bg-orange-50/60 p-3.5 text-xs">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 flex-1 items-center gap-2 font-bold text-orange-950">
+          <IconUsers size={15} className="shrink-0 text-orange-600" />
+          <span className="min-w-0 break-words">{t('orders.batchTitle', { label, count })}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="shrink-0 cursor-pointer self-start whitespace-nowrap rounded-xl bg-orange-600 px-3 py-1.5 font-bold text-white hover:bg-orange-700 sm:self-auto"
+        >
+          {open ? t('orders.reviewCancel') : t('orders.batchBtn')}
+        </button>
+      </div>
+      {open && (
+        <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            {(['start_buying', 'arrived', 'progress_update', 'settle'] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setAction(k)}
+                className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                  action === k
+                    ? 'bg-stone-900 text-white'
+                    : 'border border-stone-200 bg-white text-stone-600'
+                }`}
+              >
+                {k === 'progress_update' ? t('orders.batchNoteOnly') : t(`orders.actions.${k}`)}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <input
+              value={loc}
+              onChange={(e) => setLoc(e.target.value)}
+              maxLength={120}
+              placeholder={t('orders.pickupLocPlaceholder')}
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs"
+            />
+            <input
+              value={detail}
+              onChange={(e) => setDetail(e.target.value)}
+              maxLength={300}
+              placeholder={t('orders.detailPlaceholder')}
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={busy || (action === 'progress_update' && !loc.trim() && !detail.trim())}
+            className="cursor-pointer rounded-xl bg-orange-600 px-4 py-1.5 font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+          >
+            {t('orders.batchApply')}
+          </button>
+        </form>
+      )}
+    </div>
+  )
+}
+
+const fetchOrdersMine = () => api<OrdersMine>('/api/orders/mine')
+
+export function OrdersView({ empty }: { empty: string }) {
+  const { t, i18n } = useTranslation('feed')
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const focusChatOrderId = searchParams.get('chat')
+  const focusOrderParam = searchParams.get('order')
+  const focusOrderId = focusChatOrderId || focusOrderParam
+  const focusScope = `${focusOrderId ?? ''}:${searchParams.get('n') ?? ''}:${location.key}`
+  const [manualRoleState, setManualRoleState] = useState<{
+    scope: string
+    role: 'buyer' | 'runner'
+  } | null>(null)
+  const autoTranslate = useAutoTranslate()
+  const targetLang = normalizeTargetLang(i18n.language)
+  const q = useCachedQuery<OrdersMine>('/api/orders/mine', fetchOrdersMine, {
+    ttlMs: 10_000,
+    pollMs: 45_000,
+  })
+
+  useRealtime((ev) => {
+    if (
+      ev.scope === 'order' ||
+      ev.scope === 'post' ||
+      ev.scope === 'message' ||
+      ev.reason === 'reconnect'
+    ) {
+      void q.refresh()
+    }
+  })
+
+  const data = q.data ?? null
+
+  // Deep-link `/orders?order=<id>` or `/orders?chat=<id>`: automatically switch
+  // to the tab owning that order even when already on /orders!
+  const manualRole = manualRoleState?.scope === focusScope ? manualRoleState.role : null
+  const derivedRole: 'buyer' | 'runner' =
+    manualRole ??
+    (focusOrderId &&
+    data &&
+    data.runner.some((r) => r.order.id === focusOrderId) &&
+    !data.buyer.some((r) => r.order.id === focusOrderId)
+      ? 'runner'
+      : 'buyer')
+  const role = derivedRole
+
+  // Batch-translate all visible order item names, notes, stores & pickup points when Auto-Translate is ON.
   useEffect(() => {
-    void load()
-    const id = setInterval(() => void load(), 45_000)
-    return () => clearInterval(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    if (!autoTranslate || !data) return
+    const all = [...data.buyer, ...data.runner]
+    if (all.length === 0) return
+    const items: { text: string; context: TranslateContext }[] = []
+    for (const r of all) {
+      if (r.order.item_text) items.push({ text: r.order.item_text, context: 'item' })
+      if (r.order.note) items.push({ text: r.order.note, context: 'note' })
+      if (r.post.store_name) items.push({ text: r.post.store_name, context: 'place' })
+      if (r.post.pickup_point_name) items.push({ text: r.post.pickup_point_name, context: 'place' })
+      if (r.post.body) items.push({ text: r.post.body, context: 'post' })
+    }
+    void requestBatchTextTranslations(items, targetLang).catch(() => {})
+  }, [autoTranslate, data, targetLang])
 
   async function act(row: OrderRow, action: string, extra?: Record<string, unknown>) {
-    await api(`/api/orders/${row.order.id}/transitions`, {
+    const optimisticStatus = ACTION_NEXT_STATUS[action]
+    const rollback = optimisticStatus
+      ? mutateCache<OrdersMine>('/api/orders/mine', (prev) => {
+          const patchList = (list: OrderRow[]) =>
+            list.map((r) =>
+              r.order.id === row.order.id
+                ? {
+                    ...r,
+                    order: {
+                      ...r.order,
+                      status: optimisticStatus,
+                      ...(typeof extra?.mealPriceActual === 'number'
+                        ? { meal_price_actual: extra.mealPriceActual }
+                        : {}),
+                    },
+                  }
+                : r,
+            )
+          return { ...prev, buyer: patchList(prev.buyer), runner: patchList(prev.runner) }
+        })
+      : () => {}
+
+    try {
+      await api(`/api/orders/${row.order.id}/transitions`, {
+        method: 'POST',
+        body: { action, ...extra },
+      })
+      tgHapticNotify('success')
+      invalidateCache('/api/posts/')
+      void q.refresh()
+    } catch (err) {
+      rollback()
+      tgHapticNotify('error')
+      throw err
+    }
+  }
+
+  async function postProgress(row: OrderRow, body: Record<string, unknown>) {
+    await api(`/api/orders/${row.order.id}/progress`, {
       method: 'POST',
-      body: { action, ...extra },
+      body,
     })
-    await load()
+    invalidateCache('/api/posts/')
+    await q.refresh()
+  }
+
+  async function editOrder(row: OrderRow, body: Record<string, unknown>) {
+    await api(`/api/orders/${row.order.id}`, {
+      method: 'PATCH',
+      body,
+    })
+    invalidateCache('/api/posts/')
+    await q.refresh()
   }
 
   const rows = data?.[role] ?? []
-  const counts = data
-    ? { buyer: data.buyer.length, runner: data.runner.length }
+  const counts = data ? { buyer: data.buyer.length, runner: data.runner.length } : null
+  const unreadCounts = data
+    ? {
+        buyer: data.buyer.reduce((sum, r) => sum + (r.unread_messages ?? 0), 0),
+        runner: data.runner.reduce((sum, r) => sum + (r.unread_messages ?? 0), 0),
+      }
     : null
 
+  // Group active runner orders by post_id to offer 1-click batch updates when >= 2 buyers joined.
+  const runnerOrders = data?.runner
+  const runnerGroups = useMemo(() => {
+    if (role !== 'runner' || !runnerOrders) return []
+    const map = new Map<string, { postId: string; label: string; count: number }>()
+    for (const r of runnerOrders) {
+      if (!r.post.id || !ACTIVE_SET.has(r.order.status)) continue
+      const cur = map.get(r.post.id)
+      if (cur) {
+        cur.count += 1
+      } else {
+        map.set(r.post.id, {
+          postId: r.post.id,
+          label: r.post.store_name || r.post.body || r.post.id,
+          count: 1,
+        })
+      }
+    }
+    return [...map.values()].filter((g) => g.count >= 2)
+  }, [role, runnerOrders])
+
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
+    <div className="space-y-4">
+      <div className="no-scrollbar inline-flex max-w-full overflow-x-auto rounded-2xl border border-stone-200/90 bg-stone-100/90 p-1">
         {(['buyer', 'runner'] as const).map((r) => (
           <button
             key={r}
-            onClick={() => setRole(r)}
-            className={`cursor-pointer rounded-md px-3 py-1.5 text-sm font-semibold ${
-              role === r ? 'bg-orange-600 text-white' : 'border border-stone-300 text-stone-600 hover:bg-stone-100'
+            type="button"
+            onClick={() => {
+              tgHapticSelection()
+              setManualRoleState({ scope: focusScope, role: r })
+            }}
+            className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-bold transition active:scale-95 ${
+              role === r
+                ? 'bg-white text-stone-900 shadow-xs'
+                : 'text-stone-500 hover:text-stone-800'
             }`}
           >
+            {r === 'buyer' ? <IconShoppingBag size={14} /> : <IconTruck size={14} />}
             {t(r === 'buyer' ? 'orders.roleBuyer' : 'orders.roleRunner')}
-            {counts ? ` (${counts[r]})` : ''}
+            {counts && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                  role === r ? 'bg-orange-100 text-orange-700' : 'bg-stone-200/70 text-stone-500'
+                }`}
+              >
+                {counts[r]}
+              </span>
+            )}
+            {unreadCounts && unreadCounts[r] > 0 && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-sky-600 px-1 text-[10px] font-extrabold text-white tabular-nums">
+                {unreadCounts[r] > 9 ? '9+' : unreadCounts[r]}
+              </span>
+            )}
           </button>
         ))}
       </div>
 
-      {error && <p className="text-sm text-red-700">{t('orders.loadError')}</p>}
-      {!error && data && rows.length === 0 && (
+      {runnerGroups.length > 0 && (
         <div className="space-y-2">
-          <p className="text-stone-500">{empty}</p>
-          <Link to="/" className="inline-block text-sm text-orange-700 hover:underline">
+          {runnerGroups.map((g) => (
+            <RunnerGroupBatchBar
+              key={g.postId}
+              postId={g.postId}
+              label={g.label}
+              count={g.count}
+              onDone={q.refresh}
+            />
+          ))}
+        </div>
+      )}
+
+      {q.status === 'loading' && !data && (
+        <div className="space-y-3" aria-busy="true">
+          {[0, 1].map((i) => (
+            <div key={i} className="h-44 rounded-2xl border border-stone-200/70 bg-white p-4">
+              <div className="h-5 w-44 rounded-lg fw-skeleton" />
+              <div className="mt-3 h-2 w-full rounded-full fw-skeleton" />
+              <div className="mt-4 h-16 w-full rounded-xl fw-skeleton" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {q.status === 'error' && !data && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          {t('orders.loadError')}
+        </div>
+      )}
+
+      {data && rows.length === 0 && (
+        <div className="rounded-3xl border border-dashed border-stone-300 bg-white/80 px-6 py-12 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-stone-100 text-stone-400">
+            <IconReceipt size={22} />
+          </div>
+          <p className="mt-3 text-sm font-medium text-stone-600">{empty}</p>
+          <Link
+            to="/"
+            className="mt-4 inline-block rounded-2xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-orange-700"
+          >
             {t('emptyCta.explore')}
           </Link>
         </div>
       )}
+
       {data && rows.length > 0 && (
         <div className="space-y-3">
           {rows.map((row) => (
-            <OrderCard key={`${row.role}:${row.order.id}`} row={row} onAct={act} />
+            <OrderCard
+              key={`${row.role}:${row.order.id}`}
+              row={row}
+              lang={i18n.language}
+              isFocused={focusOrderId === row.order.id}
+              focusNonce={focusScope}
+              defaultChatOpen={focusChatOrderId === row.order.id}
+              onAct={act}
+              onProgress={postProgress}
+              onEditOrder={editOrder}
+              onRefresh={q.refresh}
+            />
           ))}
         </div>
       )}

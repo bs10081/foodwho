@@ -6,6 +6,13 @@ import { extractDraft, resolveStore } from '../ai/extract.ts'
 import { enrichStore, needsEnrichment } from '../ai/places.ts'
 import { completeVision } from '../ai/complete.ts'
 import { resolveStoreFromMapsUrl, getMenu } from '../ai/storelink.ts'
+import {
+  isTranslateRateLimited,
+  translateBatch,
+  translateText,
+  type TargetLang,
+  type TranslateContext,
+} from '../ai/translate.ts'
 
 const parseSchema = z.object({
   text: z.string().trim().min(5).max(500),
@@ -115,11 +122,108 @@ ai.post('/menu-ocr', async (c) => {
   }
   const items = (result.items ?? [])
     .filter((it) => it && typeof it.name === 'string' && it.name.trim().length > 0)
-    .slice(0, 30)
-    .map((it) => ({
-      name: it.name!.trim().slice(0, 200),
-      qty: Math.min(20, Math.max(1, Math.floor(Number(it.qty) || 1))),
-      note: it.price != null ? `NT$${Math.floor(Number(it.price))}` : null,
-    }))
-  return c.json({ storeName: result.storeName ?? null, items })
+    .slice(0, 100)
+    .map((it) => {
+      const priceNum =
+        it.price != null && Number.isFinite(Number(it.price)) && Number(it.price) >= 0
+          ? Math.min(10_000, Math.floor(Number(it.price)))
+          : null
+      return {
+        name: it.name!.trim().slice(0, 200),
+        qty: Math.min(20, Math.max(1, Math.floor(Number(it.qty) || 1))),
+        price: priceNum,
+        note: priceNum != null ? `NT$${priceNum}` : null,
+      }
+    })
+  let store: { id: string; canonical_name: string } | null = null
+  if (result.storeName && result.storeName.trim()) {
+    try {
+      const resolved = await resolveStore(c.env, result.storeName.trim())
+      store = { id: resolved.id, canonical_name: resolved.canonical_name }
+    } catch {
+      /* advisory only */
+    }
+  }
+  return c.json({ storeName: result.storeName ?? null, store, items })
+})
+
+const translateBodySchema = z.object({
+  text: z.string().trim().min(1).max(1500),
+  lang: z.enum(['zh-TW', 'en']),
+  context: z.enum(['post', 'comment', 'chat', 'request', 'note', 'review', 'item', 'place']).optional(),
+  force: z.boolean().optional(),
+})
+
+const translateBatchSchema = z.object({
+  lang: z.enum(['zh-TW', 'en']),
+  items: z
+    .array(
+      z.object({
+        text: z.string().trim().min(1).max(500),
+        context: z
+          .enum(['post', 'comment', 'chat', 'request', 'note', 'review', 'item', 'place'])
+          .optional(),
+      }),
+    )
+    .min(1)
+    .max(200),
+})
+
+/**
+ * POST /api/ai/translate — authenticated translation via our local AI model
+ * with D1 content-hash caching (used for order progress details, timeline notes,
+ * and authenticated in-app text).
+ */
+ai.post('/translate', async (c) => {
+  const user = c.get('user')
+  const parsed = translateBodySchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+
+  const day = Math.floor(Date.now() / 86_400_000)
+  if (await isTranslateRateLimited(c.env.DB, `tr:user:${day}:${user.id}`, 300)) {
+    return c.json({ error: 'rate_limited' }, 429)
+  }
+
+  try {
+    const res = await translateText(c.env, parsed.data.text, parsed.data.lang as TargetLang, {
+      context: (parsed.data.context ?? 'note') as TranslateContext,
+      force: Boolean(parsed.data.force),
+    })
+    if (!res) return c.json({ error: 'invalid_body' }, 400)
+    return c.json(res)
+  } catch (err) {
+    console.error('[ai:translate] failed', String(err))
+    return c.json({ error: 'translation_failed' }, 502)
+  }
+})
+
+/**
+ * POST /api/ai/translate-batch — batch-translate up to 200 short in-app texts
+ * (full menus, ordered items, notes, store names, pickup points, comments)
+ * with chunked D1 cache deduplication and parallel local-AI batches.
+ */
+ai.post('/translate-batch', async (c) => {
+  const user = c.get('user')
+  const parsed = translateBatchSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+
+  const day = Math.floor(Date.now() / 86_400_000)
+  if (await isTranslateRateLimited(c.env.DB, `tr:user:${day}:${user.id}`, 300)) {
+    return c.json({ error: 'rate_limited' }, 429)
+  }
+
+  try {
+    const res = await translateBatch(
+      c.env,
+      parsed.data.items.map((it) => ({
+        text: it.text,
+        context: (it.context ?? 'item') as TranslateContext,
+      })),
+      parsed.data.lang as TargetLang,
+    )
+    return c.json({ translations: res.translations })
+  } catch (err) {
+    console.error('[ai:translate-batch] failed', String(err))
+    return c.json({ error: 'translation_failed' }, 502)
+  }
 })

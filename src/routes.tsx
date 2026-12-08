@@ -2,14 +2,10 @@ import { createBrowserRouter, Navigate, Outlet } from 'react-router'
 import { Shell } from './components/Shell.tsx'
 import { RequireAuth } from './components/RequireAuth.tsx'
 import { HomePage, OrdersPage, PublishPage, TakePage } from './pages/Market.tsx'
-import { ProfilePage } from './pages/Profile.tsx'
-import { RequestsPage } from './pages/Requests.tsx'
-import { AdminPage } from './pages/Admin.tsx'
-import { TermsPage } from './pages/Terms.tsx'
-import { LoginPage } from './pages/Login.tsx'
-import { SettingsPage } from './pages/Settings.tsx'
-import { WelcomePage } from './pages/Welcome.tsx'
+import { PostPage } from './pages/PostPage.tsx'
 
+// Native React Router lazy routes split secondary pages into small on-demand chunks
+// so initial home & /p/:id loads stay razor-fast.
 export const router = createBrowserRouter([
   {
     element: (
@@ -18,12 +14,24 @@ export const router = createBrowserRouter([
       </Shell>
     ),
     children: [
-      { path: '/login', element: <LoginPage /> },
-      // R1.5: public static house-rules page (linked from the footer
-      // and the publish flow).
-      { path: '/terms', element: <TermsPage /> },
-      // R1: browsing (探索／接單) is anonymous-capable; acting requires
-      // a session (RequireAuth bounces to /login with a next= redirect).
+      {
+        path: '/login',
+        lazy: async () => ({ Component: (await import('./pages/Login.tsx')).LoginPage }),
+      },
+      {
+        path: '/terms',
+        lazy: async () => ({ Component: (await import('./pages/Terms.tsx')).TermsPage }),
+      },
+      // Public 1-click student verification confirmation page (works in mail in-app browsers).
+      {
+        path: '/verify-school',
+        lazy: async () => ({
+          Component: (await import('./pages/VerifySchool.tsx')).VerifySchoolPage,
+        }),
+      },
+      // Public shareable group-buy / post page with full OG preview + actionability.
+      { path: '/p/:id', element: <PostPage /> },
+      // R1: browsing (探索／接單) is anonymous-capable; acting requires a session.
       { path: '/', element: <HomePage /> },
       { path: '/take', element: <TakePage /> },
       {
@@ -46,41 +54,73 @@ export const router = createBrowserRouter([
         path: '/requests',
         element: (
           <RequireAuth>
-            <RequestsPage />
+            <Outlet />
           </RequireAuth>
         ),
+        children: [
+          {
+            index: true,
+            lazy: async () => ({
+              Component: (await import('./pages/Requests.tsx')).RequestsPage,
+            }),
+          },
+        ],
       },
       {
         path: '/admin',
         element: (
           <RequireAuth>
-            <AdminPage />
+            <Outlet />
           </RequireAuth>
         ),
+        children: [
+          {
+            index: true,
+            lazy: async () => ({ Component: (await import('./pages/Admin.tsx')).AdminPage }),
+          },
+        ],
       },
       {
         path: '/me',
         element: (
           <RequireAuth>
-            <ProfilePage />
+            <Outlet />
           </RequireAuth>
         ),
+        children: [
+          {
+            index: true,
+            lazy: async () => ({ Component: (await import('./pages/Profile.tsx')).ProfilePage }),
+          },
+        ],
       },
       {
         path: '/welcome',
         element: (
           <RequireAuth>
-            <WelcomePage />
+            <Outlet />
           </RequireAuth>
         ),
+        children: [
+          {
+            index: true,
+            lazy: async () => ({ Component: (await import('./pages/Welcome.tsx')).WelcomePage }),
+          },
+        ],
       },
       {
         path: '/settings',
         element: (
           <RequireAuth>
-            <SettingsPage />
+            <Outlet />
           </RequireAuth>
         ),
+        children: [
+          {
+            index: true,
+            lazy: async () => ({ Component: (await import('./pages/Settings.tsx')).SettingsPage }),
+          },
+        ],
       },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

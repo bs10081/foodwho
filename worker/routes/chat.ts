@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { requireUser } from '../auth/session.ts'
-import { broadcastRealtime } from '../durable-objects/realtime-hub.ts'
+import { sendOrderChatMessage } from '../orders/transitions.ts'
+import { isTranslateRateLimited, translateText, type TargetLang } from '../ai/translate.ts'
 
 /**
  * R3 Phase 7 chat: in-app conversation between the two parties of an order
@@ -29,11 +30,23 @@ async function loadOrderAsParticipant(
   db: D1Database,
   orderId: string,
   userId: string,
-): Promise<{ id: string; buyer_id: string; runner_id: string; status: string } | null> {
+): Promise<{
+  id: string
+  post_id: string | null
+  buyer_id: string
+  runner_id: string
+  status: string
+} | null> {
   const order = await db
-    .prepare('SELECT id, buyer_id, runner_id, status FROM orders WHERE id = ?')
+    .prepare('SELECT id, post_id, buyer_id, runner_id, status FROM orders WHERE id = ?')
     .bind(orderId)
-    .first<{ id: string; buyer_id: string; runner_id: string; status: string }>()
+    .first<{
+      id: string
+      post_id: string | null
+      buyer_id: string
+      runner_id: string
+      status: string
+    }>()
   if (!order) return null
   if (order.buyer_id !== userId && order.runner_id !== userId) return null
   return order
@@ -99,54 +112,116 @@ chat.get('/orders/:orderId', async (c) => {
 /** POST /api/chat/orders/:orderId/messages — send a message (participants). */
 chat.post('/orders/:orderId/messages', async (c) => {
   const user = c.get('user')
-  const order = await loadOrderAsParticipant(c.env.DB, c.req.param('orderId') ?? '', user.id)
-  if (!order) return c.json({ error: 'not_found' }, 404)
-  if (order.status === 'settled' || order.status === 'cancelled') {
-    return c.json({ error: 'read_only' }, 409)
-  }
   const parsed = messageSchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
 
-  let conv = await c.env.DB
-    .prepare('SELECT id FROM conversations WHERE order_id = ?')
-    .bind(order.id)
-    .first<{ id: string }>()
-  if (!conv) {
-    const id = crypto.randomUUID()
-    await c.env.DB
-      .prepare('INSERT INTO conversations (id, order_id, created_at) VALUES (?, ?, ?)')
-      .bind(id, order.id, Date.now())
-      .run()
-    conv = { id }
+  const res = await sendOrderChatMessage(c.env, c.executionCtx, {
+    orderId: c.req.param('orderId') ?? '',
+    senderId: user.id,
+    senderName: user.name,
+    body: parsed.data.body,
+  })
+  if (!res.ok) return c.json({ error: res.error }, res.status)
+  return c.json({ id: res.id, created_at: res.created_at }, 201)
+})
+
+const translateChatMsgSchema = z.object({
+  lang: z.enum(['zh-TW', 'en']),
+  force: z.boolean().optional(),
+})
+
+const translateChatBatchSchema = z.object({
+  lang: z.enum(['zh-TW', 'en']),
+  messageIds: z.array(z.string().min(1).max(80)).min(1).max(20),
+})
+
+/** POST /api/chat/orders/:orderId/messages/:messageId/translate — translate one chat message. */
+chat.post('/orders/:orderId/messages/:messageId/translate', async (c) => {
+  const user = c.get('user')
+  const order = await loadOrderAsParticipant(c.env.DB, c.req.param('orderId') ?? '', user.id)
+  if (!order) return c.json({ error: 'not_found' }, 404)
+
+  const parsed = translateChatMsgSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+
+  const msg = await c.env.DB
+    .prepare(
+      `SELECT m.id, m.body
+         FROM messages m
+         JOIN conversations cv ON cv.id = m.conversation_id
+        WHERE m.id = ? AND cv.order_id = ?`,
+    )
+    .bind(c.req.param('messageId') ?? '', order.id)
+    .first<{ id: string; body: string }>()
+  if (!msg) return c.json({ error: 'not_found' }, 404)
+
+  const day = Math.floor(Date.now() / 86_400_000)
+  if (await isTranslateRateLimited(c.env.DB, `tr:user:${day}:${user.id}`, 300)) {
+    return c.json({ error: 'rate_limited' }, 429)
   }
 
-  const id = crypto.randomUUID()
-  const now = Date.now()
-  await c.env.DB
-    .prepare(
-      'INSERT INTO messages (id, conversation_id, sender_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
-    )
-    .bind(id, conv.id, user.id, parsed.data.body, now)
-    .run()
+  try {
+    const res = await translateText(c.env, msg.body, parsed.data.lang as TargetLang, {
+      context: 'chat',
+      force: Boolean(parsed.data.force),
+    })
+    if (!res) return c.json({ error: 'not_found' }, 404)
+    return c.json(res)
+  } catch (err) {
+    console.error('[translate:chat] failed', String(err))
+    return c.json({ error: 'translation_failed' }, 502)
+  }
+})
 
-  // Realtime + in-app notification for the counterparty (best-effort).
-  const counterpartyId = order.buyer_id === user.id ? order.runner_id : order.buyer_id
-  broadcastRealtime(c.env, c.executionCtx, { scope: 'message', id: conv.id, reason: 'new' })
-  await c.env.DB
-    .prepare(
-      `INSERT INTO notifications (id, user_id, dedupe_key, kind, post_id, payload, created_at)
-       VALUES (?, ?, ?, 'chat_message', NULL, ?, ?)
-       ON CONFLICT (dedupe_key) DO NOTHING`,
-    )
-    .bind(
-      crypto.randomUUID(),
-      counterpartyId,
-      `chat/${id}`,
-      JSON.stringify({ conversationId: conv.id, orderId: order.id, preview: parsed.data.body.slice(0, 60) }),
-      now,
-    )
-    .run()
-    .catch((err) => console.error('[chat] notify failed', String(err)))
+/**
+ * POST /api/chat/orders/:orderId/translate — batch-translate up to 20 messages
+ * in an order conversation (powers instant auto-translate when opening chat).
+ */
+chat.post('/orders/:orderId/translate', async (c) => {
+  const user = c.get('user')
+  const order = await loadOrderAsParticipant(c.env.DB, c.req.param('orderId') ?? '', user.id)
+  if (!order) return c.json({ error: 'not_found' }, 404)
 
-  return c.json({ id, created_at: now }, 201)
+  const parsed = translateChatBatchSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
+
+  const ids = [...new Set(parsed.data.messageIds)].slice(0, 20)
+  const placeholders = ids.map(() => '?').join(',')
+  const rows = await c.env.DB
+    .prepare(
+      `SELECT m.id, m.body
+         FROM messages m
+         JOIN conversations cv ON cv.id = m.conversation_id
+        WHERE cv.order_id = ? AND m.id IN (${placeholders})`,
+    )
+    .bind(order.id, ...ids)
+    .all<{ id: string; body: string }>()
+
+  const day = Math.floor(Date.now() / 86_400_000)
+  if (await isTranslateRateLimited(c.env.DB, `tr:user:${day}:${user.id}`, 300)) {
+    return c.json({ error: 'rate_limited' }, 429)
+  }
+
+  const translations: Record<string, { translated: string; sourceLang: string; cached: boolean }> = {}
+  let uncachedCount = 0
+  for (const row of rows.results ?? []) {
+    if (uncachedCount >= 8) break
+    try {
+      const res = await translateText(c.env, row.body, parsed.data.lang as TargetLang, {
+        context: 'chat',
+      })
+      if (res && res.model !== 'noop') {
+        translations[row.id] = {
+          translated: res.translated,
+          sourceLang: res.sourceLang,
+          cached: res.cached,
+        }
+        if (!res.cached) uncachedCount += 1
+      }
+    } catch (err) {
+      console.error('[translate:chat-batch] item failed', row.id, String(err))
+    }
+  }
+
+  return c.json({ translations })
 })

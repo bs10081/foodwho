@@ -20,14 +20,28 @@ import { privateRequests } from './routes/private-requests.ts'
 import { reviews } from './routes/reviews.ts'
 import { chat } from './routes/chat.ts'
 import { adminStats } from './routes/admin-stats.ts'
+import { adminModeration } from './routes/admin-moderation.ts'
 import { push } from './routes/push.ts'
+import { media } from './routes/media.ts'
+import { ogRoutes, sharePageRoutes } from './routes/share.ts'
+import { telegramRoutes } from './routes/telegram-auth.ts'
+import { telegramWebhook } from './routes/telegram-webhook.ts'
+import { adminLogs, clientLogs } from './routes/admin-logs.ts'
+import {
+  detectTrafficSource,
+  logEventAsync,
+  requestLoggerMiddleware,
+  sanitizePath,
+} from './observability/logger.ts'
 
 export type AppEnv = {
   Bindings: Env
-  Variables: { user: AppUser }
+  Variables: { user: AppUser; requestId?: string }
 }
 
 export const app = new Hono<AppEnv>()
+
+app.use('*', requestLoggerMiddleware)
 
 // better-auth handler: sign-in/magic-link endpoints, sessions, cookies
 // Decision C (2026-10-26, L1): with SMTP unset, the magic-link sign-in must
@@ -109,7 +123,15 @@ app.route('/api/private-requests', privateRequests)
 app.route('/api/reviews', reviews)
 app.route('/api/chat', chat)
 app.route('/api/admin/stats', adminStats)
+app.route('/api/admin/mod', adminModeration)
+app.route('/api/admin/logs', adminLogs)
+app.route('/api/client-logs', clientLogs)
 app.route('/api/push', push)
+app.route('/api/media', media)
+app.route('/api/telegram/webhook', telegramWebhook)
+app.route('/api/telegram', telegramRoutes)
+app.route('/api/og', ogRoutes)
+app.route('/p', sharePageRoutes)
 
 // R3 Phase 3: WebSocket endpoint for realtime signals. The browser connects
 // here; the upgrade request is forwarded to the singleton RealtimeHub DO,
@@ -127,5 +149,31 @@ app.notFound((c) => c.json({ error: 'not_found' }, 404))
 
 app.onError((err, c) => {
   console.error(err)
-  return c.json({ error: 'internal_error' }, 500)
+  let ctx: { waitUntil(p: Promise<unknown>): void } | undefined
+  try {
+    ctx = c.executionCtx
+  } catch {
+    ctx = undefined
+  }
+  const pathname = (() => {
+    try {
+      return new URL(c.req.raw.url).pathname
+    } catch {
+      return '/'
+    }
+  })()
+  logEventAsync(c.env, ctx, {
+    requestId: c.get('requestId'),
+    level: 'error',
+    category: 'system',
+    source: detectTrafficSource(c.req.raw, pathname),
+    method: c.req.method,
+    path: sanitizePath(c.req.raw.url),
+    status: 500,
+    cfRay: c.req.raw.headers.get('cf-ray'),
+    userId: c.get('user')?.id ?? null,
+    message: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+    meta: err instanceof Error && err.stack ? { stack: err.stack.split('\n').slice(0, 5).join('\n') } : null,
+  })
+  return c.json({ error: 'internal_error', requestId: c.get('requestId') }, 500)
 })

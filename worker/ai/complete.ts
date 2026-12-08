@@ -7,6 +7,13 @@ const WORKERS_AI_MODEL = '@cf/meta/llama-3.2-3b-instruct'
 
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string }
 
+export class AiTruncatedError extends Error {
+  constructor(message = 'AI response truncated at max_tokens') {
+    super(message)
+    this.name = 'AiTruncatedError'
+  }
+}
+
 export function aiModelName(env: Env): string {
   return env.AI_CUSTOM_MODEL || WORKERS_AI_MODEL
 }
@@ -14,7 +21,7 @@ export function aiModelName(env: Env): string {
 export async function complete(
   env: Env,
   messages: ChatMessage[],
-  opts: { jsonMode?: boolean; maxTokens?: number } = {},
+  opts: { jsonMode?: boolean; maxTokens?: number; rejectTruncated?: boolean } = {},
 ): Promise<string> {
   return env.AI_CUSTOM_URL && env.AI_CUSTOM_MODEL
     ? completeCustom(env, messages, opts)
@@ -39,7 +46,7 @@ async function completeWorkersAi(
 async function completeCustom(
   env: Env,
   messages: ChatMessage[],
-  opts: { jsonMode?: boolean; maxTokens?: number },
+  opts: { jsonMode?: boolean; maxTokens?: number; rejectTruncated?: boolean },
 ): Promise<string> {
   const res = await fetchWithRetry(`${env.AI_CUSTOM_URL}/chat/completions`, {
     method: 'POST',
@@ -56,8 +63,14 @@ async function completeCustom(
     }),
   })
   if (!res.ok) throw new Error(`custom AI endpoint ${res.status} ${await describeFailure(res)}`)
-  const body = (await res.json()) as { choices?: { message?: { content?: string } }[] }
-  const content = body.choices?.[0]?.message?.content
+  const body = (await res.json()) as {
+    choices?: { finish_reason?: string | null; message?: { content?: string | null } }[]
+  }
+  const choice = body.choices?.[0]
+  if (opts.rejectTruncated && choice?.finish_reason === 'length') {
+    throw new AiTruncatedError('custom AI response truncated at max_tokens')
+  }
+  const content = choice?.message?.content
   if (!content) throw new Error('empty custom AI response')
   return content
 }
@@ -138,7 +151,7 @@ export async function completeVision(
           },
         ],
         ...(opts.jsonMode ? { response_format: { type: 'json_object' } } : {}),
-        max_tokens: opts.maxTokens ?? 1024,
+        max_tokens: opts.maxTokens ?? 2048,
         temperature: 0,
       }),
     })

@@ -25,6 +25,7 @@
     "hono": "^4.13.13",
     "i18next": "^26.5.2",
     "nodemailer": "^10.1.7",
+    "postal-mime": "^4.2.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-i18next": "^17.1.0",

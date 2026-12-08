@@ -110,3 +110,104 @@ schools.post('/admin/school-members/backfill', requireUser, requireAdmin, async 
   }
   return c.json({ ok: true, scanned: res.results?.length ?? 0, created })
 })
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split('@')
+  if (!local || !domain) return '***'
+  const shown = local.length <= 2 ? local[0] ?? '*' : local.slice(0, 2)
+  return `${shown}***@${domain}`
+}
+
+const TOKEN_RE = /^[a-f0-9]{32,64}$/i
+
+/**
+ * Public read-only preview for 1-click student verification link.
+ * Intentionally GET-safe (never mutates state so email link-scanners cannot
+ * consume the token) and masks the email so no PII leaks.
+ */
+schools.get('/verify-preview', async (c) => {
+  const token = (c.req.query('token') ?? '').trim().toLowerCase()
+  if (!TOKEN_RE.test(token)) return c.json({ valid: false, reason: 'not_found' })
+
+  const row = await c.env.DB
+    .prepare(
+      `SELECT sv.email, sv.status, sv.expires_at, s.name AS school_name
+         FROM student_verifications sv
+         JOIN schools s ON s.id = sv.school_id
+        WHERE sv.outbound_token = ? LIMIT 1`,
+    )
+    .bind(token)
+    .first<{ email: string; status: string; expires_at: number; school_name: string }>()
+
+  if (!row) return c.json({ valid: false, reason: 'not_found' })
+  if (row.status === 'verified') {
+    return c.json({ valid: false, reason: 'already_verified', schoolName: row.school_name })
+  }
+  if (row.status !== 'pending' || row.expires_at <= Date.now()) {
+    return c.json({ valid: false, reason: 'expired', schoolName: row.school_name })
+  }
+  return c.json({
+    valid: true,
+    schoolName: row.school_name,
+    maskedEmail: maskEmail(row.email),
+    expiresAt: row.expires_at,
+  })
+})
+
+const confirmTokenSchema = z.object({
+  token: z.string().trim().regex(TOKEN_RE),
+})
+
+/**
+ * Public POST confirmation for the 1-click verification link emailed to the
+ * user's school inbox. Works even when opened inside a mobile mail app's
+ * in-app browser without an active session cookie because the 192-bit token
+ * was delivered exclusively to the school mailbox.
+ */
+schools.post('/verify-confirm', async (c) => {
+  const parsed = confirmTokenSchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'invalid_token' }, 400)
+  const token = parsed.data.token.toLowerCase()
+
+  const row = await c.env.DB
+    .prepare(
+      `SELECT sv.id, sv.user_id, sv.school_id, sv.status, sv.expires_at, s.name AS school_name
+         FROM student_verifications sv
+         JOIN schools s ON s.id = sv.school_id
+        WHERE sv.outbound_token = ? LIMIT 1`,
+    )
+    .bind(token)
+    .first<{
+      id: string
+      user_id: string
+      school_id: string
+      status: string
+      expires_at: number
+      school_name: string
+    }>()
+
+  if (!row) return c.json({ error: 'not_found' }, 404)
+  if (row.status === 'verified') {
+    return c.json({ ok: true, alreadyVerified: true, schoolName: row.school_name })
+  }
+  const now = Date.now()
+  if (row.status !== 'pending' || row.expires_at <= now) {
+    return c.json({ error: 'expired' }, 400)
+  }
+
+  await c.env.DB.batch([
+    c.env.DB
+      .prepare("UPDATE student_verifications SET status = 'verified' WHERE id = ? AND status = 'pending'")
+      .bind(row.id),
+    c.env.DB
+      .prepare(
+        `INSERT INTO school_members (user_id, school_id, verified_at, source)
+         SELECT ?, ?, ?, 'domain'
+         WHERE EXISTS (SELECT 1 FROM student_verifications WHERE id = ? AND status = 'verified')
+         ON CONFLICT (user_id, school_id) DO NOTHING`,
+      )
+      .bind(row.user_id, row.school_id, now, row.id),
+  ])
+
+  return c.json({ ok: true, schoolName: row.school_name })
+})

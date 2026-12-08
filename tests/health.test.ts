@@ -17,9 +17,11 @@ describe('health endpoint', () => {
     await waitOnExecutionContext(ctx)
 
     expect(response.status).toBe(200)
+    expect(response.headers.get('x-request-id')).toBeTruthy()
     const body = await response.json<{
       ok: boolean
       bindings: Record<string, boolean>
+      integrations: { telegram: boolean }
       db: boolean
     }>()
 
@@ -27,10 +29,12 @@ describe('health endpoint', () => {
     expect(body.bindings).toEqual({
       d1: true,
       kv: true,
+      r2: true,
       ai: true,
       do: true,
       queue: true,
     })
+    expect(typeof body.integrations.telegram).toBe('boolean')
     expect(body.db).toBe(true)
   })
 

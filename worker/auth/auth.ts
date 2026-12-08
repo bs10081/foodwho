@@ -1,21 +1,22 @@
 import { betterAuth } from 'better-auth'
-import { magicLink } from 'better-auth/plugins'
+import { bearer, magicLink } from 'better-auth/plugins'
 import { ensureSchoolMembership } from './school.ts'
+import { telegramAuthPlugin } from './telegram-plugin.ts'
 
 /**
- * Better Auth (magic-link only) on Cloudflare D1.
+ * Better Auth (magic-link + Telegram Mini App + Bearer) on Cloudflare D1.
  * better-auth >= 1.5 accepts the D1 binding directly (native dialect).
- * One instance per isolate — bindings are stable within an isolate.
+ *
+ * IMPORTANT (Cloudflare Workers `handle_cross_request_promise_resolution`):
+ * NEVER cache a Better Auth instance across requests in module scope.
+ * Better Auth 1.7 caches internal D1 promises (e.g. `checkSchema` verdict)
+ * on its context; reusing an instance across requests poisons the isolate
+ * with "This promise was created by a request that has since ended".
+ * Disabling runtime `validateSchema` also eliminates redundant sqlite_master
+ * queries on every cold request (schema is managed by D1 migrations).
  */
-let cached: { env: Env; auth: ReturnType<typeof buildAuth> } | null = null
-
 export function getAuth(env: Env) {
-  if (cached?.env === env) return cached.auth
-
-  const auth = buildAuth(env)
-
-  cached = { env, auth }
-  return auth
+  return buildAuth(env)
 }
 
 function buildAuth(env: Env) {
@@ -25,7 +26,10 @@ function buildAuth(env: Env) {
     baseURL: env.APP_URL,
     trustedOrigins: [env.APP_URL],
     database: env.DB,
-    advanced: { cookiePrefix: 'foodwho' },
+    advanced: {
+      cookiePrefix: 'foodwho',
+      database: { validateSchema: false },
+    },
     session: {
       expiresIn: 60 * 60 * 24 * 30, // 30 days: trusted internal users
       updateAge: 60 * 60 * 24,
@@ -55,6 +59,8 @@ function buildAuth(env: Env) {
       },
     },
     plugins: [
+      bearer(),
+      telegramAuthPlugin(env),
       magicLink({
         expiresIn: 15 * 60,
         sendMagicLink: async ({ email, url }) => {

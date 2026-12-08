@@ -309,9 +309,17 @@ describe('P0-2 offer-host decline + same-run re-entry lock', () => {
 
     const anna = await mineRows(annaCookie)
     const offerRow = anna.runner.find((x) => x.order.id === offerOid)!
-    expect(offerRow.next_actions).toEqual(['start_buying', 'decline'])
+    // Offer host at accepted can jump forward (start_buying/mark_bought/arrived) and decline (NOT cancel, NOT settle)
+    expect(offerRow.next_actions).toEqual(['start_buying', 'mark_bought', 'arrived', 'decline'])
+    expect(offerRow.next_actions).not.toContain('cancel')
+    expect(offerRow.next_actions).not.toContain('settle')
+
+    // Request author at buying STILL cannot cancel (P0-1 anti-abandonment),
+    // while bidirectional progress lets them confirm receipt/completion.
     const reqRow = anna.buyer.find((x) => x.order.id === reqOid)!
-    expect(reqRow.next_actions).toEqual([])
+    expect(reqRow.next_actions).toEqual(['picked_up', 'settle'])
+    expect(reqRow.next_actions).not.toContain('cancel')
+    expect(reqRow.next_actions).not.toContain('decline')
 
     const ben = await mineRows(benCookie)
     const benRow = ben.buyer.find((x) => x.order.id === offerOid)!
@@ -319,7 +327,8 @@ describe('P0-2 offer-host decline + same-run re-entry lock', () => {
 
     const cara = await mineRows(caraCookie)
     const caraRunner = cara.runner.find((x) => x.order.id === reqOid)!
-    expect(caraRunner.next_actions).toEqual(['mark_bought'])
+    expect(caraRunner.next_actions).toEqual(['mark_bought', 'arrived', 'settle'])
+    expect(caraRunner.next_actions).not.toContain('cancel')
   })
 })
 

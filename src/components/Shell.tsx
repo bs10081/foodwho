@@ -1,48 +1,136 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router'
-import i18next from 'i18next'
+import i18next, { type TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import { useSession } from '../lib/auth-client.ts'
 import { api } from '../lib/api.ts'
+import { invalidateCache, mutateCache, prefetchOrders, useCachedQuery, useMe } from '../lib/cache.ts'
+import { avatarInitial, avatarTone, formatRelative } from '../lib/time.ts'
+import { tgHapticSelection } from '../lib/telegram.ts'
+import { useTheme } from '../lib/theme.ts'
+import { TelegramBridge } from './TelegramBridge.tsx'
+import {
+  hydrateAutoTranslate,
+  setAutoTranslate,
+  useAutoTranslate,
+} from '../lib/translate.ts'
 import { rememberLang } from '../i18n/index.ts'
+import { ToastProvider } from './Toast.tsx'
+import { OnboardingGuide } from './OnboardingGuide.tsx'
+import { hasSeenOnboardingLocal, markOnboardingSeenLocal } from '../lib/onboarding.ts'
+import {
+  BrandLogo,
+  IconBell,
+  IconCompass,
+  IconHand,
+  IconHelpCircle,
+  IconLanguages,
+  IconMoon,
+  IconPlus,
+  IconReceipt,
+  IconSend,
+  IconShield,
+  IconSun,
+  IconUser,
+} from './Icons.tsx'
 
 /**
- * R1 shell: mobile bottom tab bar (探索／接單／＋發布／訂單／我的) and a
- * desktop left sidebar. Anonymous users browse 探索／接單 read-only; the
- * act tabs bounce to /login via RequireAuth.
+ * Modern responsive Shell:
+ * - Glassmorphic sticky top bar with clickable notifications + language toggle
+ * - Desktop left rail with prominent primary "+ Post" CTA and route prefetching
+ * - Mobile bottom tab bar with elevated center "+" FAB and safe-area padding
+ * - Persistent <main> (no key={pathname} remounts!) + deduplicated useMe()
  */
-const TABS = [
-  { to: '/', icon: '🧭', labelKey: 'nav.tab.explore' },
-  { to: '/take', icon: '🙋', labelKey: 'nav.tab.take' },
-  { to: '/publish', icon: '＋', labelKey: 'nav.tab.publish', primary: true },
-  { to: '/orders', icon: '🧾', labelKey: 'nav.tab.orders' },
-  { to: '/me', icon: '🙂', labelKey: 'nav.tab.me' },
+
+const MOBILE_TABS = [
+  { to: '/', labelKey: 'nav.tab.explore', icon: IconCompass },
+  { to: '/take', labelKey: 'nav.tab.take', icon: IconHand },
+  { to: '/publish', labelKey: 'nav.tab.publish', icon: IconPlus, primary: true as const },
+  { to: '/orders', labelKey: 'nav.tab.orders', icon: IconReceipt },
+  { to: '/me', labelKey: 'nav.tab.me', icon: IconUser },
+] as const
+
+const DESKTOP_NAV = [
+  { to: '/', labelKey: 'nav.tab.explore', icon: IconCompass },
+  { to: '/take', labelKey: 'nav.tab.take', icon: IconHand },
+  { to: '/orders', labelKey: 'nav.tab.orders', icon: IconReceipt },
+  { to: '/requests', labelKey: 'nav.requests', icon: IconSend },
+  { to: '/me', labelKey: 'nav.tab.me', icon: IconUser },
 ] as const
 
 export function Shell({ children }: { children: ReactNode }) {
   const { t, i18n } = useTranslation()
   const { data: session } = useSession()
-  const location = useLocation()
+  const me = useMe()
+  const { resolved: themeResolved, toggleQuick: toggleTheme } = useTheme()
+  const isAdmin = Boolean(me.data?.isAdmin)
+  const { pathname } = useLocation()
 
-  // Apply the user's stored language preference once known.
+  // Apply the user's stored language preference once on initial hydration
+  // (never overwrite after the user manually toggles EN / 中文 in this session).
   const userLang = session?.user?.lang as string | undefined
-  // Use the stable i18next singleton: the `i18n` from useTranslation() is
-  // re-wrapped whenever the language changes, which would re-run this effect
-  // and revert a manual switch back to the not-yet-refetched session value.
+  const userTouchedLang = useRef(false)
+  const hydratedLang = useRef(false)
   useEffect(() => {
-    if (userLang && userLang !== i18next.language) {
-      void i18next.changeLanguage(userLang)
+    if (userTouchedLang.current || hydratedLang.current) return
+    if (userLang) {
+      hydratedLang.current = true
+      if (userLang !== i18next.language) {
+        void i18next.changeLanguage(userLang)
+      }
     }
   }, [userLang])
 
+  useEffect(() => {
+    document.documentElement.lang = i18n.language === 'en' ? 'en' : 'zh-TW'
+  }, [i18n.language])
+
+  // Sync persisted auto-translate preference once /api/me resolves.
+  const serverAutoTranslate = me.data?.prefs?.autoTranslate
+  useEffect(() => {
+    if (typeof serverAutoTranslate === 'boolean') {
+      hydrateAutoTranslate(serverAutoTranslate)
+    }
+  }, [serverAutoTranslate])
+
+  // Interactive 5-step onboarding guide: auto-show once on home '/' for new
+  // users (never blocks shared /p/:id links, /login, /verify-school, /welcome).
+  const [guideOpen, setGuideOpen] = useState(false)
+  const autoPromptedGuide = useRef(false)
+  const serverOnboardingSeen = me.data?.prefs?.onboardingSeenAt
+  useEffect(() => {
+    if (serverOnboardingSeen) {
+      markOnboardingSeenLocal()
+      return
+    }
+    if (autoPromptedGuide.current) return
+    if (pathname !== '/') return
+    if (hasSeenOnboardingLocal()) return
+    // Wait until /api/me resolves if signed in so returning users never see a flash.
+    if (session?.user && me.status !== 'ready') return
+    if (session?.user && me.data?.prefs?.termsAccepted === false) return
+    autoPromptedGuide.current = true
+    const timer = setTimeout(() => setGuideOpen(true), 450)
+    return () => clearTimeout(timer)
+  }, [pathname, session?.user, me.status, me.data?.prefs?.termsAccepted, serverOnboardingSeen])
+
+  // Allow any page (e.g. Profile) to reopen the onboarding walkthrough via custom event.
+  useEffect(() => {
+    const onOpen = () => setGuideOpen(true)
+    window.addEventListener('foodwho:open-guide', onOpen)
+    return () => window.removeEventListener('foodwho:open-guide', onOpen)
+  }, [])
+
   async function toggleLang() {
+    userTouchedLang.current = true
     const next = i18n.language === 'en' ? 'zh-TW' : 'en'
-    void i18n.changeLanguage(next)
+    void i18next.changeLanguage(next)
     rememberLang(next)
     if (session?.user) {
       try {
         await api('/api/me', { method: 'PATCH', body: { lang: next } })
+        invalidateCache('/api/me')
       } catch {
         /* non-fatal */
       }
@@ -50,73 +138,240 @@ export function Shell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 text-stone-900">
-      <header className="border-b border-stone-200 bg-white">
-        <div className="mx-auto flex max-w-3xl items-center gap-4 px-4 py-3">
-          <Link to="/" className="font-bold tracking-tight">
-            🍱 {t('brand')}
-          </Link>
-          <nav className="ml-auto flex items-center gap-4 text-sm">
-            {session?.user ? (
-              <>
-                <NotificationsBell />
-                <button
-                  onClick={toggleLang}
-                  className="cursor-pointer text-stone-600 hover:text-stone-900"
-                >
-                  {i18n.language === 'en' ? '中文' : 'English'}
-                </button>
-              </>
-            ) : (
-              <Link
-                to="/login"
-                className="cursor-pointer rounded-md bg-orange-600 px-3 py-1.5 font-semibold text-white hover:bg-orange-700"
+    <ToastProvider>
+      <TelegramBridge />
+      <div className="min-h-screen overflow-x-clip bg-[#faf8f5] text-stone-900 transition-colors duration-150 dark:bg-[#11100f] dark:text-stone-100">
+        {/* Sticky glassmorphic top header */}
+        <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/85 pt-[var(--fw-safe-top)] backdrop-blur-md dark:border-stone-800/90 dark:bg-stone-900/88">
+          <div className="mx-auto flex max-w-5xl items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4">
+            <Link to="/" className="group flex shrink-0 items-center gap-2 sm:gap-2.5">
+              <BrandLogo
+                size={30}
+                className="shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105"
+              />
+              <div className="flex items-baseline gap-1.5">
+                <span className="whitespace-nowrap text-base font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
+                  {t('brand')}
+                </span>
+                <span className="hidden rounded-full bg-orange-100/90 px-2 py-0.5 text-[10px] font-bold text-orange-700 dark:bg-orange-500/20 dark:text-orange-300 sm:inline-block">
+                  Beta
+                </span>
+              </div>
+            </Link>
+
+            <nav className="ml-auto flex shrink-0 items-center gap-1 text-sm sm:gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  tgHapticSelection()
+                  toggleTheme()
+                }}
+                aria-label={
+                  themeResolved === 'dark' ? t('nav.switchToLight') : t('nav.switchToDark')
+                }
+                title={themeResolved === 'dark' ? t('nav.switchToLight') : t('nav.switchToDark')}
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-stone-200 bg-stone-50/80 text-stone-600 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-600 active:scale-95 dark:border-stone-700 dark:bg-stone-800/90 dark:text-amber-300 dark:hover:border-amber-400/50 dark:hover:bg-stone-700"
               >
-                {t('nav.login')}
+                {themeResolved === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  tgHapticSelection()
+                  setGuideOpen(true)
+                }}
+                aria-label={t('onboarding.openGuide')}
+                title={t('onboarding.openGuide')}
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-stone-200 bg-stone-50/80 text-stone-600 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 active:scale-95 dark:border-stone-700 dark:bg-stone-800/90 dark:text-stone-300 dark:hover:border-orange-500/50 dark:hover:text-orange-300"
+              >
+                <IconHelpCircle size={16} />
+              </button>
+              <TranslateQuickMenu signedIn={Boolean(session?.user)} lang={i18n.language} />
+              <button
+                type="button"
+                onClick={toggleLang}
+                className="shrink-0 cursor-pointer whitespace-nowrap rounded-full border border-stone-200 bg-stone-50/80 px-2.5 py-1 text-xs font-semibold text-stone-600 transition hover:border-stone-300 hover:bg-stone-100 hover:text-stone-900"
+              >
+                {i18n.language === 'en' ? '中文' : 'EN'}
+              </button>
+
+              {session?.user ? (
+                <>
+                  {isAdmin && (
+                    <Link
+                      to="/admin"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 sm:h-9 sm:w-9 md:hidden"
+                      aria-label={t('nav.admin')}
+                      title={t('nav.admin')}
+                    >
+                      <IconShield size={17} />
+                    </Link>
+                  )}
+                  <NotificationsBell lang={i18n.language} />
+                  <Link
+                    to="/me"
+                    className="hidden shrink-0 items-center gap-2 rounded-full border border-stone-200/90 bg-white py-1 pl-1 pr-3 text-xs font-semibold text-stone-700 transition hover:border-stone-300 hover:bg-stone-50 sm:inline-flex"
+                  >
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${avatarTone(session.user.name ?? 'U')}`}
+                    >
+                      {avatarInitial(session.user.name ?? 'U')}
+                    </span>
+                    <span className="max-w-24 truncate">{session.user.name}</span>
+                  </Link>
+                </>
+              ) : (
+                <Link
+                  to="/login"
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-full bg-gradient-to-r from-orange-600 to-orange-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs shadow-orange-600/20 transition hover:from-orange-700 hover:to-orange-600 sm:px-4"
+                >
+                  {t('nav.login')}
+                </Link>
+              )}
+            </nav>
+          </div>
+        </header>
+
+        <div className="mx-auto flex max-w-5xl gap-6 px-0 sm:px-4">
+          {/* Desktop left navigation rail */}
+          <aside className="sticky top-[61px] hidden h-[calc(100vh-61px)] w-52 shrink-0 flex-col justify-between py-6 md:flex">
+            <div className="space-y-4">
+              <Link
+                to="/publish"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-600 to-orange-500 px-4 py-3 text-sm font-bold text-white shadow-sm shadow-orange-600/25 transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.98]"
+              >
+                <IconPlus size={18} />
+                {t('nav.createCta')}
               </Link>
-            )}
-          </nav>
+
+              <ul className="space-y-1 text-sm">
+                {DESKTOP_NAV.map((item) => {
+                  const active = isActive(pathname, item.to)
+                  const IconComp = item.icon
+                  return (
+                    <li key={item.to}>
+                      <Link
+                        to={item.to}
+                        onMouseEnter={() => {
+                          if (item.to === '/orders' && session?.user) prefetchOrders()
+                        }}
+                        className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 font-semibold transition ${
+                          active
+                            ? 'bg-orange-50 text-orange-700 ring-1 ring-orange-200/70'
+                            : 'text-stone-600 hover:bg-stone-200/50 hover:text-stone-900'
+                        }`}
+                      >
+                        <IconComp
+                          size={18}
+                          className={active ? 'text-orange-600' : 'text-stone-400'}
+                        />
+                        {t(item.labelKey)}
+                      </Link>
+                    </li>
+                  )
+                })}
+                {isAdmin && (
+                  <li>
+                    <Link
+                      to="/admin"
+                      className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 font-semibold transition ${
+                        isActive(pathname, '/admin')
+                          ? 'bg-stone-900 text-white shadow-xs'
+                          : 'text-stone-600 hover:bg-stone-200/50 hover:text-stone-900'
+                      }`}
+                    >
+                      <IconShield
+                        size={18}
+                        className={isActive(pathname, '/admin') ? 'text-orange-400' : 'text-stone-400'}
+                      />
+                      {t('nav.admin')}
+                    </Link>
+                  </li>
+                )}
+              </ul>
+            </div>
+
+            <div className="space-y-2 px-3.5 text-xs text-stone-400">
+              <button
+                type="button"
+                onClick={() => setGuideOpen(true)}
+                className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-600 transition hover:text-orange-700"
+              >
+                <IconHelpCircle size={14} className="text-orange-500" />
+                {t('onboarding.openGuide')}
+              </button>
+              <div>
+                <Link to="/terms" className="hover:text-stone-600 hover:underline">
+                  {t('termsLink')}
+                </Link>
+              </div>
+            </div>
+          </aside>
+
+          <main className="min-w-0 flex-1 px-4 py-5 pb-28 md:py-6 md:pb-10">
+            {session?.user && <TermsGate />}
+            {children}
+          </main>
         </div>
-      </header>
 
-      <div className="mx-auto flex max-w-4xl gap-6 px-0 sm:px-4">
-        {/* Desktop sidebar */}
-        <aside className="sticky top-6 hidden h-fit w-44 py-6 md:block">
-          <ul className="space-y-1 text-sm">
-            {TABS.map((tab) => (
-              <li key={tab.to}>
-                <SidebarLink to={tab.to} icon={tab.icon} label={t(tab.labelKey)} />
-              </li>
-            ))}
-          </ul>
-        </aside>
+        <footer className="mx-auto max-w-5xl px-4 pb-28 pt-2 text-center text-xs text-stone-400 md:hidden">
+          <Link to="/terms" className="hover:text-stone-600 hover:underline">
+            {t('termsLink')}
+          </Link>
+        </footer>
 
-        <main
-          key={location.pathname}
-          className="min-w-0 flex-1 px-4 py-6 pb-24 md:pb-6"
+        {/* Mobile bottom tab bar */}
+        <OnboardingGuide
+          open={guideOpen}
+          signedIn={Boolean(session?.user)}
+          onClose={() => setGuideOpen(false)}
+        />
+        <nav
+          aria-label="Primary"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200/80 bg-white/92 pb-[var(--fw-safe-bottom)] backdrop-blur-md dark:border-stone-800/90 dark:bg-stone-900/92 md:hidden"
         >
-          {session?.user && <TermsGate />}
-          {children}
-        </main>
+          <ul className="mx-auto flex max-w-md items-stretch justify-around px-1">
+            {MOBILE_TABS.map((tab) => {
+              const active = isActive(pathname, tab.to)
+              const IconComp = tab.icon
+              if ('primary' in tab && tab.primary) {
+                return (
+                  <li key={tab.to} className="flex flex-1 items-center justify-center">
+                    <Link
+                      to={tab.to}
+                      onClick={() => tgHapticSelection()}
+                      className="mx-auto -mt-4 flex h-13 w-13 cursor-pointer items-center justify-center rounded-2xl bg-gradient-to-br from-orange-600 to-orange-500 text-white shadow-lg shadow-orange-600/30 ring-4 ring-white transition active:scale-95 dark:ring-stone-900"
+                      aria-label={t(tab.labelKey)}
+                    >
+                      <IconPlus size={22} />
+                    </Link>
+                  </li>
+                )
+              }
+              return (
+                <li key={tab.to} className="flex-1">
+                  <Link
+                    to={tab.to}
+                    onClick={() => tgHapticSelection()}
+                    onTouchStart={() => {
+                      if (tab.to === '/orders' && session?.user) prefetchOrders()
+                    }}
+                    className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold transition active:scale-95 ${
+                      active
+                        ? 'text-orange-600 dark:text-orange-400'
+                        : 'text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200'
+                    }`}
+                  >
+                    <IconComp size={20} />
+                    <span>{t(tab.labelKey)}</span>
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        </nav>
       </div>
-
-      <footer className="mx-auto max-w-4xl px-4 pb-24 pt-4 text-center text-xs text-stone-400 md:pb-6">
-        <Link to="/terms" className="hover:text-stone-600 hover:underline">
-          {t('termsLink')}
-        </Link>
-      </footer>
-
-      {/* Mobile bottom tab bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 backdrop-blur md:hidden">
-        <ul className="mx-auto flex max-w-md items-stretch justify-around">
-          {TABS.map((tab) => (
-            <li key={tab.to} className="flex-1">
-              <TabLink to={tab.to} icon={tab.icon} label={t(tab.labelKey)} primary={'primary' in tab} />
-            </li>
-          ))}
-        </ul>
-      </nav>
-    </div>
+    </ToastProvider>
   )
 }
 
@@ -124,87 +379,19 @@ function isActive(pathname: string, to: string): boolean {
   return to === '/' ? pathname === '/' : pathname.startsWith(to)
 }
 
-function SidebarLink({ to, icon, label }: { to: string; icon: string; label: string }) {
-  const { pathname } = useLocation()
-  const active = isActive(pathname, to)
-  return (
-    <Link
-      to={to}
-      className={
-        active
-          ? 'flex items-center gap-2 rounded-md bg-stone-200 px-3 py-2 font-semibold text-stone-900'
-          : 'flex items-center gap-2 rounded-md px-3 py-2 text-stone-600 hover:bg-stone-100'
-      }
-    >
-      <span aria-hidden>{icon}</span>
-      {label}
-    </Link>
-  )
-}
-
-function TabLink({
-  to,
-  icon,
-  label,
-  primary,
-}: {
-  to: string
-  icon: string
-  label: string
-  primary: boolean
-}) {
-  const { pathname } = useLocation()
-  const active = isActive(pathname, to)
-  if (primary) {
-    return (
-      <Link
-        to={to}
-        className="mx-auto -mt-3 flex h-12 w-12 cursor-pointer items-center justify-center rounded-full bg-orange-600 text-xl font-bold text-white shadow-md hover:bg-orange-700"
-        aria-label={label}
-      >
-        {icon}
-      </Link>
-    )
-  }
-  return (
-    <Link
-      to={to}
-      className={
-        active
-          ? 'flex flex-col items-center gap-0.5 py-2 text-xs font-semibold text-orange-700'
-          : 'flex flex-col items-center gap-0.5 py-2 text-xs text-stone-500 hover:text-stone-800'
-      }
-    >
-      <span aria-hidden>{icon}</span>
-      {label}
-    </Link>
-  )
-}
-
 /**
- * P0-4 terms-consent gate. Shown to every signed-in user whose
- * user_prefs.terms_accepted_at is NULL: new accounts right after
- * registration (the /welcome page) and existing accounts at their next
- * login. Accepting records the consent timestamp server-side
- * (POST /api/me/accept-terms) including the adult declaration.
+ * P0-4 terms-consent gate backed by the shared deduplicated useMe() cache.
  */
 function TermsGate() {
   const { t } = useTranslation('common')
-  const [needed, setNeeded] = useState<boolean | null>(null)
+  const me = useMe()
   const [checked, setChecked] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [acceptedLocal, setAcceptedLocal] = useState(false)
 
-  useEffect(() => {
-    let alive = true
-    void api<{ prefs: { termsAccepted: boolean } }>('/api/me')
-      .then((r) => alive && setNeeded(!r.prefs.termsAccepted))
-      .catch(() => alive && setNeeded(false))
-    return () => {
-      alive = false
-    }
-  }, [])
-
+  const needed =
+    !acceptedLocal && me.data != null && me.data.prefs.termsAccepted === false
   if (!needed) return null
 
   async function accept() {
@@ -212,7 +399,8 @@ function TermsGate() {
     setFailed(false)
     try {
       await api('/api/me/accept-terms', { method: 'POST', body: {} })
-      setNeeded(false)
+      setAcceptedLocal(true)
+      invalidateCache('/api/me')
     } catch {
       setFailed(true)
     } finally {
@@ -224,22 +412,22 @@ function TermsGate() {
     <div
       role="region"
       aria-label={t('termsGate.title')}
-      className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-4"
+      className="mb-5 rounded-2xl border border-amber-300/80 bg-amber-50/90 p-4 shadow-xs"
     >
-      <h2 className="text-sm font-bold text-amber-900">{t('termsGate.title')}</h2>
-      <p className="mt-2 text-sm text-amber-900">{t('termsGate.body')}</p>
+      <h2 className="text-sm font-bold text-amber-950">{t('termsGate.title')}</h2>
+      <p className="mt-1.5 text-sm leading-relaxed text-amber-900">{t('termsGate.body')}</p>
       <Link
         to="/terms"
-        className="mt-2 inline-block text-sm font-semibold text-orange-700 underline"
+        className="mt-2 inline-block text-xs font-bold text-orange-700 underline underline-offset-2"
       >
         {t('termsGate.view')}
       </Link>
-      <label className="mt-3 flex items-start gap-2 text-sm text-stone-800">
+      <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm text-stone-800">
         <input
           type="checkbox"
           checked={checked}
           onChange={(e) => setChecked(e.target.checked)}
-          className="mt-0.5"
+          className="mt-1 h-4 w-4 accent-orange-600"
         />
         <span>{t('termsGate.adult')}</span>
       </label>
@@ -248,12 +436,12 @@ function TermsGate() {
           type="button"
           disabled={!checked || busy}
           onClick={() => void accept()}
-          className="cursor-pointer rounded-md bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
+          className="cursor-pointer rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-orange-700 disabled:opacity-50"
         >
           {t('termsGate.accept')}
         </button>
         {failed && (
-          <span role="alert" className="text-sm text-red-700">
+          <span role="alert" className="text-xs font-medium text-red-700">
             {t('termsGate.failed')}
           </span>
         )}
@@ -271,72 +459,299 @@ type NotifRow = {
   created_at: number
 }
 
-function NotificationsBell() {
-  const { t } = useTranslation()
-  const [items, setItems] = useState<NotifRow[]>([])
-  const [unread, setUnread] = useState(0)
-  const [open, setOpen] = useState(false)
+const fetchNotifications = () =>
+  api<{ notifications: NotifRow[]; unread: number }>('/api/notifications')
 
-  async function load() {
-    try {
-      const r = await api<{ notifications: NotifRow[]; unread: number }>(
-        '/api/notifications',
-      )
-      setItems(r.notifications)
-      setUnread(r.unread)
-    } catch {
-      /* ignore */
+function formatNotifText(n: NotifRow, t: TFunction): string {
+  try {
+    const p = n.payload ? (JSON.parse(n.payload) as Record<string, unknown>) : null
+    if (n.kind === 'post_comment' && p?.actorName) {
+      return t('notify.post_comment_detail', {
+        actor: String(p.actorName),
+        preview: String(p.preview ?? ''),
+      })
     }
+    if (n.kind === 'comment_reply' && p?.actorName) {
+      return t('notify.comment_reply_detail', {
+        actor: String(p.actorName),
+        preview: String(p.preview ?? ''),
+      })
+    }
+    if (n.kind === 'mod_notice' && p?.reason) {
+      return t('notify.mod_notice_detail', { reason: String(p.reason) })
+    }
+    if (n.kind === 'order_update') {
+      const preview =
+        typeof p?.detail === 'string' && p.detail.trim()
+          ? p.detail.trim()
+          : typeof p?.preview === 'string' && p.preview.trim()
+            ? p.preview.trim()
+            : ''
+      if (preview) {
+        return t('notify.order_update_detail', { preview })
+      }
+    }
+    if (n.kind === 'chat_message') {
+      const actor = p?.actorName ? String(p.actorName) : ''
+      const preview = typeof p?.preview === 'string' ? p.preview.trim() : ''
+      if (actor && preview) {
+        return t('notify.chat_message_detail', { actor, preview })
+      }
+      if (preview) {
+        return t('notify.chat_message_preview', { preview })
+      }
+    }
+    if (n.kind === 'new_review' && p?.actorName && p?.score) {
+      const preview = typeof p.preview === 'string' ? p.preview.trim() : ''
+      return preview
+        ? t('notify.new_review_detail', {
+            actor: String(p.actorName),
+            score: String(p.score),
+            preview,
+          })
+        : t('notify.new_review_stars', {
+            actor: String(p.actorName),
+            score: String(p.score),
+          })
+    }
+  } catch {
+    /* fallback to default translation */
   }
+  return t(`notify.${n.kind}`, { defaultValue: n.kind })
+}
+
+function NotificationsBell({ lang }: { lang: string }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [openedAt, setOpenedAt] = useState(() => Date.now())
+  const boxRef = useRef<HTMLDivElement>(null)
+  const q = useCachedQuery('/api/notifications', fetchNotifications, {
+    ttlMs: 15_000,
+    pollMs: 45_000,
+  })
+  const items = q.data?.notifications ?? []
+  const unread = q.data?.unread ?? 0
 
   useEffect(() => {
-    void load()
-    const id = setInterval(() => void load(), 45_000)
-    return () => clearInterval(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!open) return
+    const onDocClick = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDocClick)
+    window.addEventListener('keydown', onEsc)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      window.removeEventListener('keydown', onEsc)
+    }
+  }, [open])
+
+  const targetFor = useCallback((n: NotifRow): string => {
+    let p: Record<string, unknown> | null = null
+    try {
+      p = n.payload ? (JSON.parse(n.payload) as Record<string, unknown>) : null
+    } catch {
+      p = null
+    }
+    const orderId =
+      (typeof p?.orderId === 'string' && p.orderId) ||
+      (typeof p?.order === 'string' && p.order) ||
+      ''
+    const requestId = typeof p?.requestId === 'string' ? p.requestId : ''
+    const postId = n.post_id || (typeof p?.postId === 'string' && p.postId) || ''
+    const notifQ = `&n=${encodeURIComponent(n.id)}`
+
+    if (n.kind === 'chat_message') {
+      return orderId ? `/orders?chat=${encodeURIComponent(orderId)}${notifQ}` : '/orders'
+    }
+    if (n.kind === 'order_update' || n.kind === 'new_review') {
+      return orderId ? `/orders?order=${encodeURIComponent(orderId)}${notifQ}` : '/orders'
+    }
+    if (n.kind === 'private_request_accepted') {
+      if (orderId) return `/orders?order=${encodeURIComponent(orderId)}${notifQ}`
+      return requestId
+        ? `/requests?req=${encodeURIComponent(requestId)}&tab=sent${notifQ}`
+        : '/requests'
+    }
+    if (n.kind === 'private_request') {
+      return requestId
+        ? `/requests?req=${encodeURIComponent(requestId)}&tab=inbox${notifQ}`
+        : '/requests'
+    }
+    if (n.kind === 'private_request_declined') {
+      return requestId
+        ? `/requests?req=${encodeURIComponent(requestId)}&tab=sent${notifQ}`
+        : '/requests'
+    }
+    if (n.kind.startsWith('private_request')) return '/requests'
+    if (postId) {
+      if (n.kind === 'post_comment' || n.kind === 'comment_reply') {
+        return `/p/${postId}?focus=comments${notifQ}`
+      }
+      if (n.kind === 'join_notify') {
+        return `/p/${postId}?focus=activity${notifQ}`
+      }
+      return `/p/${postId}`
+    }
+    return '/'
   }, [])
 
   return (
-    <div className="relative">
+    <div ref={boxRef} className="relative">
       <button
+        type="button"
         onClick={async () => {
           const nextOpen = !open
           setOpen(nextOpen)
+          if (nextOpen) setOpenedAt(Date.now())
           if (nextOpen && unread > 0) {
-            await api('/api/notifications/read-all', { method: 'POST' })
-            await load()
+            // Optimistic 0ms badge clear so user never sees stale red dot
+            mutateCache<{ notifications: NotifRow[]; unread: number }>(
+              '/api/notifications',
+              (prev) => ({
+                unread: 0,
+                notifications: prev.notifications.map((n) => ({
+                  ...n,
+                  read_at: n.read_at ?? Date.now(),
+                })),
+              }),
+            )
+            try {
+              await api('/api/notifications/read-all', { method: 'POST' })
+              await q.refresh()
+            } catch {
+              /* ignore */
+            }
           }
         }}
-        className="relative cursor-pointer text-stone-600 hover:text-stone-900"
+        className="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
         aria-label={t('nav.notifications')}
       >
-        🔔
+        <IconBell size={19} />
         {unread > 0 && (
-          <span className="absolute -right-2 -top-2 rounded-full bg-orange-600 px-1 text-[10px] font-bold text-white">
-            {unread}
+          <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-bold text-white ring-2 ring-white">
+            {unread > 9 ? '9+' : unread}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 top-8 z-20 w-80 rounded-lg border border-stone-200 bg-white p-2 shadow-lg">
+        <div className="animate-fw-pop fixed inset-x-3 top-14 z-40 overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-80">
+          <div className="flex items-center justify-between border-b border-stone-100 px-4 py-2.5">
+            <span className="text-xs font-bold text-stone-900">{t('nav.notifications')}</span>
+            {items.length > 0 && (
+              <span className="text-[11px] text-stone-400">{items.length}</span>
+            )}
+          </div>
           {items.length === 0 ? (
-            <p className="p-2 text-sm text-stone-400">{t('nav.noNotifications')}</p>
+            <p className="p-6 text-center text-xs text-stone-400">{t('nav.noNotifications')}</p>
           ) : (
-            <ul className="max-h-80 space-y-1 overflow-auto">
+            <ul className="max-h-80 divide-y divide-stone-100 overflow-auto">
               {items.map((n) => (
-                <li
-                  key={n.id}
-                  className={`rounded p-2 text-sm ${n.read_at ? 'text-stone-500' : 'bg-orange-50 text-stone-800'}`}
-                >
-                  {t(`notify.${n.kind}`, n.kind)}
-                  <span className="ml-1 text-xs text-stone-400">
-                    {new Date(n.created_at).toLocaleTimeString()}
-                  </span>
+                <li key={n.id}>
+                  <Link
+                    to={targetFor(n)}
+                    onClick={() => setOpen(false)}
+                    className={`block px-4 py-3 text-xs transition hover:bg-stone-50 ${
+                      n.read_at ? 'text-stone-500' : 'bg-orange-50/60 font-medium text-stone-900'
+                    }`}
+                  >
+                    <p className="break-words leading-snug">{formatNotifText(n, t)}</p>
+                    <span className="mt-1 block text-[11px] text-stone-400">
+                      {formatRelative(n.created_at, openedAt, lang)}
+                    </span>
+                  </Link>
                 </li>
               ))}
             </ul>
           )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TranslateQuickMenu({ signedIn, lang }: { signedIn: boolean; lang: string }) {
+  const { t } = useTranslation('common')
+  const autoOn = useAutoTranslate()
+  const [open, setOpen] = useState(false)
+  const boxRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDocClick = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDocClick)
+    window.addEventListener('keydown', onEsc)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      window.removeEventListener('keydown', onEsc)
+    }
+  }, [open])
+
+  return (
+    <div ref={boxRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={t('translate.menuTitle')}
+        title={autoOn ? t('translate.autoOnShort') : t('translate.manualShort')}
+        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+          autoOn
+            ? 'border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100'
+            : 'border-stone-200 bg-stone-50/80 text-stone-600 hover:border-stone-300 hover:bg-stone-100 hover:text-stone-900'
+        }`}
+      >
+        <IconLanguages size={14} />
+        <span className="hidden sm:inline">
+          {autoOn ? t('translate.autoOnShort') : t('translate.menuBtn')}
+        </span>
+        {autoOn && <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />}
+      </button>
+
+      {open && (
+        <div className="animate-fw-pop fixed inset-x-3 top-14 z-40 overflow-hidden rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-72">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-stone-900">
+              <IconLanguages size={15} className="text-sky-600" />
+              <span>{t('translate.menuTitle')}</span>
+            </div>
+            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
+              {lang === 'en' ? 'English' : '繁體中文'}
+            </span>
+          </div>
+
+          <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-stone-200/80 bg-stone-50/80 px-3 py-2.5">
+            <span className="text-xs font-bold text-stone-800">{t('translate.autoToggleLabel')}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoOn}
+              onClick={() => void setAutoTranslate(!autoOn, signedIn)}
+              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                autoOn ? 'bg-sky-600' : 'bg-stone-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                  autoOn ? 'translate-x-4.5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </label>
+
+          <p className="mt-2.5 text-[11px] leading-relaxed text-stone-500">
+            {t('translate.autoToggleDesc')}
+          </p>
         </div>
       )}
     </div>
