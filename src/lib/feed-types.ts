@@ -113,7 +113,7 @@ export type PostDetail = {
   post: FeedPost & { store_id: string | null; pickup_point_id?: string | null }
   claim: PostClaim | null
   responses: PostResponseRow[]
-  structured: { name: string; qty?: number; note?: string | null }[] | null
+  structured: { name: string; qty?: number; price?: number | null; note?: string | null }[] | null
   menu?: MenuItem[]
   menu_images?: MenuImage[]
   author_reputation?: { avgScore: number | null; reviewCount: number }

@@ -322,23 +322,36 @@ async function countActivePosts(env: Env, userId: string): Promise<number> {
 
 export const posts = new Hono<AppEnv>()
 
-async function loadClusteredAreas(env: AppEnv['Bindings']) {
+async function loadClusteredAreas(env: AppEnv['Bindings'], schoolParam?: string | null) {
   const since = Date.now() - RECENT_MATCHED_WINDOW_MS
-  const res = await env.DB
-    .prepare(
-      `SELECT area, COUNT(*) AS n FROM posts
-        WHERE area IS NOT NULL AND hidden_at IS NULL AND created_at > ?1
-        GROUP BY area
-        UNION ALL
-        SELECT area, 0 AS n FROM pickup_points
-         WHERE visibility = 'public' AND archived_at IS NULL AND area IS NOT NULL`,
-    )
-    .bind(since)
+  const binds: (string | number)[] = [since]
+  let postSchoolClause = ''
+  if (schoolParam === 'open') {
+    postSchoolClause = ' AND school_id IS NULL'
+  } else if (schoolParam) {
+    binds.push(schoolParam)
+    postSchoolClause = ` AND school_id = ?${binds.length}`
+  }
+
+  const sql =
+    schoolParam === 'open'
+      ? `SELECT area, COUNT(*) AS n FROM posts
+          WHERE area IS NOT NULL AND hidden_at IS NULL AND created_at > ?1${postSchoolClause}
+          GROUP BY area`
+      : `SELECT area, COUNT(*) AS n FROM posts
+          WHERE area IS NOT NULL AND hidden_at IS NULL AND created_at > ?1${postSchoolClause}
+          GROUP BY area
+          UNION ALL
+          SELECT area, 0 AS n FROM pickup_points
+           WHERE visibility = 'public' AND archived_at IS NULL AND area IS NOT NULL`
+
+  const res = await env.DB.prepare(sql)
+    .bind(...binds)
     .all<{ area: string; n: number }>()
 
   const rawRows = (res.results ?? []).map((r) => ({ area: r.area, posts: Number(r.n ?? 0) }))
-  if (rawRows.length === 0) {
-    // Fallback to active school names only when no posts or pickup points carry areas yet
+  if (rawRows.length === 0 && schoolParam !== 'open') {
+    // Fallback to active school names only when viewing campus/all feed and no areas exist yet
     const schools = await env.DB
       .prepare('SELECT name FROM schools WHERE is_active = 1 ORDER BY id')
       .all<{ name: string }>()
@@ -443,7 +456,7 @@ posts.get('/feed', async (c) => {
     }
   }
   if (areaParam != null && areaParam !== 'all') {
-    const clustered = await loadClusteredAreas(c.env)
+    const clustered = await loadClusteredAreas(c.env, schoolParam)
     const members = clustered.canonicalToRaw[areaParam]
     if (members && members.length > 0) {
       const placeholders = members.map((m) => {
@@ -814,7 +827,8 @@ posts.post('/', async (c) => {
 // coarse areas that currently appear on recent posts or public pickup
 // points. Anonymous-capable (it is a GET under the shared middleware).
 posts.get('/areas', async (c) => {
-  const clustered = await loadClusteredAreas(c.env)
+  const schoolParam = c.req.query('school') ?? null
+  const clustered = await loadClusteredAreas(c.env, schoolParam)
   return c.json({
     areas: clustered.areas.map(({ area, posts: count }) => ({ area, posts: count })),
   })

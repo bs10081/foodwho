@@ -292,6 +292,7 @@ export function PostPage() {
   const [editOrderBusy, setEditOrderBusy] = useState(false)
   const [editOrderErr, setEditOrderErr] = useState<string | null>(null)
   const joinFormRef = useRef<HTMLElement>(null)
+  const hostNoteInputRef = useRef<HTMLInputElement>(null)
 
   // R4: Original menu photo lightbox, host inline manual meal add, in-place Activity chat & host quick-edit
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
@@ -586,28 +587,16 @@ export function PostPage() {
     joinFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
-  async function addMenuItemToHostList(name: string, price?: number | null) {
-    if (!post || !detail) return
-    setBusy(true)
-    try {
-      const cur = (detail.structured ?? []).map((it) => ({
-        name: it.name,
-        qty: Math.max(1, it.qty ?? 1),
-        note: it.note ?? null,
-      }))
-      const idx = cur.findIndex((x) => x.name.trim() === name.trim())
-      const next =
-        idx >= 0
-          ? cur.map((x, i) => (i === idx ? { ...x, qty: Math.min(20, x.qty + 1) } : x))
-          : [...cur, { name, qty: 1, note: price != null ? `NT$${price}` : null }]
-      await api(`/api/posts/${post.id}`, { method: 'PATCH', body: { items: next } })
-      toast(t('postPage.addedToMySheetToast', { name }))
-      await refreshAll()
-    } catch {
-      toast(t('actionError.failed'), 'error')
-    } finally {
-      setBusy(false)
-    }
+  function pickMenuItemForHost(name: string, price?: number | null) {
+    setHostItemName(name)
+    setHostItemQty(1)
+    setHostItemPrice(price != null ? String(price) : '')
+    setHostItemNote('')
+    setHostAddOpen(true)
+    setTimeout(() => {
+      hostNoteInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      hostNoteInputRef.current?.focus()
+    }, 60)
   }
 
   async function addHostManualMeal(e: React.FormEvent) {
@@ -617,21 +606,22 @@ export function PostPage() {
     setBusy(true)
     try {
       const p = hostItemPrice.trim() !== '' ? Math.max(0, Math.floor(Number(hostItemPrice))) : null
-      const extraNote = hostItemNote.trim()
-      const combinedNote =
-        p != null && !Number.isNaN(p)
-          ? extraNote
-            ? `NT$${p} · ${extraNote}`
-            : `NT$${p}`
-          : extraNote || null
+      const validPrice = p != null && !Number.isNaN(p) ? p : null
+      const extraNote = hostItemNote.trim() || null
       const cur = (detail.structured ?? []).map((it) => ({
         name: it.name,
         qty: Math.max(1, it.qty ?? 1),
+        price: it.price ?? null,
         note: it.note ?? null,
       }))
       const next = [
         ...cur,
-        { name: cleanName, qty: Math.min(20, Math.max(1, hostItemQty)), note: combinedNote },
+        {
+          name: cleanName,
+          qty: Math.min(20, Math.max(1, hostItemQty)),
+          price: validPrice,
+          note: extraNote,
+        },
       ]
       await api(`/api/posts/${post.id}`, { method: 'PATCH', body: { items: next } })
       setHostItemName('')
@@ -1378,7 +1368,7 @@ export function PostPage() {
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void addMenuItemToHostList(m.name, m.price)}
+                        onClick={() => pickMenuItemForHost(m.name, m.price)}
                         className="cursor-pointer whitespace-nowrap rounded-lg border border-orange-200 bg-white px-2 py-0.5 text-[10px] font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-50"
                       >
                         {t('compose.pickForMyselfShort')}
@@ -1962,6 +1952,7 @@ export function PostPage() {
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
+                  ref={hostNoteInputRef}
                   value={hostItemNote}
                   onChange={(e) => setHostItemNote(e.target.value)}
                   maxLength={120}

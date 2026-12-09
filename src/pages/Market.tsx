@@ -37,7 +37,6 @@ export function HomePage() {
   const { t } = useTranslation('feed')
   const { data: session } = useSession()
   const uiLang = useUiLang()
-  const areas = useAreaList()
   const labs = useColleges()
   const schools = useSchools()
   const me = useMe()
@@ -50,7 +49,8 @@ export function HomePage() {
   const featuredSchool = me.data?.schools?.[0] ?? schools[0] ?? null
   const schoolFilter =
     tab === 'school' && featuredSchool ? featuredSchool.id : tab === 'open' ? 'open' : null
-  const feed = useFeed(45_000, { area, lab, school: schoolFilter }, uiLang)
+  const areas = useAreaList(schoolFilter)
+  const feed = useFeed(45_000, { area, lab: tab === 'open' ? null : lab, school: schoolFilter }, uiLang)
   const onlineCount = useOnlineCount()
 
   useRealtime(() => {
@@ -101,6 +101,7 @@ export function HomePage() {
               onClick={() => {
                 tgHapticSelection()
                 setTab('all')
+                setArea(null)
               }}
               className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
                 tab === 'all'
@@ -115,7 +116,11 @@ export function HomePage() {
               type="button"
               role="tab"
               aria-selected={tab === 'school'}
-              onClick={() => setTab('school')}
+              onClick={() => {
+                tgHapticSelection()
+                setTab('school')
+                setArea(null)
+              }}
               className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
                 tab === 'school'
                   ? 'bg-white text-stone-900 shadow-xs'
@@ -129,7 +134,12 @@ export function HomePage() {
               type="button"
               role="tab"
               aria-selected={tab === 'open'}
-              onClick={() => setTab('open')}
+              onClick={() => {
+                tgHapticSelection()
+                setTab('open')
+                setArea(null)
+                setLab(null)
+              }}
               className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
                 tab === 'open'
                   ? 'bg-white text-stone-900 shadow-xs'
@@ -196,9 +206,9 @@ export function HomePage() {
 
       <FilterBar
         areas={areas}
-        labs={labs}
+        labs={tab === 'open' ? [] : labs}
         area={area}
-        lab={lab}
+        lab={tab === 'open' ? null : lab}
         kindFilter={kindFilter}
         onArea={setArea}
         onLab={setLab}

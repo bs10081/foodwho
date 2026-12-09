@@ -278,8 +278,6 @@ const fetchLabs = () =>
   api<{ labs: { id: string; name: string }[] }>('/api/labs').then((r) =>
     r.labs.filter((l) => l.id.startsWith('college-')),
   )
-const fetchAreas = () =>
-  api<{ areas: { area: string; posts: number }[] }>('/api/posts/areas').then((r) => r.areas)
 const fetchMyPickupPoints = () =>
   api<{ pickupPoints: PickupPoint[] }>('/api/pickup-points').then((r) =>
     r.pickupPoints.filter((p) => p.owner === 'me' && !p.archived_at),
@@ -301,8 +299,13 @@ export function useColleges() {
   return q.data ?? []
 }
 
-export function useAreaList() {
-  const q = useCachedQuery('/api/posts/areas', fetchAreas, { ttlMs: 60_000 })
+export function useAreaList(school?: string | null) {
+  const key = school ? `/api/posts/areas?school=${encodeURIComponent(school)}` : '/api/posts/areas'
+  const q = useCachedQuery(
+    key,
+    () => api<{ areas: { area: string; posts: number }[] }>(key).then((r) => r.areas),
+    { ttlMs: 60_000 },
+  )
   return q.data ?? []
 }
 
