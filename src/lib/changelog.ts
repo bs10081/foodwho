@@ -54,9 +54,9 @@ const RELEASES_ZH: ChangelogRelease[] = [
               '看到同學剛買完某家好店，直接點右側「點這家」就能帶入店名跳轉發布頁，並自動載入該店家的 Google 地圖連結與共享菜單。',
           },
           {
-            title: '動態熱度標籤（在線人數／本週媒合數）',
+            title: '即時活躍度標籤（本週媒合數與在線人數）',
             detail:
-              '人多時顯示即時在線人數；離峰人數較少時自動改顯示「本週已媒合 N 單」，點一下就能滑動到近期成交動態。',
+              '首頁上方新增本週已媒合單數與即時在線人數標籤，點一下就能快速滑動到近期成交動態，隨時掌握校園最新動態。',
           },
         ],
       },
@@ -383,9 +383,9 @@ const RELEASES_EN: ChangelogRelease[] = [
               'Spot a store someone just ordered from? Tap "Order here" on any recent match to jump straight to Publish with the store, Maps link, and shared menu preloaded.',
           },
           {
-            title: 'Dynamic activity pill (live online count / weekly matches)',
+            title: 'Live campus activity pill',
             detail:
-              'Displays live online count during busy hours and smoothly switches to weekly matched orders during quiet periods, linking straight to the Recent Matches section.',
+              'Shows weekly matched orders and live online activity at the top of the feed — tap it to jump straight to the Recent Matches section.',
           },
         ],
       },
