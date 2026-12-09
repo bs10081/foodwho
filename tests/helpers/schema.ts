@@ -30,6 +30,7 @@ import sql0026 from '../../migrations/0026_telegram.sql?raw'
 import sql0027 from '../../migrations/0027_request_logs.sql?raw'
 import sql0028 from '../../migrations/0028_ux_pickup_and_store_menu_url.sql?raw'
 import sql0029 from '../../migrations/0029_contact_payment_sharing.sql?raw'
+import sql0030 from '../../migrations/0030_user_favorite_stores.sql?raw'
 
 /** Run each statement separately (fine for plain DDL/DML files). */
 export async function execSql(sql: string): Promise<void> {
@@ -103,4 +104,5 @@ export async function applyAppSchema(): Promise<void> {
   await execSql(sql0027) // R5.5 Structured traffic, error, Telegram, and client debug log capture
   await execSql(sql0028) // v0.7.0-beta posts.pickup_at + store_menu.menu_url
   await execSql(sql0029) // v0.7.0-beta encrypted user_contact_payment + order_info_shares
+  await execSql(sql0030) // user-submitted store maps_url + user_favorite_stores
 }

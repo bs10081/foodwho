@@ -23,6 +23,7 @@ export default {
     quickMenu: 'Quick settings',
     appearance: 'Appearance',
     lightMode: 'Light',
+    systemMode: 'Auto',
     darkMode: 'Dark',
     language: 'Language',
   },

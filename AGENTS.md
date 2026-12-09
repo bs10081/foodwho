@@ -76,9 +76,13 @@
 
 ## 版本與更新紀錄規範（必守）
 
-- **每次推出面向使用者的新功能、體驗改進或問題修正並準備部署／提交時，必須同步更新版本號與更新紀錄**，不可遺漏：
-  1. `package.json` 的 `"version"`（目前測試期一律帶 `-beta` 尾碼，例如 `0.8.0-beta`）
+- **採用語義化版本（SemVer，`MAJOR.MINOR.PATCH-beta`）**，同步維護以下位置：
+  1. `package.json` 的 `"version"`（目前測試期一律帶 `-beta` 尾碼）
   2. `worker/routes/health.ts` 的 `version`（讓 `GET /api/health` 與前端版本一致）
-  3. `src/lib/changelog.ts` 的 `APP_VERSION`，並在 `RELEASES_ZH` 與 `RELEASES_EN` 頂端同步新增該版本條目（`stage: 'Beta'`）
-  4. `CHANGELOG.md` 的目前版本標頭與最新一節更新說明
+  3. `src/lib/changelog.ts` 的 `APP_VERSION`
+  4. `CHANGELOG.md` 的目前版本標頭
+- **升版與更新紀錄規則**：
+  - **小 hotfix／樣式微調／文案修正**：**最後一碼 PATCH 仍須 `+1`**（例如 `0.8.0-beta` → `0.8.1-beta`），但**不需要**在 `RELEASES_ZH`/`RELEASES_EN` 或 `CHANGELOG.md` 新增面向使用者的更新紀錄條目。
+  - **實質新功能或成批發布**：**MINOR `+1`、PATCH 歸零**（例如 `0.8.x-beta` → `0.9.0-beta`），並於 `src/lib/changelog.ts`（`RELEASES_ZH`＋`RELEASES_EN`，`stage: 'Beta'`）與 `CHANGELOG.md` 頂端新增面向使用者的白話更新說明。
 - **撰寫原則**：面向一般使用者，**全程使用白話人話**（避免寫低階實作細節如 KV、DO、schema、SQL、元件名稱），並遵守上方 `zhtw-mcp` 繁體中文用語規範。
+- **部署節奏**：**未經使用者明確指示，不要每次修改完就直接 `npm run deploy`**；先在本地完成修改、lint 與測試驗證並囤積變更，等使用者確認要上線時再批次部署。

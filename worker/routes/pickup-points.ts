@@ -115,3 +115,23 @@ pickupPoints.patch('/:id', async (c) => {
     .run()
   return c.json({ ok: true })
 })
+
+/** Owner-only hard delete. Detaches posts.pickup_point_id first so FK stays valid and old posts stay intact. */
+pickupPoints.delete('/:id', async (c) => {
+  const user = c.get('user')
+  const id = c.req.param('id')
+  if (!idSchema.safeParse(id).success) return c.json({ error: 'invalid_id' }, 400)
+
+  const existing = await c.env.DB
+    .prepare('SELECT owner_id FROM pickup_points WHERE id = ?')
+    .bind(id)
+    .first<{ owner_id: string }>()
+  if (!existing) return c.json({ error: 'not_found' }, 404)
+  if (existing.owner_id !== user.id) return c.json({ error: 'only_owner' }, 403)
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE posts SET pickup_point_id = NULL WHERE pickup_point_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM pickup_points WHERE id = ? AND owner_id = ?').bind(id, user.id),
+  ])
+  return c.json({ ok: true })
+})

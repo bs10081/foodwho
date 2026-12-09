@@ -23,6 +23,7 @@ export default {
     quickMenu: '快速偏好',
     appearance: '外觀主題',
     lightMode: '淺色',
+    systemMode: '系統',
     darkMode: '深色',
     language: '介面語言',
   },

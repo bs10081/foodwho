@@ -8,7 +8,7 @@ import { api } from '../lib/api.ts'
 import { invalidateCache, mutateCache, prefetchOrders, useCachedQuery, useMe } from '../lib/cache.ts'
 import { avatarInitial, avatarTone, formatRelative } from '../lib/time.ts'
 import { tgHapticSelection } from '../lib/telegram.ts'
-import { useTheme } from '../lib/theme.ts'
+import { useTheme, type ThemePreference } from '../lib/theme.ts'
 import { useRealtime } from '../lib/use-realtime.ts'
 import { TelegramBridge } from './TelegramBridge.tsx'
 import {
@@ -30,6 +30,7 @@ import {
   IconHelpCircle,
   IconLanguages,
   IconMessage,
+  IconMonitor,
   IconMoon,
   IconPlus,
   IconReceipt,
@@ -70,7 +71,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const { t, i18n } = useTranslation()
   const { data: session } = useSession()
   const me = useMe()
-  const { resolved: themeResolved, toggleQuick: toggleTheme } = useTheme()
+  const { preference: themePref, setPreference: setThemePref } = useTheme()
   const isAdmin = Boolean(me.data?.isAdmin)
   const hasUnseenChangelog = useHasUnseenChangelog()
   const { pathname } = useLocation()
@@ -190,8 +191,8 @@ export function Shell({ children }: { children: ReactNode }) {
                     signedIn
                     lang={i18n.language}
                     onToggleLang={toggleLang}
-                    themeResolved={themeResolved}
-                    onToggleTheme={toggleTheme}
+                    themePref={themePref}
+                    onSetTheme={setThemePref}
                     onOpenGuide={() => setGuideOpen(true)}
                     isAdmin={isAdmin}
                     hasUnseenChangelog={hasUnseenChangelog}
@@ -218,8 +219,8 @@ export function Shell({ children }: { children: ReactNode }) {
                     signedIn={false}
                     lang={i18n.language}
                     onToggleLang={toggleLang}
-                    themeResolved={themeResolved}
-                    onToggleTheme={toggleTheme}
+                    themePref={themePref}
+                    onSetTheme={setThemePref}
                     onOpenGuide={() => setGuideOpen(true)}
                     isAdmin={false}
                     hasUnseenChangelog={hasUnseenChangelog}
@@ -242,6 +243,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <div className="space-y-4">
               <Link
                 to="/publish"
+                data-tour="publish"
                 className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-600 to-orange-500 px-4 py-3 text-sm font-bold text-white shadow-sm shadow-orange-600/25 transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.98]"
               >
                 <IconPlus size={18} />
@@ -256,6 +258,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     <li key={item.to}>
                       <Link
                         to={item.to}
+                        data-tour={item.to === '/orders' ? 'orders' : item.to === '/chat' ? 'chat' : undefined}
                         onMouseEnter={() => {
                           if (item.to === '/orders' && session?.user) prefetchOrders()
                         }}
@@ -378,6 +381,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   <li key={tab.to} className="flex flex-1 items-center justify-center">
                     <Link
                       to={tab.to}
+                      data-tour="publish"
                       onClick={() => tgHapticSelection()}
                       className="mx-auto -mt-4 flex h-13 w-13 cursor-pointer items-center justify-center rounded-2xl bg-gradient-to-br from-orange-600 to-orange-500 text-white shadow-lg shadow-orange-600/30 ring-4 ring-white transition active:scale-95 dark:ring-stone-900"
                       aria-label={t(tab.labelKey)}
@@ -391,6 +395,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 <li key={tab.to} className="flex-1">
                   <Link
                     to={tab.to}
+                    data-tour={tab.to === '/orders' ? 'orders' : undefined}
                     onClick={() => tgHapticSelection()}
                     onTouchStart={() => {
                       if (tab.to === '/orders' && session?.user) prefetchOrders()
@@ -521,6 +526,7 @@ function ChatHeaderButton() {
   return (
     <Link
       to="/chat"
+      data-tour="chat"
       onClick={() => tgHapticSelection()}
       aria-label={t('nav.chat')}
       title={t('nav.chat')}
@@ -768,8 +774,8 @@ function QuickPrefsMenu({
   signedIn,
   lang,
   onToggleLang,
-  themeResolved,
-  onToggleTheme,
+  themePref,
+  onSetTheme,
   onOpenGuide,
   isAdmin,
   hasUnseenChangelog,
@@ -777,8 +783,8 @@ function QuickPrefsMenu({
   signedIn: boolean
   lang: string
   onToggleLang: () => void
-  themeResolved: 'light' | 'dark'
-  onToggleTheme: () => void
+  themePref: ThemePreference
+  onSetTheme: (pref: ThemePreference) => void
   onOpenGuide: () => void
   isAdmin: boolean
   hasUnseenChangelog: boolean
@@ -805,7 +811,6 @@ function QuickPrefsMenu({
   }, [open])
 
   const isEn = lang === 'en'
-  const isDark = themeResolved === 'dark'
 
   return (
     <div ref={boxRef} className="relative">
@@ -919,49 +924,44 @@ function QuickPrefsMenu({
               </button>
             </div>
 
-            {/* Theme segmented toggle */}
+            {/* Theme 3-way segmented toggle (Light / System / Dark) */}
             <div className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-stone-50/70 px-3 py-2 dark:border-stone-800 dark:bg-stone-800/60">
               <div className="flex items-center gap-2 text-xs font-semibold text-stone-700 dark:text-stone-200">
-                {isDark ? (
+                {themePref === 'dark' ? (
                   <IconMoon size={15} className="text-amber-400" />
-                ) : (
+                ) : themePref === 'light' ? (
                   <IconSun size={15} className="text-amber-500" />
+                ) : (
+                  <IconMonitor size={15} className="text-stone-500 dark:text-stone-400" />
                 )}
                 <span>{t('nav.appearance')}</span>
               </div>
               <div className="inline-flex rounded-lg bg-stone-200/80 p-0.5 text-[11px] font-bold dark:bg-stone-900">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isDark) {
-                      tgHapticSelection()
-                      onToggleTheme()
-                    }
-                  }}
-                  className={`cursor-pointer rounded-md px-2 py-1 transition ${
-                    !isDark
-                      ? 'bg-white text-stone-900 shadow-2xs dark:bg-stone-700 dark:text-stone-50'
-                      : 'text-stone-500 dark:text-stone-400'
-                  }`}
-                >
-                  {t('nav.lightMode')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isDark) {
-                      tgHapticSelection()
-                      onToggleTheme()
-                    }
-                  }}
-                  className={`cursor-pointer rounded-md px-2 py-1 transition ${
-                    isDark
-                      ? 'bg-white text-stone-900 shadow-2xs dark:bg-stone-700 dark:text-stone-50'
-                      : 'text-stone-500 dark:text-stone-400'
-                  }`}
-                >
-                  {t('nav.darkMode')}
-                </button>
+                {(
+                  [
+                    { value: 'light' as const, label: t('nav.lightMode') },
+                    { value: 'system' as const, label: t('nav.systemMode') },
+                    { value: 'dark' as const, label: t('nav.darkMode') },
+                  ]
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      if (themePref !== opt.value) {
+                        tgHapticSelection()
+                        onSetTheme(opt.value)
+                      }
+                    }}
+                    className={`cursor-pointer rounded-md px-2 py-1 transition ${
+                      themePref === opt.value
+                        ? 'bg-white text-stone-900 shadow-2xs dark:bg-stone-700 dark:text-stone-50'
+                        : 'text-stone-500 hover:text-stone-700 dark:text-stone-400 dark:hover:text-stone-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
           </div>

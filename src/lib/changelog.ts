@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.8.0-beta'
+export const APP_VERSION = '0.9.0-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,60 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.9.0-beta',
+    stage: 'Beta',
+    date: '2026-12-09',
+    title: '常用店家管理、遊戲化新手實戰教學、AI 地區自動合併與深色模式升級',
+    summary: '個人工具箱更完整、新手上手只要 20 秒、首頁地區篩選不再重複雜亂，夜間深色模式也更清晰好讀。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '「我的常用店家」管理（支援編輯正式店名與 Google Maps 連結）',
+            detail:
+              '在「我的」頁面可集中管理收藏與曾開過團的店家，隨時修正正式店名、貼上精準的 Google Maps 連結或線上菜單網址；修改店名時會自動保留舊別名，搜尋依然找得到。',
+          },
+          {
+            title: '全新互動式「遊戲化新手實戰教學 ＋ 介面聚光燈」',
+            detail:
+              '直接圈出畫面上的關鍵按鈕（發布、訂單、聊天室），再帶你用 20 秒完整體驗一輪零風險的模擬點餐、快捷回覆與確認結清流程；每個步驟皆可隨時跳過。',
+          },
+          {
+            title: '「我的取貨點」新增永久刪除功能',
+            detail:
+              '除了停用與恢復使用外，現在可以直接刪除不需要的取貨點（附防誤觸確認），且不會影響過往歷史貼文。',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'AI 自動合併重複地區標籤',
+            detail:
+              '系統會自動整理並合併同義或帶有房號、過長前綴的地區名稱（例如將各種管院房號統一收斂為「管理學院」），讓地區篩選更精簡好找。',
+          },
+          {
+            title: '外觀主題支援「淺色｜系統｜深色」三段切換',
+            detail:
+              '右上角「快速偏好」新增「系統」選項，可自動跟隨裝置與 Telegram 外觀即時切換。',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: '全面強化深色模式對比度與可讀性',
+            detail:
+              '修正深色模式下分頁軌道、篩選膠囊、懸停按鈕與輔助文字對比不足的問題，夜間瀏覽更舒適。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.8.0-beta',
     stage: 'Beta',
@@ -362,6 +416,60 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.9.0-beta',
+    stage: 'Beta',
+    date: '2026-12-09',
+    title: 'Favorite Stores Manager, Interactive Practice Tutorial, AI Area Merging & Dark Mode Polish',
+    summary: 'Manage official store names & Maps links, learn Foodwho in a 20-second interactive quest, enjoy cleaner AI-merged area filters, and browse comfortably in dark mode.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'My Favorite Stores manager (edit official names & Google Maps links)',
+            detail:
+              'Manage saved and previously used stores right from your Profile page — fix official store names, paste exact Google Maps links, or attach online menu URLs while keeping old nicknames searchable.',
+          },
+          {
+            title: 'Interactive game-style onboarding quest + live UI spotlight',
+            detail:
+              'Spotlights the real Publish, Orders, and Chat buttons on screen, then lets newcomers play through a 20-second zero-risk mock order (+1 -> Quick Reply -> Settle). Always skippable in one tap.',
+          },
+          {
+            title: 'Permanent delete for My Pickup Points',
+            detail:
+              'Delete unused pickup points with inline confirmation without breaking historical posts.',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'AI-powered coarse area merging',
+            detail:
+              'Automatically cleans room numbers and redundant prefixes and merges overlapping area tags so the area filter bar stays crisp and duplicate-free.',
+          },
+          {
+            title: 'Three-way theme switcher (Light / Auto / Dark)',
+            detail:
+              'Quick Settings now supports following your OS or Telegram appearance automatically.',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: 'Dark mode contrast and readability polish',
+            detail:
+              'Fixed bright tab tracks, translucent chips, hover flashes, and muted text contrast across dark mode.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.8.0-beta',
     stage: 'Beta',

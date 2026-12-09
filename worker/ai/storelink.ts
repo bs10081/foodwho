@@ -17,6 +17,7 @@ export type StoreShape = {
   canonical_name: string
   created: boolean
   place_id: string | null
+  maps_url?: string | null
   enriched_at: number | null
 }
 
@@ -34,10 +35,40 @@ export type MenuShape = {
   updated_by: string | null
 }
 
+/** Validate & normalize a user-submitted Google Maps URL. */
+export function normalizeUserMapsUrl(
+  raw: string | null | undefined,
+): { ok: true; value: string | null } | { ok: false } {
+  if (raw == null) return { ok: true, value: null }
+  const trimmed = raw.trim()
+  if (!trimmed) return { ok: true, value: null }
+  if (trimmed.length > 500) return { ok: false }
+  const withScheme = /^www\./i.test(trimmed) ? `https://${trimmed}` : trimmed
+  try {
+    const parsed = new URL(withScheme)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false }
+    const host = parsed.hostname.toLowerCase()
+    const isGoogleMapsHost =
+      host === 'maps.app.goo.gl' ||
+      host === 'goo.gl' ||
+      host === 'maps.google.com' ||
+      host === 'maps.google.com.tw' ||
+      /(^|\.)google\.[a-z.]{2,}$/.test(host)
+    if (!isGoogleMapsHost) return { ok: false }
+    return { ok: true, value: parsed.toString() }
+  } catch {
+    return { ok: false }
+  }
+}
+
 export function buildStoreMapsUrl(store: {
   canonical_name: string
   place_id: string | null
+  maps_url?: string | null
 }): string {
+  if (store.maps_url && store.maps_url.trim()) {
+    return store.maps_url.trim()
+  }
   if (store.place_id) {
     return mapsUrlForPlace(store.place_id, store.canonical_name)
   }
@@ -167,7 +198,7 @@ export async function searchStores(env: Env, rawQuery: string, limit = 8): Promi
   const q = rawQuery.trim().toLowerCase()
   const rows = await env.DB
     .prepare(
-      `SELECT s.id, s.canonical_name, s.aliases, s.place_id,
+      `SELECT s.id, s.canonical_name, s.aliases, s.place_id, s.maps_url,
               sm.items AS sm_items, sm.menu_url AS sm_menu_url,
               (SELECT COUNT(*) FROM posts p WHERE p.store_id = s.id AND p.hidden_at IS NULL) AS post_count,
               (SELECT MAX(p.created_at) FROM posts p WHERE p.store_id = s.id AND p.hidden_at IS NULL) AS last_used
@@ -181,6 +212,7 @@ export async function searchStores(env: Env, rawQuery: string, limit = 8): Promi
       canonical_name: string
       aliases: string | null
       place_id: string | null
+      maps_url: string | null
       sm_items: string | null
       sm_menu_url: string | null
       post_count: number
@@ -245,7 +277,7 @@ export async function lookupOrCreateStore(
   env: Env,
   name: string,
 ): Promise<{ store: StoreShape; maps_url: string; menu_url: string | null; menu: MenuShape | null }> {
-  const store = await resolveStore(env, name.trim())
+  const store: StoreShape = await resolveStore(env, name.trim())
   if (needsEnrichment(store)) {
     await enrichStore(env, store).catch(() => {})
     const refreshed = await env.DB
@@ -257,6 +289,12 @@ export async function lookupOrCreateStore(
       store.enriched_at = refreshed.enriched_at
     }
   }
+  const refreshedRow = await env.DB
+    .prepare('SELECT maps_url FROM stores WHERE id = ?')
+    .bind(store.id)
+    .first<{ maps_url: string | null }>()
+    .catch(() => null)
+  if (refreshedRow) store.maps_url = refreshedRow.maps_url
   const menu = await getMenu(env, store.id)
   return {
     store,
@@ -282,6 +320,9 @@ export async function resolveStoreFromMapsUrl(
     ? await findStoreByPlaceId(env, info.placeId)
     : null
 
+  const normalizedLink = normalizeUserMapsUrl(rawUrl)
+  const validUserUrl = normalizedLink.ok ? normalizedLink.value : null
+
   if (!store) {
     if (!info.slug) return null // place ID without a name and unknown store
     store = await resolveStore(env, info.slug)
@@ -292,6 +333,14 @@ export async function resolveStoreFromMapsUrl(
         .run()
       store.place_id = info.placeId
     }
+  }
+  if (validUserUrl) {
+    await env.DB
+      .prepare('UPDATE stores SET maps_url = COALESCE(maps_url, ?) WHERE id = ?')
+      .bind(validUserUrl, store.id)
+      .run()
+      .catch(() => {})
+    store.maps_url = store.maps_url ?? validUserUrl
   }
   const menu = await getMenu(env, store.id)
   return {

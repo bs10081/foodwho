@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { api, type PickupPoint } from '../lib/api.ts'
 import { invalidateCache } from '../lib/cache.ts'
-import { IconMapPin, IconPlus } from './Icons.tsx'
+import { IconMapPin, IconPlus, IconTrash } from './Icons.tsx'
 
 export function PickupPointsPanel() {
   const { t } = useTranslation('settings')
@@ -12,6 +12,8 @@ export function PickupPointsPanel() {
   const [area, setArea] = useState('')
   const [vis, setVis] = useState<'private' | 'public'>('private')
   const [busy, setBusy] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [err, setErr] = useState(false)
 
   const load = useCallback(() => {
@@ -46,12 +48,28 @@ export function PickupPointsPanel() {
 
   async function archive(id: string, archived: boolean) {
     setErr(false)
+    setConfirmDeleteId(null)
     try {
       await api(`/api/pickup-points/${id}`, { method: 'PATCH', body: { archived } })
       invalidateCache('/api/pickup-points')
       await load()
     } catch {
       setErr(true)
+    }
+  }
+
+  async function remove(id: string) {
+    setErr(false)
+    setDeletingId(id)
+    try {
+      await api(`/api/pickup-points/${id}`, { method: 'DELETE' })
+      setConfirmDeleteId(null)
+      invalidateCache('/api/pickup-points')
+      await load()
+    } catch {
+      setErr(true)
+    } finally {
+      setDeletingId(null)
     }
   }
 
@@ -121,23 +139,59 @@ export function PickupPointsPanel() {
             <span className="text-[11px] text-stone-400">
               {p.visibility === 'public' ? t('pickup.public') : t('pickup.private')}
             </span>
-            {p.owner === 'me' && !p.archived_at && (
-              <button
-                type="button"
-                onClick={() => void archive(p.id, true)}
-                className="ml-auto cursor-pointer font-semibold text-stone-500 hover:text-stone-900"
-              >
-                {t('pickup.archive')}
-              </button>
-            )}
-            {p.owner === 'me' && p.archived_at && (
-              <button
-                type="button"
-                onClick={() => void archive(p.id, false)}
-                className="ml-auto cursor-pointer font-semibold text-orange-600 hover:text-orange-800"
-              >
-                {t('pickup.unarchive')}
-              </button>
+            {p.owner === 'me' && (
+              <div className="ml-auto flex shrink-0 items-center gap-3">
+                {confirmDeleteId === p.id ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={deletingId === p.id}
+                      onClick={() => void remove(p.id)}
+                      className="cursor-pointer rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold text-white transition hover:bg-red-700 disabled:opacity-50"
+                    >
+                      {t('pickup.confirmDelete')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === p.id}
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="cursor-pointer font-semibold text-stone-500 hover:text-stone-900"
+                    >
+                      {t('pickup.cancelDelete')}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {!p.archived_at ? (
+                      <button
+                        type="button"
+                        onClick={() => void archive(p.id, true)}
+                        className="cursor-pointer font-semibold text-stone-500 hover:text-stone-900"
+                      >
+                        {t('pickup.archive')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void archive(p.id, false)}
+                        className="cursor-pointer font-semibold text-orange-600 hover:text-orange-800"
+                      >
+                        {t('pickup.unarchive')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(p.id)}
+                      aria-label={t('pickup.delete')}
+                      title={t('pickup.delete')}
+                      className="inline-flex cursor-pointer items-center gap-1 font-semibold text-red-600 transition hover:text-red-700"
+                    >
+                      <IconTrash size={12} />
+                      <span>{t('pickup.delete')}</span>
+                    </button>
+                  </>
+                )}
+              </div>
             )}
           </li>
         ))}

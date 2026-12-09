@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { complete, aiModelName } from './complete.ts'
+import { normalizeAreaDeterministic } from './areas.ts'
 
 /**
  * Store-name extraction + post structuring.
@@ -45,7 +46,7 @@ Return JSON exactly:
 - cutoffAt: epoch milliseconds of the ORDER DEADLINE if stated (e.g. 11:50截止, 12點前+1, 收單12:00); null if none.
 - runAt: epoch milliseconds of the planned BUY/DEPARTURE time if stated (e.g. 12:15要去買, 中午12點出發); null if none.
 - pickupAt: epoch milliseconds of the estimated PICKUP/HANDOVER/ARRIVAL time if stated (e.g. 16:30到學校面交, 12:45取餐, 4點半回來拿); null if none.
-- area: coarse pickup/delivery area or campus building if stated (e.g. 暨大校園, 管院一樓, 科二館, 圖書館, 埔里市區, 女宿); null if none. Max 40 chars.
+- area: concise coarse pickup/delivery area or campus building name (2–6 chars, e.g. 管理學院, 科技學院, 圖書館, 學生宿舍, 埔里市區); NEVER include room/floor numbers (104, 237, 一樓) or redundant prefixes (南投埔里暨大); null if none.
 - feeOffered: errand fee in NTD (0-500 integer) if stated (e.g. 跑腿費30 -> 30); null if none.
 - capacity: max number of orders/people/cups (1-50 integer) if stated (e.g. 最多帶5杯 -> 5, 限3份 -> 3); null if none.
 - suggestedKind: "offer" if the author is going to buy and inviting others to join; "request" if asking someone else to buy for them; null if unclear.
@@ -235,13 +236,16 @@ export async function extractDraft(env: Env, text: string): Promise<PostDraft> {
     if (known) storeName = known.canonical_name
   }
 
+  const rawArea = draft?.area ?? h.area ?? null
+  const normalizedArea = rawArea ? normalizeAreaDeterministic(rawArea) || rawArea : null
+
   return {
     storeName,
     items: draft?.items ?? [],
     cutoffAt: draft?.cutoffAt ?? h.cutoffAt ?? null,
     runAt: draft?.runAt ?? h.runAt ?? null,
     pickupAt: draft?.pickupAt ?? h.pickupAt ?? null,
-    area: draft?.area ?? h.area ?? null,
+    area: normalizedArea,
     feeOffered: draft?.feeOffered ?? h.feeOffered ?? null,
     capacity: draft?.capacity ?? h.capacity ?? null,
     suggestedKind: draft?.suggestedKind ?? h.suggestedKind ?? null,

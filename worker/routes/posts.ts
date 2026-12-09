@@ -21,6 +21,7 @@ import {
   type TranslateContext,
 } from '../ai/translate.ts'
 import { mapsUrlForPlace } from '../ai/mapslink.ts'
+import { clusterAreas } from '../ai/areas.ts'
 import {
   buildOrderConditionalOutboxInsert,
   outboxIdFor,
@@ -320,10 +321,39 @@ async function countActivePosts(env: Env, userId: string): Promise<number> {
 
 export const posts = new Hono<AppEnv>()
 
-/** Feed/order-sheet helper: Google Maps link derived from the place ID we
- *  are allowed to keep (plus our own store name). Stores without a place
- *  ID (the manual path) simply have no link. */
+async function loadClusteredAreas(env: AppEnv['Bindings']) {
+  const since = Date.now() - RECENT_MATCHED_WINDOW_MS
+  const res = await env.DB
+    .prepare(
+      `SELECT area, COUNT(*) AS n FROM posts
+        WHERE area IS NOT NULL AND hidden_at IS NULL AND created_at > ?1
+        GROUP BY area
+        UNION ALL
+        SELECT area, 0 AS n FROM pickup_points
+         WHERE visibility = 'public' AND archived_at IS NULL AND area IS NOT NULL`,
+    )
+    .bind(since)
+    .all<{ area: string; n: number }>()
+
+  const rawRows = (res.results ?? []).map((r) => ({ area: r.area, posts: Number(r.n ?? 0) }))
+  if (rawRows.length === 0) {
+    // Fallback to active school names only when no posts or pickup points carry areas yet
+    const schools = await env.DB
+      .prepare('SELECT name FROM schools WHERE is_active = 1 ORDER BY id')
+      .all<{ name: string }>()
+    for (const s of schools.results ?? []) {
+      if (s.name) rawRows.push({ area: s.name, posts: 0 })
+    }
+  }
+  return clusterAreas(env, rawRows)
+}
+
+/** Feed/order-sheet helper: prefers user-submitted store maps_url, otherwise
+ *  derives a Google Maps link from the place ID we are allowed to keep (plus
+ *  our own store name). Stores with neither return null. */
 function mapsUrlForStore(p: Record<string, unknown>): string | null {
+  const custom = p.store_maps_url
+  if (typeof custom === 'string' && custom.trim().length > 0) return custom.trim()
   const pid = p.store_place_id
   if (typeof pid !== 'string' || pid.length === 0) return null
   return mapsUrlForPlace(pid, typeof p.store_name === 'string' ? p.store_name : '')
@@ -412,8 +442,18 @@ posts.get('/feed', async (c) => {
     }
   }
   if (areaParam != null && areaParam !== 'all') {
-    binds.push(areaParam)
-    where.push(`p.area = ?${binds.length}`)
+    const clustered = await loadClusteredAreas(c.env)
+    const members = clustered.canonicalToRaw[areaParam]
+    if (members && members.length > 0) {
+      const placeholders = members.map((m) => {
+        binds.push(m)
+        return `?${binds.length}`
+      })
+      where.push(`p.area IN (${placeholders.join(', ')})`)
+    } else {
+      binds.push(areaParam)
+      where.push(`p.area = ?${binds.length}`)
+    }
   }
   binds.push(user?.id ?? '')
   const userIdIdx = binds.length
@@ -430,6 +470,7 @@ posts.get('/feed', async (c) => {
       `SELECT p.*, u.name AS author_name,
          s.canonical_name AS store_name,
          s.place_id AS store_place_id,
+         s.maps_url AS store_maps_url,
          pp.name AS pickup_point_name,
          pp.visibility AS pickup_visibility,
          pp.owner_id AS pickup_owner_id,
@@ -772,37 +813,10 @@ posts.post('/', async (c) => {
 // coarse areas that currently appear on recent posts or public pickup
 // points. Anonymous-capable (it is a GET under the shared middleware).
 posts.get('/areas', async (c) => {
-  const since = Date.now() - FEED_WINDOW_MS
-  const res = await c.env.DB
-    .prepare(
-      `SELECT area, COUNT(*) AS n FROM posts
-        WHERE area IS NOT NULL AND hidden_at IS NULL AND created_at > ?1
-        GROUP BY area
-        UNION ALL
-        SELECT area, 0 AS n FROM pickup_points
-         WHERE visibility = 'public' AND archived_at IS NULL AND area IS NOT NULL
-        ORDER BY 1`,
-    )
-    .bind(since)
-    .all<{ area: string; n: number }>()
-  // R3: active school names double as coarse area options so the 地區 filter
-  // isn't bare before posts carry areas (NCNU first; multi-school safe).
-  const schools = await c.env.DB
-    .prepare('SELECT name FROM schools WHERE is_active = 1 ORDER BY id')
-    .all<{ name: string }>()
-  const seen = new Set<string>()
-  const areas: { area: string; posts: number }[] = []
-  for (const s of schools.results ?? []) {
-    if (!s.name || seen.has(s.name)) continue
-    seen.add(s.name)
-    areas.push({ area: s.name, posts: 0 })
-  }
-  for (const r of res.results ?? []) {
-    if (!r.area || seen.has(r.area)) continue
-    seen.add(r.area)
-    areas.push({ area: r.area, posts: r.n })
-  }
-  return c.json({ areas })
+  const clustered = await loadClusteredAreas(c.env)
+  return c.json({
+    areas: clustered.areas.map(({ area, posts: count }) => ({ area, posts: count })),
+  })
 })
 
 posts.get('/:id', async (c) => {
@@ -815,6 +829,7 @@ posts.get('/:id', async (c) => {
     `SELECT p.*, u.name AS author_name,
         s.canonical_name AS store_name,
         s.place_id AS store_place_id,
+        s.maps_url AS store_maps_url,
         pp.name AS pickup_point_name,
         pp.visibility AS pickup_visibility,
         pp.owner_id AS pickup_owner_id,
@@ -1041,6 +1056,7 @@ posts.get('/:id', async (c) => {
   delete outPost.pickup_visibility
   delete outPost.pickup_owner_id
   delete outPost.store_place_id
+  delete outPost.store_maps_url
 
   const reviewCount = Number(repRow?.n ?? 0)
   const authorReputation = {
@@ -1638,7 +1654,8 @@ posts.get('/:id/order-sheet', async (c) => {
   const post = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
        s.canonical_name AS store_name,
-       s.place_id AS store_place_id
+       s.place_id AS store_place_id,
+       s.maps_url AS store_maps_url
       FROM posts p JOIN user u ON u.id = p.author_id
       LEFT JOIN stores s ON s.id = p.store_id
       WHERE p.id = ?1`,
@@ -1653,6 +1670,7 @@ posts.get('/:id/order-sheet', async (c) => {
       author_name: string
       store_name: string | null
       store_place_id: string | null
+      store_maps_url: string | null
     }>()
   if (!post) return c.json({ error: 'not_found' }, 404)
   if (post.kind !== 'offer') return c.json({ error: 'not_an_offer' }, 409)
@@ -1729,7 +1747,11 @@ posts.get('/:id/order-sheet', async (c) => {
   const publicSheet = {
     post_id: post.id,
     store_name: post.store_name ?? null,
-    store_maps_uri: mapsUrlForStore({ store_place_id: post.store_place_id, store_name: post.store_name }),
+    store_maps_uri: mapsUrlForStore({
+      store_place_id: post.store_place_id,
+      store_maps_url: post.store_maps_url,
+      store_name: post.store_name,
+    }),
     status: effectiveStatus(post, Date.now()),
     generated_at: Date.now(),
   }
