@@ -11,6 +11,7 @@ export default {
     },
     requests: 'Requests',
     chat: 'Chat',
+    stores: 'Store Wiki',
     admin: 'Admin',
     createCta: 'Start a run / request',
     settings: 'Settings',

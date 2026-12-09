@@ -23,6 +23,7 @@ import { adminStats } from './routes/admin-stats.ts'
 import { adminModeration } from './routes/admin-moderation.ts'
 import { push } from './routes/push.ts'
 import { media } from './routes/media.ts'
+import { feedback } from './routes/feedback.ts'
 import { ogRoutes, sharePageRoutes } from './routes/share.ts'
 import { telegramRoutes } from './routes/telegram-auth.ts'
 import { telegramWebhook } from './routes/telegram-webhook.ts'
@@ -128,6 +129,7 @@ app.route('/api/admin/logs', adminLogs)
 app.route('/api/client-logs', clientLogs)
 app.route('/api/push', push)
 app.route('/api/media', media)
+app.route('/api/feedback', feedback)
 app.route('/api/telegram/webhook', telegramWebhook)
 app.route('/api/telegram', telegramRoutes)
 app.route('/api/og', ogRoutes)

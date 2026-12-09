@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { PostCard } from './PostCard.tsx'
+import { openFeedbackModal } from './FeedbackModal.tsx'
 import type { FeedPost, PostKind } from '../lib/feed-types.ts'
 import type { FeedStats } from '../lib/use-feed.ts'
 import { avatarInitial, avatarTone, formatRelative } from '../lib/time.ts'
@@ -219,14 +220,23 @@ export function FeedList({
     return (
       <div className="rounded-2xl border border-red-200 bg-red-50/80 p-5 text-center text-sm text-red-800">
         <p className="font-semibold">{t('loadError')}</p>
-        <button
-          type="button"
-          onClick={onChanged}
-          className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50"
-        >
-          <IconRefresh size={13} />
-          {t('retry')}
-        </button>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onChanged}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50"
+          >
+            <IconRefresh size={13} />
+            {t('retry')}
+          </button>
+          <button
+            type="button"
+            onClick={() => openFeedbackModal({ category: 'bug' })}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-50"
+          >
+            {uiLang === 'en' ? 'Report issue' : '回報異常'}
+          </button>
+        </div>
       </div>
     )
   }

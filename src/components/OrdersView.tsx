@@ -8,6 +8,7 @@ import { tgHapticNotify, tgHapticSelection } from '../lib/telegram.ts'
 import { useRealtime } from '../lib/use-realtime.ts'
 import { avatarInitial, avatarTone, formatClock, formatRelative } from '../lib/time.ts'
 import { InlineTranslate } from './InlineTranslate.tsx'
+import { APP_VERSION_LABEL } from '../lib/changelog.ts'
 import { OrderExtras } from './OrderExtras.tsx'
 import { OrderShareInfoCard } from './OrderShareInfoCard.tsx'
 import { CutoffControlBar } from './CutoffControlBar.tsx'
@@ -1026,6 +1027,8 @@ function OrderCard({
         onChatRead={() => void onRefresh()}
       />
 
+      {justSettled && <PostSettleMicroFeedback lang={lang} />}
+
       {error && (
         <p role="alert" className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
           {error}
@@ -1220,6 +1223,140 @@ function RunnerGroupBatchBar({
 }
 
 const fetchOrdersMine = () => api<OrdersMine>('/api/orders/mine')
+
+const MICRO_FB_COOLDOWN_KEY = 'fw:micro-fb-ts'
+const MICRO_FB_COOLDOWN_MS = 14 * 24 * 3600_000
+
+function PostSettleMicroFeedback({ lang }: { lang: string }) {
+  const isEn = lang === 'en'
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      const ts = Number(window.localStorage.getItem(MICRO_FB_COOLDOWN_KEY) ?? '0')
+      return ts > 0 && Date.now() - ts < MICRO_FB_COOLDOWN_MS
+    } catch {
+      return false
+    }
+  })
+  const [step, setStep] = useState<'ask' | 'rough_input' | 'thanks'>('ask')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  if (dismissed) return null
+
+  function markCooldown() {
+    try {
+      window.localStorage.setItem(MICRO_FB_COOLDOWN_KEY, String(Date.now()))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function sendRating(rating: 'great' | 'ok' | 'rough', bodyText: string) {
+    setBusy(true)
+    try {
+      await api('/api/feedback', {
+        method: 'POST',
+        body: {
+          category: rating === 'rough' ? 'ux' : 'other',
+          visibility: 'private',
+          rating,
+          body: bodyText,
+          pagePath: '/orders',
+          appVersion: APP_VERSION_LABEL,
+        },
+      })
+      markCooldown()
+      setStep('thanks')
+    } catch {
+      markCooldown()
+      setDismissed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (step === 'thanks') {
+    return (
+      <div className="mt-2.5 flex items-center justify-between rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-[11.5px] font-semibold text-emerald-800 animate-fw-fade-up">
+        <span>{isEn ? 'Thanks for the quick feedback! 🙌' : '感謝你的回饋！我們會持續越做越順 🙌'}</span>
+        <button
+          type="button"
+          onClick={() => setDismissed(true)}
+          className="cursor-pointer text-emerald-600 hover:underline"
+        >
+          {isEn ? 'Close' : '關閉'}
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mt-2.5 rounded-xl border border-orange-200/70 bg-orange-50/50 px-3 py-2.5 text-xs animate-fw-fade-up">
+      {step === 'ask' ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-stone-700">
+            {isEn ? 'How smooth was this order?' : '這次順路代買流程順手嗎？'}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void sendRating('great', isEn ? 'Smooth order (great)' : '結清微回饋：超順')}
+              className="cursor-pointer rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-emerald-300 hover:bg-emerald-50"
+            >
+              😍 {isEn ? 'Great' : '超順'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void sendRating('ok', isEn ? 'Order was okay' : '結清微回饋：還行')}
+              className="cursor-pointer rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-amber-300 hover:bg-amber-50"
+            >
+              🙂 {isEn ? 'Okay' : '還行'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setStep('rough_input')}
+              className="cursor-pointer rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50"
+            >
+              😅 {isEn ? 'Rough' : '有點卡'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (note.trim().length < 2) return
+            void sendRating('rough', note.trim())
+          }}
+          className="space-y-2"
+        >
+          <p className="font-semibold text-stone-700">
+            {isEn ? 'Where did it feel clunky? Tell us in one line:' : '哪個步驟覺得卡卡的？一句話告訴我們：'}
+          </p>
+          <div className="flex gap-1.5">
+            <input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              maxLength={300}
+              placeholder={isEn ? 'e.g. hard to find the chat button...' : '例：剛剛找不太到填金額的地方…'}
+              className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={busy || note.trim().length < 2}
+              className="shrink-0 cursor-pointer rounded-xl bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+            >
+              {isEn ? 'Send' : '送出'}
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}
 
 export function OrdersView({ empty }: { empty: string }) {
   const { t, i18n } = useTranslation('feed')

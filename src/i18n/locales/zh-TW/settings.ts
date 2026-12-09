@@ -225,6 +225,7 @@ export default {
   },
   stores: {
     title: '我的常用店家',
+    browseWiki: '全校共享店家 Wiki',
     hint: '維護常用店家的正式店名、Google Maps 連結與線上菜單網址；修改後會同步更新相關貼文的顯示與搜尋建議。',
     namePlaceholder: '正式店名（例：阿健廚房 - 原型餐盒專賣店）',
     mapsPlaceholder: 'Google Maps 連結（選填，例：https://maps.app.goo.gl/...）',
@@ -241,6 +242,9 @@ export default {
     customMapsLinked: '已綁定 Google Maps',
     onlineMenu: '線上菜單',
     menuItemsCount: '菜單 {{count}} 項',
+    syncedPhotos: '已上傳菜單原圖（{{count}} 張）',
+    syncedMenuItems: '共享餐點清單（{{count}} 項，可點選刪除或新增）',
+    addItemPlaceholder: '新增品項名稱（例：雞排便當）',
     empty: '還沒有常用店家。可直接新增，或開過團的店家也會自動出現在這裡方便修改。',
     invalidMapsUrl: '請輸入有效的 Google Maps 連結（例如 maps.app.goo.gl 或 google.com/maps）。',
     invalidMenuUrl: '請輸入有效的線上菜單網址（需以 https:// 開頭）。',

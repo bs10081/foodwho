@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.9.0-beta'
+export const APP_VERSION = '0.10.0-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,55 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.10.0-beta',
+    stage: 'Beta',
+    date: '2026-12-09',
+    title: '校園共享店家 Wiki、公開許願池與意見回饋系統、菜單同步管理與採購合計修正',
+    summary: '把 Foodwho 變成大家一起共創的校園平台：一起投票維護最新菜單、許願下個功能，採購清單計算也更準確。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '校園共享店家 Wiki ＋ 社群加權投票共治',
+            detail:
+              '全新「共享店家」專區讓全校同學一起維護周邊店家的正式店名、Google Maps 連結與最新菜單！提案達到共識票數會自動更新生效，最近 30 天內有在該店消費結清的同學投票權重 ×2。',
+          },
+          {
+            title: '全站意見回饋抽屜 ＋ 公開「校園許願池」投票板',
+            detail:
+              '從右上角「快速偏好」或更新紀錄頁隨時可回報問題或公開許願新功能，全校同學可對許願按 +1 投票；開發者處理完成或回覆時會透過站內通知與 Telegram 通知你。',
+          },
+          {
+            title: '關鍵時刻微回饋',
+            detail:
+              '剛完成訂單結清或遇到載入異常時，提供一鍵輕量回饋選項，不彈窗打斷操作也能快速反映體驗。',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: '「我的常用店家」同步顯示菜單原圖與餐點清單',
+            detail:
+              '編輯常用店家時會直接帶出過去上傳過的菜單原圖縮圖與共享餐點清單，可就地新增或調整品項與價錢。',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: '修正採購清單未將團主自己的餐點納入合計',
+            detail:
+              '採購清單現在會正確計算團主自己點選的餐點金額，預估合計與各項小計一致不再漏算。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.9.0-beta',
     stage: 'Beta',
@@ -416,6 +465,55 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.10.0-beta',
+    stage: 'Beta',
+    date: '2026-12-09',
+    title: 'Campus Store Wiki & Voting, Feedback & Public Wishlist, Synced Store Menus & Order Sheet Fix',
+    summary: 'Co-build Foodwho together: vote on campus store menus, upvote features in the public wishlist, manage synced menus, and get accurate order sheet totals.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Campus Store Wiki + weighted community voting',
+            detail:
+              'Browse and co-maintain campus stores, Maps links, and menus at /stores. Proposals auto-apply upon reaching consensus, and recent buyers at that store get ×2 vote weight.',
+          },
+          {
+            title: 'In-app Feedback Sheet + public Campus Wishlist',
+            detail:
+              'Send private bug reports or post public feature wishes from Quick Settings or the Changelog page, upvote ideas from classmates, and get notified when your feedback is addressed.',
+          },
+          {
+            title: 'Contextual micro-feedback prompts',
+            detail:
+              'Gentle one-tap feedback after settling an order or hitting a load error without intrusive popups.',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'Synced menu photos & editable items in My Favorite Stores',
+            detail:
+              'View previously uploaded menu photos and edit shared menu items and prices directly inside your Profile store manager.',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: 'Fixed author own items missing from Order Sheet totals',
+            detail:
+              'The host’s own selected items now properly calculate into line subtotals and the estimated Order Sheet total.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.9.0-beta',
     stage: 'Beta',

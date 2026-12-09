@@ -11,6 +11,7 @@ export default {
     },
     requests: '私人請求',
     chat: '聊天室',
+    stores: '共享店家',
     admin: '管理後台',
     createCta: '發起揪團／委託',
     settings: '設定',

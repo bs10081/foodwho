@@ -225,6 +225,7 @@ export default {
   },
   stores: {
     title: 'My favorite stores',
+    browseWiki: 'Campus Store Wiki',
     hint: 'Maintain official store names, Google Maps links, and online menu URLs. Updates apply immediately to your posts and store autocomplete.',
     namePlaceholder: 'Official store name',
     mapsPlaceholder: 'Google Maps link (optional, e.g. https://maps.app.goo.gl/...)',
@@ -241,6 +242,9 @@ export default {
     customMapsLinked: 'Custom Google Maps link',
     onlineMenu: 'Online menu',
     menuItemsCount: '{{count}} menu items',
+    syncedPhotos: 'Uploaded menu photos ({{count}})',
+    syncedMenuItems: 'Shared menu items ({{count}})',
+    addItemPlaceholder: 'Add menu item name',
     empty: 'No favorite stores yet. Add one here, or stores from your posts will appear automatically for easy editing.',
     invalidMapsUrl: 'Please enter a valid Google Maps link (e.g. maps.app.goo.gl or google.com/maps).',
     invalidMenuUrl: 'Please enter a valid menu URL (starting with https://).',

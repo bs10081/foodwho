@@ -111,6 +111,7 @@ const OPEN_MARKETPLACE_CHANNEL = 'open-marketplace'
 const structuredItemSchema = z.object({
   name: z.string().trim().min(1).max(200),
   qty: z.number().int().min(1).max(20).default(1),
+  price: z.number().int().min(0).max(MEAL_PRICE_MAX).nullable().optional(),
   note: z.string().trim().max(200).nullable().optional(),
 })
 
@@ -1698,19 +1699,70 @@ posts.get('/:id/order-sheet', async (c) => {
     target.set(key, line)
   }
 
-  // The author's own confirmed item list (from compose / AI extraction).
-  const structured = await c.env.DB.prepare('SELECT items FROM structured WHERE post_id = ?')
-    .bind(post.id)
-    .first<{ items: string }>()
-  const authorRows: { name: string; qty?: number; note?: string }[] = structured
-    ? (JSON.parse(structured.items) as { name: string; qty?: number; note?: string }[])
-    : []
+  // The author's own confirmed item list (from compose / AI extraction / "+ 新增自己的餐點").
+  const [structured, postMenuRow] = await Promise.all([
+    c.env.DB.prepare('SELECT items FROM structured WHERE post_id = ?')
+      .bind(post.id)
+      .first<{ items: string }>(),
+    c.env.DB.prepare('SELECT items FROM post_menu WHERE post_id = ?')
+      .bind(post.id)
+      .first<{ items: string }>()
+      .catch(() => null),
+  ])
+  const menuPriceByName = new Map<string, number>()
+  for (const m of parseMenuItemsJson(postMenuRow?.items)) {
+    if (m.price != null) menuPriceByName.set(m.name.trim().toLowerCase(), m.price)
+  }
+
+  const authorRows: { name: string; qty?: number; price?: number | null; note?: string | null }[] =
+    structured
+      ? (JSON.parse(structured.items) as {
+          name: string
+          qty?: number
+          price?: number | null
+          note?: string | null
+        }[])
+      : []
+
   for (const it of authorRows) {
+    let priceEst: number | null =
+      typeof it.price === 'number' && Number.isFinite(it.price) && it.price >= 0
+        ? Math.floor(it.price)
+        : null
+    let cleanedNote: string | null = it.note?.trim() || null
+
+    // Parse legacy/UI price-in-note like "NT$169", "$169", "169元", or "NT$169 · 微辣"
+    if (priceEst == null && cleanedNote) {
+      const exactPrice = cleanedNote.match(/^(?:NT\$|\$)\s*(\d{1,5})\s*元?$/i)
+      const trailingYuan = cleanedNote.match(/^(\d{1,5})\s*元$/)
+      const prefixPrice = cleanedNote.match(/^(?:NT\$|\$)\s*(\d{1,5})\s*(?:[·•,，/｜|]\s*)(.+)$/i)
+      const suffixPrice = cleanedNote.match(/^(.+?)\s*(?:[·•,，/｜|]\s*)(?:NT\$|\$)\s*(\d{1,5})\s*元?$/i)
+      if (exactPrice) {
+        priceEst = Number(exactPrice[1])
+        cleanedNote = null
+      } else if (trailingYuan) {
+        priceEst = Number(trailingYuan[1])
+        cleanedNote = null
+      } else if (prefixPrice) {
+        priceEst = Number(prefixPrice[1])
+        cleanedNote = prefixPrice[2].trim() || null
+      } else if (suffixPrice) {
+        priceEst = Number(suffixPrice[2])
+        cleanedNote = suffixPrice[1].trim() || null
+      }
+    }
+
+    // Fallback to matching item price on the post's reference menu
+    if (priceEst == null && it.name) {
+      const lookup = menuPriceByName.get(it.name.trim().toLowerCase())
+      if (lookup != null) priceEst = lookup
+    }
+
     addLine(lines, it.name ?? '', {
       user_name: post.author_name,
       qty: it.qty ?? 1,
-      note: it.note ?? null,
-      price_est: null,
+      note: cleanedNote,
+      price_est: priceEst,
     })
   }
 

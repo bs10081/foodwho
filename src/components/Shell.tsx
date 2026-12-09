@@ -18,6 +18,7 @@ import {
 } from '../lib/translate.ts'
 import { rememberLang } from '../i18n/index.ts'
 import { ToastProvider } from './Toast.tsx'
+import { FeedbackModal, openFeedbackModal } from './FeedbackModal.tsx'
 import { OnboardingGuide } from './OnboardingGuide.tsx'
 import { hasSeenOnboardingLocal, markOnboardingSeenLocal } from '../lib/onboarding.ts'
 import { APP_STAGE, APP_VERSION_LABEL, useHasUnseenChangelog } from '../lib/changelog.ts'
@@ -38,6 +39,7 @@ import {
   IconShield,
   IconSliders,
   IconSparkles,
+  IconStore,
   IconSun,
   IconUser,
 } from './Icons.tsx'
@@ -63,6 +65,7 @@ const DESKTOP_NAV = [
   { to: '/take', labelKey: 'nav.tab.take', icon: IconHand },
   { to: '/orders', labelKey: 'nav.tab.orders', icon: IconReceipt },
   { to: '/chat', labelKey: 'nav.chat', icon: IconMessage },
+  { to: '/stores', labelKey: 'nav.stores', icon: IconStore },
   { to: '/requests', labelKey: 'nav.requests', icon: IconSend },
   { to: '/me', labelKey: 'nav.tab.me', icon: IconUser },
 ] as const
@@ -332,6 +335,16 @@ export function Shell({ children }: { children: ReactNode }) {
                 {t('onboarding.openGuide')}
               </button>
               <div>
+                <button
+                  type="button"
+                  onClick={() => openFeedbackModal({ category: 'feature' })}
+                  className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-600 transition hover:text-orange-700 dark:text-stone-300 dark:hover:text-orange-400"
+                >
+                  <IconMessage size={14} className="text-sky-500" />
+                  {i18n.language === 'en' ? 'Feedback / Wishlist' : '意見回饋／許願'}
+                </button>
+              </div>
+              <div>
                 <Link to="/terms" className="hover:text-stone-600 hover:underline">
                   {t('termsLink')}
                 </Link>
@@ -363,6 +376,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </footer>
 
         {/* Mobile bottom tab bar */}
+        <FeedbackModal signedIn={Boolean(session?.user)} />
         <OnboardingGuide
           open={guideOpen}
           signedIn={Boolean(session?.user)}
@@ -979,6 +993,34 @@ function QuickPrefsMenu({
               <span className="flex items-center gap-2">
                 <IconHelpCircle size={15} className="text-stone-500 dark:text-stone-400" />
                 <span>{t('onboarding.openGuide')}</span>
+              </span>
+              <IconChevronRight size={14} className="text-stone-400" />
+            </button>
+
+            <Link
+              to="/stores"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800/70"
+            >
+              <span className="flex items-center gap-2">
+                <IconStore size={15} className="text-orange-500" />
+                <span>{t('nav.stores')}</span>
+              </span>
+              <IconChevronRight size={14} className="text-stone-400" />
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => {
+                tgHapticSelection()
+                setOpen(false)
+                openFeedbackModal({ category: 'feature' })
+              }}
+              className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800/70"
+            >
+              <span className="flex items-center gap-2">
+                <IconMessage size={15} className="text-sky-500" />
+                <span>{isEn ? 'Feedback & Wishlist' : '意見回饋／許願'}</span>
               </span>
               <IconChevronRight size={14} className="text-stone-400" />
             </button>

@@ -26,6 +26,18 @@ export const router = createBrowserRouter([
         path: '/changelog',
         lazy: async () => ({ Component: (await import('./pages/Changelog.tsx')).ChangelogPage }),
       },
+      {
+        path: '/stores',
+        lazy: async () => ({
+          Component: (await import('./pages/StoresWiki.tsx')).StoresWikiDirectoryPage,
+        }),
+      },
+      {
+        path: '/stores/:id',
+        lazy: async () => ({
+          Component: (await import('./pages/StoresWiki.tsx')).StoreWikiDetailPage,
+        }),
+      },
       // Public 1-click student verification confirmation page (works in mail in-app browsers).
       {
         path: '/verify-school',

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
 import { api, ApiError } from '../lib/api.ts'
@@ -7,12 +8,20 @@ import { isTelegramMiniApp, tgHapticSelection, tgOpenExternalLink } from '../lib
 import {
   IconExternalLink,
   IconGlobe,
+  IconImage,
   IconMapPin,
   IconPencil,
   IconPlus,
   IconStore,
   IconTrash,
+  IconX,
 } from './Icons.tsx'
+
+type StoreMenuItem = {
+  name: string
+  price?: number | null
+  note?: string | null
+}
 
 type MyStoreRow = {
   id: string
@@ -22,6 +31,8 @@ type MyStoreRow = {
   resolved_maps_url: string
   menu_url: string | null
   menu_count: number
+  menu_items?: StoreMenuItem[]
+  menu_images?: { r2_key: string; url: string }[]
   is_favorite: boolean
   my_posts: number
 }
@@ -39,6 +50,9 @@ export function FavoriteStoresPanel() {
   const [editName, setEditName] = useState('')
   const [editMapsUrl, setEditMapsUrl] = useState('')
   const [editMenuUrl, setEditMenuUrl] = useState('')
+  const [editMenuItems, setEditMenuItems] = useState<StoreMenuItem[]>([])
+  const [newItemName, setNewItemName] = useState('')
+  const [newItemPrice, setNewItemPrice] = useState('')
   const [savingId, setSavingId] = useState<string | null>(null)
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
 
@@ -93,6 +107,21 @@ export function FavoriteStoresPanel() {
     setEditName(s.canonical_name)
     setEditMapsUrl(s.maps_url ?? '')
     setEditMenuUrl(s.menu_url ?? '')
+    setEditMenuItems(s.menu_items ? [...s.menu_items] : [])
+    setNewItemName('')
+    setNewItemPrice('')
+  }
+
+  function addEditMenuItem() {
+    const clean = newItemName.trim()
+    if (!clean) return
+    const p = newItemPrice.trim() !== '' ? Math.max(0, Math.floor(Number(newItemPrice))) : null
+    setEditMenuItems((prev) => [
+      ...prev,
+      { name: clean, price: p != null && !Number.isNaN(p) ? p : null, note: null },
+    ])
+    setNewItemName('')
+    setNewItemPrice('')
   }
 
   async function saveEdit(id: string) {
@@ -106,6 +135,7 @@ export function FavoriteStoresPanel() {
           name: editName.trim(),
           mapsUrl: editMapsUrl.trim() || null,
           menuUrl: editMenuUrl.trim() || null,
+          menuItems: editMenuItems,
         },
       })
       setEditingId(null)
@@ -134,9 +164,17 @@ export function FavoriteStoresPanel() {
 
   return (
     <div className="rounded-3xl border border-stone-200/80 bg-white p-5 shadow-xs">
-      <div className="flex items-center gap-2">
-        <IconStore size={16} className="text-orange-600" />
-        <h2 className="text-sm font-bold text-stone-900">{t('stores.title')}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <IconStore size={16} className="text-orange-600" />
+          <h2 className="text-sm font-bold text-stone-900">{t('stores.title')}</h2>
+        </div>
+        <Link
+          to="/stores"
+          className="text-xs font-bold text-orange-600 transition hover:text-orange-700 hover:underline"
+        >
+          {t('stores.browseWiki')} →
+        </Link>
       </div>
       <p className="mt-1 text-xs leading-relaxed text-stone-500">{t('stores.hint')}</p>
 
@@ -225,6 +263,106 @@ export function FavoriteStoresPanel() {
                       onChange={(e) => setEditMenuUrl(e.target.value)}
                       className="w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
                     />
+                  </div>
+
+                  {/* Synced menu photos */}
+                  {s.menu_images && s.menu_images.length > 0 && (
+                    <div>
+                      <label className="mb-1 flex items-center gap-1 text-[11px] font-bold text-stone-600">
+                        <IconImage size={11} className="text-orange-600" />
+                        {t('stores.syncedPhotos', { count: s.menu_images.length })}
+                      </label>
+                      <div className="flex gap-2 overflow-x-auto pb-1">
+                        {s.menu_images.map((im) => (
+                          <a
+                            key={im.r2_key}
+                            href={im.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-stone-200 bg-stone-100"
+                          >
+                            <img
+                              src={im.url}
+                              alt={s.canonical_name}
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                            />
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Synced & editable shared menu items */}
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-stone-600">
+                      {t('stores.syncedMenuItems', { count: editMenuItems.length })}
+                    </label>
+                    {editMenuItems.length > 0 && (
+                      <div className="mb-2 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto rounded-xl border border-stone-200/80 bg-white p-2">
+                        {editMenuItems.map((it, idx) => (
+                          <span
+                            key={`${it.name}-${idx}`}
+                            className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-0.5 text-[11px] font-medium text-stone-700"
+                          >
+                            <span>{it.name}</span>
+                            {it.price != null && (
+                              <span className="font-bold text-orange-700 tabular-nums">
+                                ${it.price}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditMenuItems((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="ml-0.5 cursor-pointer text-stone-400 hover:text-red-600"
+                              aria-label="Remove item"
+                            >
+                              <IconX size={11} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex gap-1.5">
+                      <input
+                        value={newItemName}
+                        maxLength={80}
+                        placeholder={t('stores.addItemPlaceholder')}
+                        onChange={(e) => setNewItemName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            addEditMenuItem()
+                          }
+                        }}
+                        className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
+                      />
+                      <input
+                        value={newItemPrice}
+                        type="number"
+                        min={0}
+                        max={10000}
+                        placeholder="$"
+                        onChange={(e) => setNewItemPrice(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            addEditMenuItem()
+                          }
+                        }}
+                        className="w-16 shrink-0 rounded-xl border border-stone-300 bg-white px-2 py-1.5 text-xs tabular-nums focus:border-orange-500 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={addEditMenuItem}
+                        disabled={!newItemName.trim()}
+                        className="shrink-0 cursor-pointer rounded-xl border border-orange-300 bg-orange-50 px-2.5 py-1.5 text-xs font-bold text-orange-700 hover:bg-orange-100 disabled:opacity-40"
+                      >
+                        <IconPlus size={12} />
+                      </button>
+                    </div>
                   </div>
                   <div className="flex items-center justify-end gap-2 pt-1">
                     <button

@@ -16,6 +16,7 @@ import {
   IconUsers,
 } from '../components/Icons.tsx'
 import { AdminLogsPanel } from '../components/AdminLogsPanel.tsx'
+import { AdminFeedbackPanel } from '../components/AdminFeedbackPanel.tsx'
 
 type Stats = {
   users: { total: number; members: number; newThisWeek: number }
@@ -105,7 +106,7 @@ type InboundLog = {
   received_at: number
 }
 
-type AdminTab = 'overview' | 'logs' | 'reports' | 'posts' | 'users' | 'audit'
+type AdminTab = 'overview' | 'feedback' | 'logs' | 'reports' | 'posts' | 'users' | 'audit'
 
 function Card({
   label,
@@ -263,6 +264,7 @@ export function AdminPage() {
 
   const TABS: { key: AdminTab; label: string; badge?: number }[] = [
     { key: 'overview', label: t('admin.tabs.overview') },
+    { key: 'feedback', label: '意見回饋' },
     { key: 'logs', label: t('admin.tabs.logs') },
     { key: 'reports', label: t('admin.tabs.reports'), badge: openReportCount },
     { key: 'posts', label: t('admin.tabs.posts') },
@@ -316,6 +318,9 @@ export function AdminPage() {
           </button>
         ))}
       </div>
+
+      {/* TAB: Feedback inbox */}
+      {tab === 'feedback' && <AdminFeedbackPanel />}
 
       {/* TAB 1: Overview */}
       {tab === 'overview' && (
