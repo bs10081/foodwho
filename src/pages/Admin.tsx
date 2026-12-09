@@ -17,6 +17,7 @@ import {
 } from '../components/Icons.tsx'
 import { AdminLogsPanel } from '../components/AdminLogsPanel.tsx'
 import { AdminFeedbackPanel } from '../components/AdminFeedbackPanel.tsx'
+import { AdminStoresPanel } from '../components/AdminStoresPanel.tsx'
 
 type Stats = {
   users: { total: number; members: number; newThisWeek: number }
@@ -106,7 +107,7 @@ type InboundLog = {
   received_at: number
 }
 
-type AdminTab = 'overview' | 'feedback' | 'logs' | 'reports' | 'posts' | 'users' | 'audit'
+type AdminTab = 'overview' | 'stores' | 'feedback' | 'logs' | 'reports' | 'posts' | 'users' | 'audit'
 
 function Card({
   label,
@@ -264,6 +265,7 @@ export function AdminPage() {
 
   const TABS: { key: AdminTab; label: string; badge?: number }[] = [
     { key: 'overview', label: t('admin.tabs.overview') },
+    { key: 'stores', label: '共享店家' },
     { key: 'feedback', label: '意見回饋' },
     { key: 'logs', label: t('admin.tabs.logs') },
     { key: 'reports', label: t('admin.tabs.reports'), badge: openReportCount },
@@ -318,6 +320,9 @@ export function AdminPage() {
           </button>
         ))}
       </div>
+
+      {/* TAB: Shared stores management */}
+      {tab === 'stores' && <AdminStoresPanel />}
 
       {/* TAB: Feedback inbox */}
       {tab === 'feedback' && <AdminFeedbackPanel />}

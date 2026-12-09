@@ -1,7 +1,7 @@
 # 🍱 Foodwho 更新紀錄（Beta）
 
 這裡記錄 Foodwho 每次推出的新功能與體驗改進，讓大家一眼看懂最近多了哪些好用的功能！  
-目前版本：**`v0.11.0-beta`（Beta 測試版）** · 🌐 線上使用：<https://foodwho.shareby.cc> · 🤖 Telegram 機器人：[@foodwho_bot](https://t.me/foodwho_bot)
+目前版本：**`v0.11.1-beta`（Beta 測試版）** · 🌐 線上使用：<https://foodwho.shareby.cc> · 🤖 Telegram 機器人：[@foodwho_bot](https://t.me/foodwho_bot)
 
 > 💡 在 Foodwho 網站與 Telegram Mini App 內點選左上角 **`Beta`** 標籤或「我的 → 更新紀錄」，也可以隨時檢視這份版本更新清單。
 

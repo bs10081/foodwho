@@ -151,7 +151,7 @@ orders.get('/mine', async (c) => {
     const res = await db
       .prepare(
         `SELECT o.id, o.post_id, o.private_request_id, o.source, o.buyer_id, o.runner_id, o.item_text, o.note, o.qty,
-                o.meal_price_est, o.meal_price_actual, o.fee_amount, o.status,
+                o.meal_price_est, o.meal_price_actual, o.paid_at, o.fee_amount, o.status,
                 o.created_at, o.updated_at, o.legacy_ref,
                 CASE WHEN p.author_id IS NOT NULL THEN p.author_id
                      WHEN pr.kind = 'ask_buy' THEN o.buyer_id

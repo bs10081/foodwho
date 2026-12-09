@@ -8,12 +8,21 @@
  * response display payload is ever stored — see the storage rules in places.ts.
  */
 import { resolveMapsUrl } from './mapurl.ts'
-import { resolveStore } from './extract.ts'
+import { findKnownStoreByAlias, resolveStore } from './extract.ts'
 import { mapsUrlForPlace } from './mapslink.ts'
 import { enrichStore, needsEnrichment } from './places.ts'
 
 export type StoreShape = {
   id: string
+  canonical_name: string
+  created: boolean
+  place_id: string | null
+  maps_url?: string | null
+  enriched_at: number | null
+}
+
+export type PreviewStoreShape = {
+  id: string | null
   canonical_name: string
   created: boolean
   place_id: string | null
@@ -270,6 +279,110 @@ export async function searchStores(env: Env, rawQuery: string, limit = 8): Promi
     })
   }
   return out
+}
+
+/**
+ * Read-only store lookup for compose drafts: searches existing stores by name/alias
+ * without inserting into D1 so half-typed drafts never pollute the shared stores catalog.
+ */
+export async function lookupStoreReadOnly(
+  env: Env,
+  name: string,
+): Promise<{ store: PreviewStoreShape; maps_url: string; menu_url: string | null; menu: MenuShape | null }> {
+  const trimmed = name.trim()
+  const known = await findKnownStoreByAlias(env, trimmed)
+  if (known) {
+    const refreshedRow = await env.DB
+      .prepare('SELECT maps_url FROM stores WHERE id = ?')
+      .bind(known.id)
+      .first<{ maps_url: string | null }>()
+      .catch(() => null)
+    const store: PreviewStoreShape = {
+      ...known,
+      created: false,
+      maps_url: refreshedRow?.maps_url ?? null,
+    }
+    const menu = await getMenu(env, known.id)
+    return {
+      store,
+      maps_url: buildStoreMapsUrl(store),
+      menu_url: menu?.menu_url ?? null,
+      menu,
+    }
+  }
+  const preview: PreviewStoreShape = {
+    id: null,
+    canonical_name: trimmed,
+    created: false,
+    place_id: null,
+    maps_url: null,
+    enriched_at: null,
+  }
+  return {
+    store: preview,
+    maps_url: buildStoreMapsUrl(preview),
+    menu_url: null,
+    menu: null,
+  }
+}
+
+/**
+ * Read-only preview of a pasted Google Maps link for compose drafts:
+ * matches an existing store by place_id or slug if present, otherwise returns
+ * a preview object (id: null) without writing to D1.
+ */
+export async function previewStoreFromMapsUrl(
+  env: Env,
+  rawUrl: string,
+): Promise<{ store: PreviewStoreShape; maps_url: string; menu_url: string | null; menu: MenuShape | null } | null> {
+  const info = await resolveMapsUrl(rawUrl)
+  if (!info.placeId && !info.slug) return null
+
+  const normalizedLink = normalizeUserMapsUrl(rawUrl)
+  const validUserUrl = normalizedLink.ok ? normalizedLink.value : null
+
+  let known: StoreShape | null = info.placeId
+    ? await findStoreByPlaceId(env, info.placeId)
+    : null
+  if (!known && info.slug) {
+    const byAlias = await findKnownStoreByAlias(env, info.slug)
+    if (byAlias) known = { ...byAlias, created: false }
+  }
+
+  if (known) {
+    const refreshedRow = await env.DB
+      .prepare('SELECT maps_url FROM stores WHERE id = ?')
+      .bind(known.id)
+      .first<{ maps_url: string | null }>()
+      .catch(() => null)
+    const store: PreviewStoreShape = {
+      ...known,
+      maps_url: refreshedRow?.maps_url ?? validUserUrl ?? null,
+    }
+    const menu = await getMenu(env, known.id)
+    return {
+      store,
+      maps_url: buildStoreMapsUrl(store),
+      menu_url: menu?.menu_url ?? null,
+      menu,
+    }
+  }
+
+  if (!info.slug) return null
+  const preview: PreviewStoreShape = {
+    id: null,
+    canonical_name: info.slug.trim(),
+    created: false,
+    place_id: info.placeId ?? null,
+    maps_url: validUserUrl,
+    enriched_at: null,
+  }
+  return {
+    store: preview,
+    maps_url: validUserUrl ?? buildStoreMapsUrl(preview),
+    menu_url: null,
+    menu: null,
+  }
 }
 
 /** Resolve or create a store by typed name, enrich ID-Only if needed, and return link + menu. */

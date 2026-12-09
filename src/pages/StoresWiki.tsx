@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
 import { api, ApiError } from '../lib/api.ts'
@@ -20,6 +20,7 @@ import {
   IconSearch,
   IconSparkles,
   IconStore,
+  IconTrash,
   IconX,
 } from '../components/Icons.tsx'
 
@@ -232,10 +233,45 @@ export function StoresWikiDirectoryPage() {
 
 export function StoreWikiDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
   const { i18n } = useTranslation()
   const { data: session } = useSession()
   const { toast } = useToast()
   const isEn = i18n.language === 'en'
+
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+
+  useEffect(() => {
+    if (!session?.user) {
+      setIsAdmin(false)
+      return
+    }
+    let active = true
+    void api<{ isAdmin?: boolean }>('/api/me')
+      .then((r) => {
+        if (active) setIsAdmin(Boolean(r.isAdmin))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [session?.user])
+
+  async function handleAdminDelete() {
+    if (!id || deleting) return
+    setDeleting(true)
+    try {
+      await api(`/api/stores/admin/${id}`, { method: 'DELETE' })
+      tgHapticNotify('success')
+      toast(isEn ? 'Store deleted' : '已刪除共享店家', 'success')
+      void navigate('/stores')
+    } catch {
+      toast(isEn ? 'Delete failed' : '刪除失敗，請稍後再試', 'error')
+      setDeleting(false)
+    }
+  }
 
   const [detail, setDetail] = useState<WikiDetailPayload | null>(null)
   const [loading, setLoading] = useState(true)
@@ -437,14 +473,45 @@ export function StoreWikiDetailPage() {
             )}
           </div>
           {session?.user && (
-            <button
-              type="button"
-              onClick={() => openComposer('identity')}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-orange-200 bg-orange-50/70 px-3 py-1.5 text-xs font-bold text-orange-700 hover:bg-orange-100"
-            >
-              <IconPencil size={12} />
-              {isEn ? 'Propose edit' : '提案更新資料'}
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openComposer('identity')}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-orange-200 bg-orange-50/70 px-3 py-1.5 text-xs font-bold text-orange-700 hover:bg-orange-100"
+              >
+                <IconPencil size={12} />
+                {isEn ? 'Propose edit' : '提案更新資料'}
+              </button>
+              {isAdmin &&
+                (confirmDelete ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onClick={() => void handleAdminDelete()}
+                      className="cursor-pointer rounded-full bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      {isEn ? 'Confirm delete' : '確定刪除'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="cursor-pointer rounded-full border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-500 hover:bg-stone-50"
+                    >
+                      {isEn ? 'Cancel' : '取消'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+                  >
+                    <IconTrash size={12} />
+                    {isEn ? 'Delete store' : '刪除店家'}
+                  </button>
+                ))}
+            </div>
           )}
         </div>
 

@@ -50,7 +50,7 @@ type AiResult = {
     capacity?: number | null
     suggestedKind?: 'offer' | 'request' | null
   }
-  store: { id: string; canonical_name: string } | null
+  store: { id: string | null; canonical_name: string } | null
   maps_url?: string | null
   menu_url?: string | null
   menu: { items: { name: string; qty?: number; price?: number | null; note?: string | null }[]; updated_at: number } | null
@@ -296,7 +296,7 @@ export function Compose({
     setStoreDropdownOpen(false)
     try {
       const r = await api<{
-        store: { id: string; canonical_name: string }
+        store: { id: string | null; canonical_name: string }
         maps_url: string
         menu_url: string | null
         menu: AiResult['menu']
@@ -519,6 +519,8 @@ export function Compose({
     setStatus('posting')
     setError(null)
     try {
+      const effectiveStoreName =
+        aiStore?.canonical_name?.trim() || storeQuery.trim() || null
       const res = await api<{ id: string }>('/api/posts', {
         method: 'POST',
         body: {
@@ -530,12 +532,17 @@ export function Compose({
           pickupAt: pickupAt ? new Date(pickupAt).getTime() : null,
           meetAt: meetAt ? new Date(meetAt).getTime() : null,
           storeId: aiStore?.id ?? null,
+          storeName: !aiStore?.id && effectiveStoreName ? effectiveStoreName : null,
+          storeMapsUrl: mapsUrl.trim() || null,
           items: aiItems.length ? aiItems : undefined,
           menuItems: menuItems.length ? menuItems : undefined,
           menuUrl: menuUrl.trim() || null,
           menuImages: menuImages.length ? menuImagePayload(menuImages) : undefined,
           updateMenu:
-            aiStore && menuItems.length > 0 && syncMenu && !menuItemsEqual(menuItems, storeSavedMenu)
+            (aiStore || effectiveStoreName) &&
+            menuItems.length > 0 &&
+            syncMenu &&
+            !menuItemsEqual(menuItems, storeSavedMenu)
               ? true
               : undefined,
           pickupPointId: pickupPointId || null,

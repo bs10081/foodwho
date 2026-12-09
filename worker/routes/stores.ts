@@ -7,8 +7,9 @@ import {
   buildStoreMapsUrl,
   getMenu,
   lookupOrCreateStore,
+  lookupStoreReadOnly,
   normalizeUserMapsUrl,
-  resolveStoreFromMapsUrl,
+  previewStoreFromMapsUrl,
   searchStores,
   upsertMenu,
 } from '../ai/storelink.ts'
@@ -755,16 +756,40 @@ stores.patch('/:id', async (c) => {
     }
   }
 
-  // Ensure the edited store stays in the user's favorites list
-  await c.env.DB.prepare(
-    `INSERT INTO user_favorite_stores (user_id, store_id, created_at)
-     VALUES (?, ?, ?)
-     ON CONFLICT (user_id, store_id) DO NOTHING`,
-  )
-    .bind(user.id, storeId, Date.now())
-    .run()
+  // Ensure the edited store stays in the user's favorites list (skip for admin panel edits)
+  if (!admin) {
+    await c.env.DB.prepare(
+      `INSERT INTO user_favorite_stores (user_id, store_id, created_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (user_id, store_id) DO NOTHING`,
+    )
+      .bind(user.id, storeId, Date.now())
+      .run()
+  }
 
   return c.json({ ok: true })
+})
+
+/** Admin-only: permanently delete a shared store (detaches any posts, removes menus/favorites/proposals). */
+stores.delete('/admin/:id', async (c) => {
+  const user = c.get('user')
+  if (!isAdminEmail(c.env, user.email)) return c.json({ error: 'forbidden' }, 403)
+  const storeId = c.req.param('id')
+
+  const existing = await c.env.DB.prepare('SELECT id FROM stores WHERE id = ?')
+    .bind(storeId)
+    .first<{ id: string }>()
+  if (!existing) return c.json({ error: 'not_found' }, 404)
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE posts SET store_id = NULL WHERE store_id = ?').bind(storeId),
+    c.env.DB.prepare('DELETE FROM store_menu WHERE store_id = ?').bind(storeId),
+    c.env.DB.prepare('DELETE FROM user_favorite_stores WHERE store_id = ?').bind(storeId),
+    c.env.DB.prepare('DELETE FROM store_proposals WHERE store_id = ?').bind(storeId),
+    c.env.DB.prepare('DELETE FROM stores WHERE id = ?').bind(storeId),
+  ])
+
+  return c.json({ ok: true, deleted: true })
 })
 
 /** Remove a store from the user's favorites (and hard-delete if completely unreferenced). */
@@ -802,14 +827,14 @@ stores.delete('/mine/:id', async (c) => {
 stores.post('/lookup', async (c) => {
   const parsed = lookupSchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
-  const result = await lookupOrCreateStore(c.env, parsed.data.name)
+  const result = await lookupStoreReadOnly(c.env, parsed.data.name)
   return c.json(result)
 })
 
 stores.post('/resolve-link', async (c) => {
   const parsed = linkSchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'invalid_body' }, 400)
-  const linked = await resolveStoreFromMapsUrl(c.env, parsed.data.mapsUrl)
+  const linked = await previewStoreFromMapsUrl(c.env, parsed.data.mapsUrl)
   if (!linked) return c.json({ error: 'unrecognized_link' }, 422)
   return c.json(linked)
 })

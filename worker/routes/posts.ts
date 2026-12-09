@@ -21,6 +21,10 @@ import {
   type TranslateContext,
 } from '../ai/translate.ts'
 import { mapsUrlForPlace } from '../ai/mapslink.ts'
+import { resolveMapsUrl } from '../ai/mapurl.ts'
+import { resolveStore } from '../ai/extract.ts'
+import { enrichStore, needsEnrichment } from '../ai/places.ts'
+import { normalizeUserMapsUrl } from '../ai/storelink.ts'
 import { clusterAreas } from '../ai/areas.ts'
 import {
   buildOrderConditionalOutboxInsert,
@@ -199,6 +203,8 @@ const createSchema = z.object({
   cutoffAt: z.number().int().positive().nullable().optional(),
   pickupAt: z.number().int().positive().nullable().optional(),
   storeId: z.string().nullable().optional(),
+  storeName: z.string().trim().min(1).max(80).nullable().optional(),
+  storeMapsUrl: z.string().trim().max(500).nullable().optional(),
   // R3+R4 AI enhancement: sync reference menu into the store's shared menu.
   updateMenu: z.boolean().optional(),
   area: z.string().trim().min(1).max(40).nullable().optional(),
@@ -716,6 +722,37 @@ posts.post('/', async (c) => {
     }
   }
 
+  // Persist a brand-new shared store ONLY when the post is actually submitted
+  // (after all validation, rate-limit and cutoff checks pass).
+  let resolvedStoreId: string | null = parsed.data.storeId ?? null
+  const normStoreMaps = normalizeUserMapsUrl(parsed.data.storeMapsUrl)
+  const validStoreMapsUrl = normStoreMaps.ok ? normStoreMaps.value : null
+  if (!resolvedStoreId && parsed.data.storeName) {
+    const resolved = await resolveStore(c.env, parsed.data.storeName)
+    resolvedStoreId = resolved.id
+    if (needsEnrichment(resolved)) {
+      c.executionCtx.waitUntil(enrichStore(c.env, resolved))
+    }
+  }
+  if (resolvedStoreId && validStoreMapsUrl) {
+    let extractedPlaceId: string | null = null
+    try {
+      const info = await resolveMapsUrl(validStoreMapsUrl)
+      if (info.placeId) extractedPlaceId = info.placeId
+    } catch {
+      /* keep user maps_url */
+    }
+    await c.env.DB.prepare(
+      `UPDATE stores
+          SET maps_url = COALESCE(maps_url, ?1),
+              place_id = COALESCE(place_id, ?2)
+        WHERE id = ?3`,
+    )
+      .bind(validStoreMapsUrl, extractedPlaceId, resolvedStoreId)
+      .run()
+      .catch(() => {})
+  }
+
   const id = crypto.randomUUID()
   const capacity = parsed.data.kind === 'offer' ? (parsed.data.capacity ?? null) : null
   const stmts: D1PreparedStatement[] = [
@@ -729,7 +766,7 @@ posts.post('/', async (c) => {
       user.id,
       parsed.data.body,
       parsed.data.lang,
-      parsed.data.storeId ?? null,
+      resolvedStoreId,
       parsed.data.meetAt ?? null,
       parsed.data.cutoffAt ?? null,
       parsed.data.pickupAt ?? null,
@@ -785,7 +822,7 @@ posts.post('/', async (c) => {
     : parsed.data.items?.length
       ? parsed.data.items
       : null
-  if (parsed.data.updateMenu && parsed.data.storeId && menuForSync) {
+  if (parsed.data.updateMenu && resolvedStoreId && menuForSync) {
     stmts.push(
       c.env.DB.prepare(
         `INSERT INTO store_menu (store_id, items, menu_url, updated_at, updated_by)
@@ -795,9 +832,9 @@ posts.post('/', async (c) => {
            menu_url = COALESCE(excluded.menu_url, store_menu.menu_url),
            updated_at = excluded.updated_at,
            updated_by = excluded.updated_by`,
-      ).bind(parsed.data.storeId, JSON.stringify(menuForSync), menuUrlRes.value, now, user.id),
+      ).bind(resolvedStoreId, JSON.stringify(menuForSync), menuUrlRes.value, now, user.id),
     )
-  } else if (parsed.data.storeId && menuUrlRes.value) {
+  } else if (resolvedStoreId && menuUrlRes.value) {
     stmts.push(
       c.env.DB.prepare(
         `INSERT INTO store_menu (store_id, items, menu_url, updated_at, updated_by)
@@ -806,7 +843,7 @@ posts.post('/', async (c) => {
            menu_url = excluded.menu_url,
            updated_at = excluded.updated_at,
            updated_by = excluded.updated_by`,
-      ).bind(parsed.data.storeId, menuUrlRes.value, now, user.id),
+      ).bind(resolvedStoreId, menuUrlRes.value, now, user.id),
     )
   }
   await c.env.DB.batch(stmts)

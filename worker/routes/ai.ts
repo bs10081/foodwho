@@ -2,10 +2,9 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { requireUser } from '../auth/session.ts'
-import { extractDraft, resolveStore } from '../ai/extract.ts'
-import { enrichStore, needsEnrichment } from '../ai/places.ts'
+import { extractDraft, findKnownStoreByAlias } from '../ai/extract.ts'
 import { completeVision } from '../ai/complete.ts'
-import { buildStoreMapsUrl, resolveStoreFromMapsUrl, getMenu } from '../ai/storelink.ts'
+import { lookupStoreReadOnly, previewStoreFromMapsUrl } from '../ai/storelink.ts'
 import {
   isTranslateRateLimited,
   translateBatch,
@@ -45,35 +44,31 @@ ai.post('/parse', async (c) => {
 
   const draft = await extractDraft(c.env, parsed.data.text)
   let store = null
+  let mapsUrlOut: string | null = null
   let menu = null
 
-  // R3 AI enhancement: a pasted Maps link is authoritative when present —
-  // place-ID match first, slug find-or-create second (see storelink.ts).
+  // Read-only draft resolution: NEVER insert into `stores` while typing/previewing!
+  // New stores are persisted only when the user actually submits the post.
   if (parsed.data.mapsUrl) {
-    const linked = await resolveStoreFromMapsUrl(c.env, parsed.data.mapsUrl)
+    const linked = await previewStoreFromMapsUrl(c.env, parsed.data.mapsUrl)
     if (linked) {
       store = linked.store
+      mapsUrlOut = linked.maps_url
       menu = linked.menu
       if (!draft.storeName) draft.storeName = linked.store.canonical_name
     }
   }
 
   if (!store && draft.storeName) {
-    const resolved = await resolveStore(c.env, draft.storeName)
-    store = resolved
-    menu = await getMenu(c.env, resolved.id)
-    // New stores and display caches older than ENRICH_FRESH_MS get a
-    // refresh; the place_id itself is kept permanently. Enrichment is
-    // best-effort: when it fails or GOOGLE_MAPS_API_KEY is unset the
-    // author still confirms a plain store name (manual path unchanged).
-    if (needsEnrichment(resolved)) {
-      c.executionCtx.waitUntil(enrichStore(c.env, resolved))
-    }
+    const preview = await lookupStoreReadOnly(c.env, draft.storeName)
+    store = preview.store
+    mapsUrlOut = preview.maps_url
+    menu = preview.menu
   }
   return c.json({
     draft,
     store,
-    maps_url: store ? buildStoreMapsUrl(store) : null,
+    maps_url: mapsUrlOut,
     menu_url: menu?.menu_url ?? null,
     menu,
   })
@@ -141,11 +136,14 @@ ai.post('/menu-ocr', async (c) => {
         note: priceNum != null ? `NT$${priceNum}` : null,
       }
     })
-  let store: { id: string; canonical_name: string } | null = null
+  let store: { id: string | null; canonical_name: string } | null = null
   if (result.storeName && result.storeName.trim()) {
     try {
-      const resolved = await resolveStore(c.env, result.storeName.trim())
-      store = { id: resolved.id, canonical_name: resolved.canonical_name }
+      const trimmed = result.storeName.trim()
+      const known = await findKnownStoreByAlias(c.env, trimmed)
+      store = known
+        ? { id: known.id, canonical_name: known.canonical_name }
+        : { id: null, canonical_name: trimmed }
     } catch {
       /* advisory only */
     }

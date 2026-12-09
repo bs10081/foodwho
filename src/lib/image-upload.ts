@@ -10,7 +10,7 @@ export type UploadedMenuResponse = {
     height: number | null
   }
   storeName?: string | null
-  store?: { id: string; canonical_name: string } | null
+  store?: { id: string | null; canonical_name: string } | null
   items?: MenuItem[]
   ocrFailed?: boolean
 }

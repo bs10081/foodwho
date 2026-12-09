@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { AppEnv } from '../app.ts'
 import { requireUser } from '../auth/session.ts'
 import { completeVision } from '../ai/complete.ts'
-import { resolveStore } from '../ai/extract.ts'
+import { findKnownStoreByAlias } from '../ai/extract.ts'
 import { getUserSuspension } from '../moderation/guard.ts'
 
 /**
@@ -163,7 +163,7 @@ media.post('/menu', requireUser, async (c) => {
 
   // Optional same-request local-AI OCR (never fails the upload if OCR struggles).
   let storeName: string | null = null
-  let store: { id: string; canonical_name: string } | null = null
+  let store: { id: string | null; canonical_name: string } | null = null
   let items: { name: string; price: number | null; note: string | null }[] = []
   let ocrFailed = false
 
@@ -199,8 +199,10 @@ media.post('/menu', requireUser, async (c) => {
         })
       if (storeName) {
         try {
-          const resolved = await resolveStore(c.env, storeName)
-          store = { id: resolved.id, canonical_name: resolved.canonical_name }
+          const known = await findKnownStoreByAlias(c.env, storeName)
+          store = known
+            ? { id: known.id, canonical_name: known.canonical_name }
+            : { id: null, canonical_name: storeName }
         } catch {
           /* advisory only */
         }

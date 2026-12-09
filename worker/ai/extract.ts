@@ -262,7 +262,7 @@ function normalize(s: string): string {
     .trim()
 }
 
-async function findKnownStoreByAlias(
+export async function findKnownStoreByAlias(
   env: Env,
   text: string,
 ): Promise<{ id: string; canonical_name: string; place_id: string | null; enriched_at: number | null } | null> {

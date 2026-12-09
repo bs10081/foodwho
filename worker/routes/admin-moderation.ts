@@ -127,6 +127,9 @@ adminModeration.post('/reports/:id/resolve', async (c) => {
   }
 
   await c.env.DB.batch(stmts)
+  if (parsed.data.hideTarget && report.kind === 'post') {
+    await pruneOrphanStoreForHiddenPost(c.env.DB, report.target_id).catch(() => false)
+  }
   await writeAuditLog(c.env.DB, {
     adminId: admin.id,
     action: parsed.data.hideTarget
@@ -147,6 +150,37 @@ adminModeration.post('/reports/:id/resolve', async (c) => {
 
   return c.json({ ok: true })
 })
+
+/**
+ * When an admin hides/bans a post, remove its associated shared store if no
+ * other visible (non-hidden) posts reference that store — so spam/troll posts
+ * never leave junk entries in the Shared Stores Wiki.
+ */
+async function pruneOrphanStoreForHiddenPost(db: D1Database, postId: string): Promise<boolean> {
+  const row = await db
+    .prepare('SELECT store_id FROM posts WHERE id = ?')
+    .bind(postId)
+    .first<{ store_id: string | null }>()
+  if (!row?.store_id) return false
+  const storeId = row.store_id
+
+  const otherVisible = await db
+    .prepare(
+      'SELECT 1 AS ok FROM posts WHERE store_id = ?1 AND id != ?2 AND hidden_at IS NULL LIMIT 1',
+    )
+    .bind(storeId, postId)
+    .first<{ ok: number }>()
+  if (otherVisible) return false
+
+  await db.batch([
+    db.prepare('UPDATE posts SET store_id = NULL WHERE store_id = ?').bind(storeId),
+    db.prepare('DELETE FROM store_menu WHERE store_id = ?').bind(storeId),
+    db.prepare('DELETE FROM user_favorite_stores WHERE store_id = ?').bind(storeId),
+    db.prepare('DELETE FROM store_proposals WHERE store_id = ?').bind(storeId),
+    db.prepare('DELETE FROM stores WHERE id = ?').bind(storeId),
+  ])
+  return true
+}
 
 const reasonSchema = z.object({
   reason: z.string().trim().max(300).nullable().optional(),
@@ -178,6 +212,8 @@ adminModeration.post('/posts/:id/hide', async (c) => {
       )
       .bind(now, admin.id, reason ?? 'post_hidden', postId),
   ])
+
+  await pruneOrphanStoreForHiddenPost(c.env.DB, postId).catch(() => false)
 
   await writeAuditLog(c.env.DB, {
     adminId: admin.id,
