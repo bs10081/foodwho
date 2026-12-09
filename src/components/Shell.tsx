@@ -24,6 +24,7 @@ import { APP_STAGE, APP_VERSION_LABEL, useHasUnseenChangelog } from '../lib/chan
 import {
   BrandLogo,
   IconBell,
+  IconChevronRight,
   IconCompass,
   IconHand,
   IconHelpCircle,
@@ -34,6 +35,7 @@ import {
   IconReceipt,
   IconSend,
   IconShield,
+  IconSliders,
   IconSparkles,
   IconSun,
   IconUser,
@@ -164,7 +166,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 to="/changelog"
                 title={`${APP_VERSION_LABEL} · ${t('changelog.navLabel')}`}
                 aria-label={`${APP_VERSION_LABEL} ${t('changelog.navLabel')}`}
-                className="relative inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100/90 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 ring-1 ring-amber-300/70 transition hover:bg-amber-200/80 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/35 dark:hover:bg-amber-500/30"
+                className="relative inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800 ring-1 ring-amber-300/70 transition hover:bg-amber-200/80 sm:px-2 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/35 dark:hover:bg-amber-500/30"
               >
                 <span>{APP_STAGE}</span>
                 <span className="hidden font-semibold opacity-80 tabular-nums sm:inline">
@@ -179,75 +181,56 @@ export function Shell({ children }: { children: ReactNode }) {
               </Link>
             </div>
 
-            <nav className="ml-auto flex shrink-0 items-center gap-1 text-sm sm:gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  tgHapticSelection()
-                  toggleTheme()
-                }}
-                aria-label={
-                  themeResolved === 'dark' ? t('nav.switchToLight') : t('nav.switchToDark')
-                }
-                title={themeResolved === 'dark' ? t('nav.switchToLight') : t('nav.switchToDark')}
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-stone-200 bg-stone-50/80 text-stone-600 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-600 active:scale-95 dark:border-stone-700 dark:bg-stone-800/90 dark:text-amber-300 dark:hover:border-amber-400/50 dark:hover:bg-stone-700"
-              >
-                {themeResolved === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  tgHapticSelection()
-                  setGuideOpen(true)
-                }}
-                aria-label={t('onboarding.openGuide')}
-                title={t('onboarding.openGuide')}
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-stone-200 bg-stone-50/80 text-stone-600 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 active:scale-95 dark:border-stone-700 dark:bg-stone-800/90 dark:text-stone-300 dark:hover:border-orange-500/50 dark:hover:text-orange-300"
-              >
-                <IconHelpCircle size={16} />
-              </button>
-              <TranslateQuickMenu signedIn={Boolean(session?.user)} lang={i18n.language} />
-              <button
-                type="button"
-                onClick={toggleLang}
-                className="shrink-0 cursor-pointer whitespace-nowrap rounded-full border border-stone-200 bg-stone-50/80 px-2.5 py-1 text-xs font-semibold text-stone-600 transition hover:border-stone-300 hover:bg-stone-100 hover:text-stone-900"
-              >
-                {i18n.language === 'en' ? '中文' : 'EN'}
-              </button>
-
+            <nav className="ml-auto flex shrink-0 items-center gap-1 text-sm sm:gap-1.5">
               {session?.user ? (
                 <>
-                  {isAdmin && (
-                    <Link
-                      to="/admin"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 sm:h-9 sm:w-9 md:hidden"
-                      aria-label={t('nav.admin')}
-                      title={t('nav.admin')}
-                    >
-                      <IconShield size={17} />
-                    </Link>
-                  )}
                   <ChatHeaderButton />
                   <NotificationsBell lang={i18n.language} />
+                  <QuickPrefsMenu
+                    signedIn
+                    lang={i18n.language}
+                    onToggleLang={toggleLang}
+                    themeResolved={themeResolved}
+                    onToggleTheme={toggleTheme}
+                    onOpenGuide={() => setGuideOpen(true)}
+                    isAdmin={isAdmin}
+                    hasUnseenChangelog={hasUnseenChangelog}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="mx-1 hidden h-5 w-px bg-stone-200/90 sm:block dark:bg-stone-700/80"
+                  />
                   <Link
                     to="/me"
-                    className="hidden shrink-0 items-center gap-2 rounded-full border border-stone-200/90 bg-white py-1 pl-1 pr-3 text-xs font-semibold text-stone-700 transition hover:border-stone-300 hover:bg-stone-50 sm:inline-flex"
+                    className="hidden h-9 shrink-0 items-center gap-2 rounded-full border border-stone-200/90 bg-white pl-1.5 pr-3 text-xs font-semibold text-stone-700 transition hover:border-stone-300 hover:bg-stone-50 sm:inline-flex dark:border-stone-700 dark:bg-stone-800/90 dark:text-stone-200 dark:hover:bg-stone-800"
                   >
                     <span
                       className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${avatarTone(session.user.name ?? 'U')}`}
                     >
                       {avatarInitial(session.user.name ?? 'U')}
                     </span>
-                    <span className="max-w-24 truncate">{session.user.name}</span>
+                    <span className="max-w-28 truncate">{session.user.name}</span>
                   </Link>
                 </>
               ) : (
-                <Link
-                  to="/login"
-                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-full bg-gradient-to-r from-orange-600 to-orange-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs shadow-orange-600/20 transition hover:from-orange-700 hover:to-orange-600 sm:px-4"
-                >
-                  {t('nav.login')}
-                </Link>
+                <>
+                  <QuickPrefsMenu
+                    signedIn={false}
+                    lang={i18n.language}
+                    onToggleLang={toggleLang}
+                    themeResolved={themeResolved}
+                    onToggleTheme={toggleTheme}
+                    onOpenGuide={() => setGuideOpen(true)}
+                    isAdmin={false}
+                    hasUnseenChangelog={hasUnseenChangelog}
+                  />
+                  <Link
+                    to="/login"
+                    className="ml-1 shrink-0 cursor-pointer whitespace-nowrap rounded-full bg-gradient-to-r from-orange-600 to-orange-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs shadow-orange-600/20 transition hover:from-orange-700 hover:to-orange-600 sm:px-4"
+                  >
+                    {t('nav.login')}
+                  </Link>
+                </>
               )}
             </nav>
           </div>
@@ -541,15 +524,15 @@ function ChatHeaderButton() {
       onClick={() => tgHapticSelection()}
       aria-label={t('nav.chat')}
       title={t('nav.chat')}
-      className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition active:scale-95 sm:h-9 sm:w-9 ${
+      className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
         active
-          ? 'border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-500/50 dark:bg-orange-500/15 dark:text-orange-300'
-          : 'border-stone-200 bg-stone-50/80 text-stone-600 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-stone-700 dark:bg-stone-800/90 dark:text-stone-300 dark:hover:border-orange-500/50 dark:hover:text-orange-300'
+          ? 'bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300'
+          : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-50'
       }`}
     >
-      <IconMessage size={16} />
+      <IconMessage size={19} />
       {unread > 0 && (
-        <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-extrabold text-white ring-2 ring-white tabular-nums dark:ring-stone-900">
+        <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-bold text-white ring-2 ring-white tabular-nums dark:ring-stone-900">
           {unread > 9 ? '9+' : unread}
         </span>
       )}
@@ -729,12 +712,17 @@ function NotificationsBell({ lang }: { lang: string }) {
             }
           }
         }}
-        className="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
+        className={`relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95 ${
+          open
+            ? 'bg-stone-100 text-stone-900 dark:bg-stone-800 dark:text-stone-50'
+            : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-50'
+        }`}
         aria-label={t('nav.notifications')}
+        title={t('nav.notifications')}
       >
         <IconBell size={19} />
         {unread > 0 && (
-          <span className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-bold text-white ring-2 ring-white">
+          <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-orange-600 px-1 text-[10px] font-bold text-white ring-2 ring-white tabular-nums dark:ring-stone-900">
             {unread > 9 ? '9+' : unread}
           </span>
         )}
@@ -776,7 +764,25 @@ function NotificationsBell({ lang }: { lang: string }) {
   )
 }
 
-function TranslateQuickMenu({ signedIn, lang }: { signedIn: boolean; lang: string }) {
+function QuickPrefsMenu({
+  signedIn,
+  lang,
+  onToggleLang,
+  themeResolved,
+  onToggleTheme,
+  onOpenGuide,
+  isAdmin,
+  hasUnseenChangelog,
+}: {
+  signedIn: boolean
+  lang: string
+  onToggleLang: () => void
+  themeResolved: 'light' | 'dark'
+  onToggleTheme: () => void
+  onOpenGuide: () => void
+  isAdmin: boolean
+  hasUnseenChangelog: boolean
+}) {
   const { t } = useTranslation('common')
   const autoOn = useAutoTranslate()
   const [open, setOpen] = useState(false)
@@ -798,61 +804,214 @@ function TranslateQuickMenu({ signedIn, lang }: { signedIn: boolean; lang: strin
     }
   }, [open])
 
+  const isEn = lang === 'en'
+  const isDark = themeResolved === 'dark'
+
   return (
     <div ref={boxRef} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          tgHapticSelection()
+          setOpen((v) => !v)
+        }}
         aria-expanded={open}
-        aria-label={t('translate.menuTitle')}
-        title={autoOn ? t('translate.autoOnShort') : t('translate.manualShort')}
-        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
-          autoOn
-            ? 'border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100'
-            : 'border-stone-200 bg-stone-50/80 text-stone-600 hover:border-stone-300 hover:bg-stone-100 hover:text-stone-900'
+        aria-label={t('nav.quickMenu')}
+        title={t('nav.quickMenu')}
+        className={`relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition active:scale-95 ${
+          open
+            ? 'bg-stone-100 text-stone-900 dark:bg-stone-800 dark:text-stone-50'
+            : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-50'
         }`}
       >
-        <IconLanguages size={14} />
-        <span className="hidden sm:inline">
-          {autoOn ? t('translate.autoOnShort') : t('translate.menuBtn')}
-        </span>
-        {autoOn && <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />}
+        <IconSliders size={18} />
+        {(hasUnseenChangelog || autoOn) && (
+          <span
+            className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ring-2 ring-white dark:ring-stone-900 ${
+              hasUnseenChangelog ? 'bg-orange-500' : 'bg-sky-500'
+            }`}
+          />
+        )}
       </button>
 
       {open && (
-        <div className="animate-fw-pop fixed inset-x-3 top-14 z-40 overflow-hidden rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-72">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-stone-900">
-              <IconLanguages size={15} className="text-sky-600" />
-              <span>{t('translate.menuTitle')}</span>
-            </div>
-            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-              {lang === 'en' ? 'English' : '繁體中文'}
+        <div className="animate-fw-pop fixed inset-x-3 top-14 z-40 overflow-hidden rounded-2xl border border-stone-200/90 bg-white p-3.5 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-72 dark:border-stone-700/90 dark:bg-stone-900">
+          <div className="mb-2.5 flex items-center justify-between px-1">
+            <span className="text-xs font-extrabold tracking-wide text-stone-700 dark:text-stone-200">
+              {t('nav.quickMenu')}
+            </span>
+            <span className="rounded-full bg-amber-100/90 px-2 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums dark:bg-amber-500/20 dark:text-amber-300">
+              {APP_VERSION_LABEL} · {APP_STAGE}
             </span>
           </div>
 
-          <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-stone-200/80 bg-stone-50/80 px-3 py-2.5">
-            <span className="text-xs font-bold text-stone-800">{t('translate.autoToggleLabel')}</span>
+          <div className="space-y-2">
+            {/* Language segmented toggle */}
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-stone-50/70 px-3 py-2 dark:border-stone-800 dark:bg-stone-800/60">
+              <div className="flex items-center gap-2 text-xs font-semibold text-stone-700 dark:text-stone-200">
+                <IconLanguages size={15} className="text-stone-500 dark:text-stone-400" />
+                <span>{t('nav.language')}</span>
+              </div>
+              <div className="inline-flex rounded-lg bg-stone-200/80 p-0.5 text-[11px] font-bold dark:bg-stone-900">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isEn) {
+                      tgHapticSelection()
+                      onToggleLang()
+                    }
+                  }}
+                  className={`cursor-pointer rounded-md px-2 py-1 transition ${
+                    !isEn
+                      ? 'bg-white text-stone-900 shadow-2xs dark:bg-stone-700 dark:text-stone-50'
+                      : 'text-stone-500 dark:text-stone-400'
+                  }`}
+                >
+                  繁體中文
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isEn) {
+                      tgHapticSelection()
+                      onToggleLang()
+                    }
+                  }}
+                  className={`cursor-pointer rounded-md px-2 py-1 transition ${
+                    isEn
+                      ? 'bg-white text-stone-900 shadow-2xs dark:bg-stone-700 dark:text-stone-50'
+                      : 'text-stone-500 dark:text-stone-400'
+                  }`}
+                >
+                  EN
+                </button>
+              </div>
+            </div>
+
+            {/* Auto-translate switch */}
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-stone-200/80 bg-stone-50/70 px-3 py-2 dark:border-stone-800 dark:bg-stone-800/60">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-stone-700 dark:text-stone-200">
+                  <IconSparkles size={14} className="text-sky-600 dark:text-sky-400" />
+                  <span>{t('translate.autoToggleLabel')}</span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
+                  {autoOn ? t('translate.autoOnShort') : t('translate.manualShort')}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoOn}
+                onClick={() => {
+                  tgHapticSelection()
+                  void setAutoTranslate(!autoOn, signedIn)
+                }}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                  autoOn ? 'bg-sky-600' : 'bg-stone-300 dark:bg-stone-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                    autoOn ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Theme segmented toggle */}
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-stone-200/80 bg-stone-50/70 px-3 py-2 dark:border-stone-800 dark:bg-stone-800/60">
+              <div className="flex items-center gap-2 text-xs font-semibold text-stone-700 dark:text-stone-200">
+                {isDark ? (
+                  <IconMoon size={15} className="text-amber-400" />
+                ) : (
+                  <IconSun size={15} className="text-amber-500" />
+                )}
+                <span>{t('nav.appearance')}</span>
+              </div>
+              <div className="inline-flex rounded-lg bg-stone-200/80 p-0.5 text-[11px] font-bold dark:bg-stone-900">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isDark) {
+                      tgHapticSelection()
+                      onToggleTheme()
+                    }
+                  }}
+                  className={`cursor-pointer rounded-md px-2 py-1 transition ${
+                    !isDark
+                      ? 'bg-white text-stone-900 shadow-2xs dark:bg-stone-700 dark:text-stone-50'
+                      : 'text-stone-500 dark:text-stone-400'
+                  }`}
+                >
+                  {t('nav.lightMode')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isDark) {
+                      tgHapticSelection()
+                      onToggleTheme()
+                    }
+                  }}
+                  className={`cursor-pointer rounded-md px-2 py-1 transition ${
+                    isDark
+                      ? 'bg-white text-stone-900 shadow-2xs dark:bg-stone-700 dark:text-stone-50'
+                      : 'text-stone-500 dark:text-stone-400'
+                  }`}
+                >
+                  {t('nav.darkMode')}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-2.5 divide-y divide-stone-100 border-t border-stone-100 pt-1.5 dark:divide-stone-800 dark:border-stone-800">
             <button
               type="button"
-              role="switch"
-              aria-checked={autoOn}
-              onClick={() => void setAutoTranslate(!autoOn, signedIn)}
-              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                autoOn ? 'bg-sky-600' : 'bg-stone-300'
-              }`}
+              onClick={() => {
+                tgHapticSelection()
+                setOpen(false)
+                onOpenGuide()
+              }}
+              className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800/70"
             >
-              <span
-                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
-                  autoOn ? 'translate-x-4.5' : 'translate-x-0.5'
-                }`}
-              />
+              <span className="flex items-center gap-2">
+                <IconHelpCircle size={15} className="text-stone-500 dark:text-stone-400" />
+                <span>{t('onboarding.openGuide')}</span>
+              </span>
+              <IconChevronRight size={14} className="text-stone-400" />
             </button>
-          </label>
 
-          <p className="mt-2.5 text-[11px] leading-relaxed text-stone-500">
-            {t('translate.autoToggleDesc')}
-          </p>
+            <Link
+              to="/changelog"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800/70"
+            >
+              <span className="flex items-center gap-2">
+                <IconSparkles size={15} className="text-amber-500" />
+                <span>{t('changelog.navLabel')}</span>
+                {hasUnseenChangelog && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />
+                )}
+              </span>
+              <IconChevronRight size={14} className="text-stone-400" />
+            </Link>
+
+            {isAdmin && (
+              <Link
+                to="/admin"
+                onClick={() => setOpen(false)}
+                className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800/70"
+              >
+                <span className="flex items-center gap-2">
+                  <IconShield size={15} className="text-stone-500 dark:text-stone-400" />
+                  <span>{t('nav.admin')}</span>
+                </span>
+                <IconChevronRight size={14} className="text-stone-400" />
+              </Link>
+            )}
+          </div>
         </div>
       )}
     </div>

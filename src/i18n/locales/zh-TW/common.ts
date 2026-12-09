@@ -20,6 +20,11 @@ export default {
     noNotifications: '目前沒有通知。',
     switchToDark: '切換為深色模式',
     switchToLight: '切換為淺色模式',
+    quickMenu: '快速偏好',
+    appearance: '外觀主題',
+    lightMode: '淺色',
+    darkMode: '深色',
+    language: '介面語言',
   },
   notify: {
     join_notify: '有人加入了你的揪團',

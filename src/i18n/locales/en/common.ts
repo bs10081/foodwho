@@ -20,6 +20,11 @@ export default {
     noNotifications: 'No notifications yet.',
     switchToDark: 'Switch to dark mode',
     switchToLight: 'Switch to light mode',
+    quickMenu: 'Quick settings',
+    appearance: 'Appearance',
+    lightMode: 'Light',
+    darkMode: 'Dark',
+    language: 'Language',
   },
   notify: {
     join_notify: 'Someone joined your offer',
