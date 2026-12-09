@@ -4,6 +4,9 @@ import type { FeedPost } from './feed-types.ts'
 import { useAreaList, useCachedQuery } from './cache.ts'
 
 export type FeedFilters = { area?: string | null; lab?: string | null; school?: string | null }
+export type FeedStats = { weekMatched: number; totalMatched: number }
+
+type FeedPayload = { posts: FeedPost[]; stats?: FeedStats }
 
 /**
  * High-speed SWR feed hook with keepPreviousPrefix:
@@ -23,11 +26,11 @@ export function useFeed(pollMs: number, filters: FeedFilters, uiLang: string) {
   const url = `/api/posts/feed?${params}`
 
   const fetcher = useCallback(
-    () => api<{ posts: FeedPost[] }>(url).then((r) => r.posts),
+    () => api<FeedPayload>(url),
     [url],
   )
 
-  const q = useCachedQuery<FeedPost[]>(url, fetcher, {
+  const q = useCachedQuery<FeedPayload>(url, fetcher, {
     ttlMs: 12_000,
     pollMs,
     keepPreviousPrefix: `feed:${uiLang}`,
@@ -37,7 +40,8 @@ export function useFeed(pollMs: number, filters: FeedFilters, uiLang: string) {
     q.status === 'error' ? 'error' : q.status === 'ready' ? 'ready' : 'loading'
 
   return {
-    posts: q.data ?? [],
+    posts: q.data?.posts ?? [],
+    stats: q.data?.stats ?? null,
     state,
     refreshing: q.isFallback,
     updatedAt: q.updatedAt,

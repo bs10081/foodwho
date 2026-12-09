@@ -73,3 +73,12 @@
 
 - import 一定要寫 `.ts`/`.tsx` 副檔名（`allowImportingTsExtensions` + `verbatimModuleSyntax`）；`erasableSyntaxOnly` 表示不可用 enum／namespace。
 - SQL schema 變更走 `migrations/`（wrangler D1 migrations），不要直接改既有 SQL 檔。**唯一例外**：已被套用过但設計有錯的 migration，可把它改成 no-op 並以新 migration 收斂（如 `0004`→SUPERSEDED、`0005` 承接），因為已套用的資料庫在 `D1_migrations` 記的是檔名；舊線資料庫需要一次性 realign 時寫成 `scripts/*.sql` 並用 `scripts/verify-migrations.sh` 證明兩條演進線收敛到同一 schema。檔案慣例：結尾必須有 `;`（wrangler 會在最後一個陳述後串上 d1_migrations 的記錄 INSERT），註解內不可出現 `;`（測試 harness 以 `;` 切字句）。涉及 `user` 表 FK 的 DML（如 0005 重建 posts）必須在 auth-migrate 之後套用（見 README 首次部署順序）。
+
+## 版本與更新紀錄規範（必守）
+
+- **每次推出面向使用者的新功能、體驗改進或問題修正並準備部署／提交時，必須同步更新版本號與更新紀錄**，不可遺漏：
+  1. `package.json` 的 `"version"`（目前測試期一律帶 `-beta` 尾碼，例如 `0.8.0-beta`）
+  2. `worker/routes/health.ts` 的 `version`（讓 `GET /api/health` 與前端版本一致）
+  3. `src/lib/changelog.ts` 的 `APP_VERSION`，並在 `RELEASES_ZH` 與 `RELEASES_EN` 頂端同步新增該版本條目（`stage: 'Beta'`）
+  4. `CHANGELOG.md` 的目前版本標頭與最新一節更新說明
+- **撰寫原則**：面向一般使用者，**全程使用白話人話**（避免寫低階實作細節如 KV、DO、schema、SQL、元件名稱），並遵守上方 `zhtw-mcp` 繁體中文用語規範。

@@ -45,7 +45,53 @@ import {
 } from '../telegram/sync.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
-const FEED_WINDOW_MS = 2 * 24 * 3600_000 // feed shows the last 2 days
+const FEED_WINDOW_MS = 2 * 24 * 3600_000 // default 48h window for all posts
+const RECENT_MATCHED_WINDOW_MS = 7 * 24 * 3600_000 // 7d window for open & matched social-proof posts
+const FEED_STATS_KV_KEY = 'feed:stats:v1'
+const FEED_STATS_TTL_SEC = 300
+
+async function loadFeedStats(
+  env: AppEnv['Bindings'],
+  now: number,
+): Promise<{ weekMatched: number; totalMatched: number }> {
+  try {
+    const cached = await env.CACHE.get(FEED_STATS_KV_KEY)
+    if (cached) {
+      const parsed = JSON.parse(cached) as { weekMatched?: unknown; totalMatched?: unknown }
+      if (typeof parsed.weekMatched === 'number' && typeof parsed.totalMatched === 'number') {
+        return { weekMatched: parsed.weekMatched, totalMatched: parsed.totalMatched }
+      }
+    }
+  } catch {
+    /* fall through to D1 */
+  }
+  try {
+    const weekSince = now - RECENT_MATCHED_WINDOW_MS
+    const row = await env.DB.prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN created_at >= ?1 THEN 1 ELSE 0 END), 0) AS week_matched,
+         COUNT(*) AS total_matched
+       FROM orders
+       WHERE status NOT IN ('cancelled', 'expired')`,
+    )
+      .bind(weekSince)
+      .first<{ week_matched: number; total_matched: number }>()
+    const stats = {
+      weekMatched: Number(row?.week_matched ?? 0),
+      totalMatched: Number(row?.total_matched ?? 0),
+    }
+    try {
+      await env.CACHE.put(FEED_STATS_KV_KEY, JSON.stringify(stats), {
+        expirationTtl: FEED_STATS_TTL_SEC,
+      })
+    } catch {
+      /* non-fatal */
+    }
+    return stats
+  } catch {
+    return { weekMatched: 0, totalMatched: 0 }
+  }
+}
 
 // R1.5 abuse caps (constants on purpose — raise deliberately, in one
 // place, if the open marketplace legitimately needs more):
@@ -339,13 +385,20 @@ posts.get('/feed', async (c) => {
   const uiLang = ['zh-TW', 'en'].includes(c.req.query('lang') ?? '')
     ? (c.req.query('lang') as string)
     : (user?.lang ?? 'zh-TW')
-  const since = Date.now() - FEED_WINDOW_MS
+  const now = Date.now()
+  const since = now - FEED_WINDOW_MS
+  const matchedSince = now - RECENT_MATCHED_WINDOW_MS
 
   // Scope filter: ?lab= (optional community tag), ?school= (R3: school id
   // or 'open' for community-less posts), and/or ?area= (coarse region).
   // No parameters = the open marketplace feed (all recent posts).
-  const where = ['p.created_at > ?1', 'p.hidden_at IS NULL']
-  const binds: (string | number)[] = [since]
+  // Active open posts + 7-day matched posts (claimed/closed) stay visible
+  // for social proof even after quiet weekends; active posts sort first.
+  const where = [
+    `(p.created_at > ?1 OR (p.status IN ('open', 'claimed', 'closed') AND p.created_at > ?2))`,
+    'p.hidden_at IS NULL',
+  ]
+  const binds: (string | number)[] = [since, matchedSince, now]
   if (labParam != null) {
     binds.push(labParam)
     where.push(`p.lab_id = ?${binds.length}`)
@@ -372,32 +425,37 @@ posts.get('/feed', async (c) => {
   where.push(
     `(NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.user_id = p.author_id AND b.blocked_user_id = ?${userIdIdx}) OR (b.user_id = ?${userIdIdx} AND b.blocked_user_id = p.author_id)))`,
   )
-  const res = await c.env.DB.prepare(
-    `SELECT p.*, u.name AS author_name,
-       s.canonical_name AS store_name,
-       s.place_id AS store_place_id,
-       pp.name AS pickup_point_name,
-       pp.visibility AS pickup_visibility,
-       pp.owner_id AS pickup_owner_id,
-       sch.name AS school_name,
-       tr.body_translated AS body_translated,
-       (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.status NOT IN ('cancelled','expired')) AS join_count,
-       (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
-       (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.buyer_id = ?${userIdIdx} AND o.status NOT IN ('cancelled','expired')) AS mine,
-       (SELECT c.responder_id FROM claims c WHERE c.post_id = p.id) AS claim_responder_id,
-       (SELECT u2.name FROM claims c JOIN user u2 ON u2.id = c.responder_id WHERE c.post_id = p.id) AS claim_name
-     FROM posts p JOIN user u ON u.id = p.author_id
-     LEFT JOIN stores s ON s.id = p.store_id
-     LEFT JOIN pickup_points pp ON pp.id = p.pickup_point_id
-     LEFT JOIN schools sch ON sch.id = p.school_id
-     LEFT JOIN post_translations tr ON tr.post_id = p.id AND tr.lang = ?${langIdx}
-     WHERE ${where.join(' AND ')}
-     ORDER BY p.created_at DESC LIMIT 50`,
-  )
-    .bind(...binds)
-    .all<Record<string, unknown>>()
+  const [res, stats] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT p.*, u.name AS author_name,
+         s.canonical_name AS store_name,
+         s.place_id AS store_place_id,
+         pp.name AS pickup_point_name,
+         pp.visibility AS pickup_visibility,
+         pp.owner_id AS pickup_owner_id,
+         sch.name AS school_name,
+         tr.body_translated AS body_translated,
+         (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.status NOT IN ('cancelled','expired')) AS join_count,
+         (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
+         (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.buyer_id = ?${userIdIdx} AND o.status NOT IN ('cancelled','expired')) AS mine,
+         (SELECT c.responder_id FROM claims c WHERE c.post_id = p.id) AS claim_responder_id,
+         (SELECT u2.name FROM claims c JOIN user u2 ON u2.id = c.responder_id WHERE c.post_id = p.id) AS claim_name
+       FROM posts p JOIN user u ON u.id = p.author_id
+       LEFT JOIN stores s ON s.id = p.store_id
+       LEFT JOIN pickup_points pp ON pp.id = p.pickup_point_id
+       LEFT JOIN schools sch ON sch.id = p.school_id
+       LEFT JOIN post_translations tr ON tr.post_id = p.id AND tr.lang = ?${langIdx}
+       WHERE ${where.join(' AND ')}
+       ORDER BY
+         CASE WHEN p.status = 'open' AND (p.cutoff_at IS NULL OR p.cutoff_at > ?3) THEN 0 ELSE 1 END,
+         p.created_at DESC
+       LIMIT 50`,
+    )
+      .bind(...binds)
+      .all<Record<string, unknown>>(),
+    loadFeedStats(c.env, now),
+  ])
 
-  const now = Date.now()
   const rawRows = res.results ?? []
   const authorIds = [...new Set(rawRows.map((p) => String(p.author_id)).filter(Boolean))]
   const postIds = rawRows.map((p) => String(p.id))
@@ -517,7 +575,7 @@ posts.get('/feed', async (c) => {
     delete item.pickup_owner_id
     return item
   })
-  return c.json({ posts: items })
+  return c.json({ posts: items, stats })
 })
 
 posts.post('/', async (c) => {

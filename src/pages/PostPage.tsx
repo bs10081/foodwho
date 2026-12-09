@@ -5,7 +5,8 @@ import { useTranslation } from 'react-i18next'
 import { api, ApiError } from '../lib/api.ts'
 import { useSession } from '../lib/auth-client.ts'
 import { invalidateCache, useCachedQuery, useMe } from '../lib/cache.ts'
-import type { FeedPost, OrderSheet, PostDetail } from '../lib/feed-types.ts'
+import { storeMapsHref, type FeedPost, type OrderSheet, type PostDetail } from '../lib/feed-types.ts'
+import { isTelegramMiniApp, tgOpenExternalLink } from '../lib/telegram.ts'
 import { buildShareInviteText, copyToClipboard, postShareUrl } from '../lib/share.ts'
 import {
   avatarInitial,
@@ -935,18 +936,28 @@ export function PostPage() {
                   originalClassName="ml-2 text-sm font-medium text-stone-400"
                 />
               </h1>
-              {post.store_maps_uri && (
-                <a
-                  href={post.store_maps_uri}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-700 transition hover:border-stone-300 hover:bg-stone-100"
-                >
-                  <IconMapPin size={13} className="text-orange-600" />
-                  Google Maps
-                  <IconExternalLink size={12} className="text-stone-400" />
-                </a>
-              )}
+              {(() => {
+                const mapsHref = storeMapsHref(post.store_maps_uri, post.store_name)
+                if (!mapsHref) return null
+                return (
+                  <a
+                    href={mapsHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (isTelegramMiniApp()) {
+                        e.preventDefault()
+                        tgOpenExternalLink(mapsHref)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200 dark:hover:border-orange-500/50 dark:hover:text-orange-300"
+                  >
+                    <IconMapPin size={13} className="text-orange-600" />
+                    Google Maps
+                    <IconExternalLink size={12} className="text-stone-400" />
+                  </a>
+                )
+              })()}
               {post.menu_url && (
                 <a
                   href={post.menu_url}
@@ -1038,7 +1049,7 @@ export function PostPage() {
               )}
               {post.meet_at && (
                 <div className="mt-1 whitespace-nowrap text-[11px] text-stone-500 tabular-nums">
-                  {t('meetLabel')} {formatClock(post.meet_at, uiLang)}
+                  {t('meetLabel', { time: formatClock(post.meet_at, uiLang) })}
                 </div>
               )}
             </div>

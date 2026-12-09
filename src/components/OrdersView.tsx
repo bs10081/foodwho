@@ -24,6 +24,7 @@ import { useToast } from '../lib/toast-context.ts'
 import {
   IconCheck,
   IconCheckCircle,
+  IconChevronDown,
   IconChevronRight,
   IconClock,
   IconMapPin,
@@ -1252,17 +1253,38 @@ export function OrdersView({ empty }: { empty: string }) {
 
   const data = q.data ?? null
 
-  // Deep-link `/orders?order=<id>` or `/orders?chat=<id>`: automatically switch
-  // to the tab owning that order even when already on /orders!
+  // Deep-link `/orders?order=<id>` or `/orders?chat=<id>` takes top priority;
+  // otherwise automatically land on the tab with active in-progress orders
+  // (preferring the tab with the most recently updated active order when both have active ones).
   const manualRole = manualRoleState?.scope === focusScope ? manualRoleState.role : null
-  const derivedRole: 'buyer' | 'runner' =
-    manualRole ??
-    (focusOrderId &&
-    data &&
-    data.runner.some((r) => r.order.id === focusOrderId) &&
-    !data.buyer.some((r) => r.order.id === focusOrderId)
-      ? 'runner'
-      : 'buyer')
+  const [pastExpandedByRole, setPastExpandedByRole] = useState<
+    Partial<Record<'buyer' | 'runner', boolean>>
+  >({})
+  const [expandedPastOrderIds, setExpandedPastOrderIds] = useState<Record<string, boolean>>({})
+
+  const derivedRole: 'buyer' | 'runner' = useMemo(() => {
+    if (manualRole) return manualRole
+    if (!data) return 'buyer'
+    if (focusOrderId) {
+      const inRunner = data.runner.some((r) => r.order.id === focusOrderId)
+      const inBuyer = data.buyer.some((r) => r.order.id === focusOrderId)
+      if (inRunner && !inBuyer) return 'runner'
+      if (inBuyer && !inRunner) return 'buyer'
+    }
+    const isRowActive = (r: OrderRow) =>
+      ACTIVE_SET.has(r.order.status) || r.order.status === 'requested'
+    const buyerActive = data.buyer.filter(isRowActive)
+    const runnerActive = data.runner.filter(isRowActive)
+    if (runnerActive.length > 0 && buyerActive.length === 0) return 'runner'
+    if (buyerActive.length > 0 && runnerActive.length === 0) return 'buyer'
+    if (buyerActive.length > 0 && runnerActive.length > 0) {
+      const latestTs = (list: OrderRow[]) =>
+        Math.max(...list.map((r) => r.order.updated_at || r.order.created_at || 0))
+      return latestTs(runnerActive) > latestTs(buyerActive) ? 'runner' : 'buyer'
+    }
+    if (data.runner.length > 0 && data.buyer.length === 0) return 'runner'
+    return 'buyer'
+  }, [manualRole, data, focusOrderId])
   const role = derivedRole
 
   // Batch-translate all visible order item names, notes, stores & pickup points when Auto-Translate is ON.
@@ -1338,7 +1360,24 @@ export function OrdersView({ empty }: { empty: string }) {
   }
 
   const rows = data?.[role] ?? []
+  const isRowActive = (r: OrderRow) =>
+    ACTIVE_SET.has(r.order.status) || r.order.status === 'requested'
+  const activeRows = rows.filter(isRowActive)
+  const pastRows = rows.filter((r) => !isRowActive(r))
+  const focusInPast = Boolean(focusOrderId && pastRows.some((r) => r.order.id === focusOrderId))
+  const pastOpen =
+    pastExpandedByRole[role] ?? (activeRows.length === 0 || focusInPast)
+  const unratedPastCount = pastRows.filter(
+    (r) => r.order.status === 'settled' && !r.my_review,
+  ).length
+
   const counts = data ? { buyer: data.buyer.length, runner: data.runner.length } : null
+  const activeCounts = data
+    ? {
+        buyer: data.buyer.filter(isRowActive).length,
+        runner: data.runner.filter(isRowActive).length,
+      }
+    : null
   const unreadCounts = data
     ? {
         buyer: data.buyer.reduce((sum, r) => sum + (r.unread_messages ?? 0), 0),
@@ -1418,10 +1457,16 @@ export function OrdersView({ empty }: { empty: string }) {
             {counts && (
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
-                  role === r ? 'bg-orange-100 text-orange-700' : 'bg-stone-200/70 text-stone-500'
+                  activeCounts && activeCounts[r] > 0
+                    ? role === r
+                      ? 'bg-orange-100 text-orange-700'
+                      : 'bg-orange-100/80 text-orange-700'
+                    : role === r
+                      ? 'bg-stone-200/80 text-stone-700'
+                      : 'bg-stone-200/70 text-stone-500'
                 }`}
               >
-                {counts[r]}
+                {activeCounts && activeCounts[r] > 0 ? activeCounts[r] : counts[r]}
               </span>
             )}
             {unreadCounts && unreadCounts[r] > 0 && (
@@ -1497,21 +1542,181 @@ export function OrdersView({ empty }: { empty: string }) {
       )}
 
       {data && rows.length > 0 && (
-        <div className="space-y-3">
-          {rows.map((row) => (
-            <OrderCard
-              key={`${row.role}:${row.order.id}`}
-              row={row}
-              lang={i18n.language}
-              isFocused={focusOrderId === row.order.id}
-              focusNonce={focusScope}
-              defaultChatOpen={focusChatOrderId === row.order.id}
-              onAct={act}
-              onProgress={postProgress}
-              onEditOrder={editOrder}
-              onRefresh={q.refresh}
-            />
-          ))}
+        <div className="space-y-4">
+          {activeRows.length > 0 ? (
+            <div className="space-y-3">
+              {activeRows.map((row) => (
+                <OrderCard
+                  key={`${row.role}:${row.order.id}`}
+                  row={row}
+                  lang={i18n.language}
+                  isFocused={focusOrderId === row.order.id}
+                  focusNonce={focusScope}
+                  defaultChatOpen={focusChatOrderId === row.order.id}
+                  onAct={act}
+                  onProgress={postProgress}
+                  onEditOrder={editOrder}
+                  onRefresh={q.refresh}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200/80 bg-stone-50/70 px-4 py-3 text-xs text-stone-600 dark:border-stone-800 dark:bg-stone-800/50 dark:text-stone-300">
+              <span>{t('orders.noActiveInTab')}</span>
+              <Link
+                to="/"
+                className="shrink-0 rounded-full bg-orange-600 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-orange-700"
+              >
+                {t('emptyCta.explore')}
+              </Link>
+            </div>
+          )}
+
+          {pastRows.length > 0 && (
+            <section className="overflow-hidden rounded-2xl border border-stone-200/85 bg-white/90 shadow-2xs dark:border-stone-800 dark:bg-stone-900/80">
+              <button
+                type="button"
+                onClick={() => {
+                  tgHapticSelection()
+                  setPastExpandedByRole((prev) => ({ ...prev, [role]: !pastOpen }))
+                }}
+                aria-expanded={pastOpen}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 bg-stone-50/75 px-4 py-2.5 text-left transition hover:bg-stone-100/80 dark:bg-stone-800/40 dark:hover:bg-stone-800/70"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold text-stone-700 dark:text-stone-200">
+                    {t('orders.pastSectionTitle')}
+                  </span>
+                  <span className="rounded-full bg-stone-200/80 px-1.5 py-0.5 text-[10px] font-bold text-stone-600 tabular-nums dark:bg-stone-700 dark:text-stone-300">
+                    {pastRows.length}
+                  </span>
+                  {unratedPastCount > 0 && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                      <IconStar size={10} className="fill-amber-400 text-amber-500" />
+                      {t('orders.unratedCount', { count: unratedPastCount })}
+                    </span>
+                  )}
+                </div>
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                  <span>{pastOpen ? t('orders.collapsePast') : t('orders.expandPast')}</span>
+                  <IconChevronDown
+                    size={14}
+                    className={`transition-transform duration-200 ${pastOpen ? 'rotate-180' : ''}`}
+                  />
+                </span>
+              </button>
+
+              {pastOpen && (
+                <div className="divide-y divide-stone-100 border-t border-stone-100 dark:divide-stone-800 dark:border-stone-800">
+                  {pastRows.map((row) => {
+                    const key = `${row.role}:${row.order.id}`
+                    const isCardOpen =
+                      Boolean(expandedPastOrderIds[key]) || focusOrderId === row.order.id
+                    if (isCardOpen) {
+                      return (
+                        <div key={key} className="p-3">
+                          <div className="mb-2 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                tgHapticSelection()
+                                setExpandedPastOrderIds((prev) => ({ ...prev, [key]: false }))
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300"
+                            >
+                              {t('orders.collapseCard')}
+                            </button>
+                          </div>
+                          <OrderCard
+                            row={row}
+                            lang={i18n.language}
+                            isFocused={focusOrderId === row.order.id}
+                            focusNonce={focusScope}
+                            defaultChatOpen={focusChatOrderId === row.order.id}
+                            onAct={act}
+                            onProgress={postProgress}
+                            onEditOrder={editOrder}
+                            onRefresh={q.refresh}
+                          />
+                        </div>
+                      )
+                    }
+                    const o = row.order
+                    const counterparty =
+                      row.role === 'buyer' ? row.post.runner_name : row.post.buyer_name
+                    const title =
+                      row.post.store_name ||
+                      o.item_text ||
+                      (row.post.body ? row.post.body.slice(0, 24) : t('orders.privateRequestTitle'))
+                    const priceVal = o.meal_price_actual ?? o.meal_price_est
+                    const totalVal =
+                      priceVal != null ? priceVal + (o.fee_amount ?? 0) : null
+                    const needsReview = o.status === 'settled' && !row.my_review
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          tgHapticSelection()
+                          setExpandedPastOrderIds((prev) => ({ ...prev, [key]: true }))
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left transition hover:bg-stone-50/90 dark:hover:bg-stone-800/50"
+                      >
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${avatarTone(counterparty || 'U')}`}
+                        >
+                          {avatarInitial(counterparty || 'U')}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 truncate text-xs">
+                            <span className="truncate font-bold text-stone-800 dark:text-stone-100">
+                              {title}
+                            </span>
+                            {o.item_text && row.post.store_name && (
+                              <span className="hidden truncate text-stone-500 sm:inline dark:text-stone-400">
+                                · {o.item_text}
+                              </span>
+                            )}
+                            {totalVal != null && (
+                              <span className="shrink-0 font-semibold text-stone-600 tabular-nums dark:text-stone-300">
+                                NT${totalVal}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-stone-400">
+                            <span className="truncate">{counterparty}</span>
+                            <span>·</span>
+                            <span
+                              className={`shrink-0 font-semibold ${
+                                o.status === 'settled'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-stone-500 dark:text-stone-400'
+                              }`}
+                            >
+                              {t(`orders.status.${o.status}`)}
+                            </span>
+                            <span>·</span>
+                            <span className="shrink-0">
+                              {formatRelative(o.updated_at || o.created_at, Date.now(), i18n.language)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {needsReview && (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                              <IconStar size={10} className="fill-amber-400 text-amber-500" />
+                              {t('orders.needsReviewBadge')}
+                            </span>
+                          )}
+                          <IconChevronRight size={14} className="text-stone-400" />
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       )}
     </div>

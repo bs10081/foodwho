@@ -123,6 +123,8 @@ export function Compose({
   pickupPoints = [],
   suggestedAreas = [],
   primarySchool = null,
+  initialKind = null,
+  initialStore = null,
   onPosted,
 }: {
   labs: Lab[]
@@ -132,10 +134,12 @@ export function Compose({
   suggestedAreas?: string[]
   /** R3: the author's primary school membership (null = visitor). */
   primarySchool?: { id: string; name: string } | null
+  initialKind?: PostKind | null
+  initialStore?: string | null
   onPosted: (postId: string) => void
 }) {
   const { t, i18n } = useTranslation('feed')
-  const [kind, setKind] = useState<PostKind>('offer')
+  const [kind, setKind] = useState<PostKind>(initialKind ?? 'offer')
   const [body, setBody] = useState('')
   const [cutoffAt, setCutoffAt] = useState(() => toLocalInputValue(defaultCutoff()))
   const [pickupAt, setPickupAt] = useState('')
@@ -155,10 +159,11 @@ export function Compose({
   // from Author's Own Order Items (`aiItems`)
   const [aiStore, setAiStore] = useState<AiResult['store']>(null)
   const [storeMapsPreview, setStoreMapsPreview] = useState<string | null>(null)
-  const [storeQuery, setStoreQuery] = useState('')
+  const [storeQuery, setStoreQuery] = useState(initialStore ?? '')
   const [storeResults, setStoreResults] = useState<StoreSearchItem[]>([])
   const [storeDropdownOpen, setStoreDropdownOpen] = useState(false)
   const [storeLookupBusy, setStoreLookupBusy] = useState(false)
+  const prefilledStoreRef = useRef(false)
   const [aiItems, setAiItems] = useState<AiItem[]>([])
   const [newOwnName, setNewOwnName] = useState('')
   const [newOwnQty, setNewOwnQty] = useState(1)
@@ -197,6 +202,28 @@ export function Compose({
   const aiTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const storeSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const storeBoxRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!initialStore || prefilledStoreRef.current) return
+    prefilledStoreRef.current = true
+    const q = initialStore.trim()
+    if (!q) return
+    void (async () => {
+      try {
+        const r = await api<{ stores: StoreSearchItem[] }>(
+          `/api/stores/search?q=${encodeURIComponent(q)}`,
+        )
+        const list = r.stores ?? []
+        const exact =
+          list.find((s) => s.canonical_name.trim().toLowerCase() === q.toLowerCase()) ?? list[0]
+        if (exact) {
+          selectStoreItem(exact)
+        }
+      } catch {
+        /* ignore */
+      }
+    })()
+  }, [initialStore])
 
   useEffect(() => {
     if (!storeDropdownOpen) return
@@ -750,7 +777,7 @@ export function Compose({
                 {aiDraftMeta?.runAt && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 font-semibold text-amber-800 tabular-nums">
                     <IconClock size={12} />
-                    {t('meetLabel')} {formatClock(aiDraftMeta.runAt, i18n.language)}
+                    {t('meetLabel', { time: formatClock(aiDraftMeta.runAt, i18n.language) })}
                   </span>
                 )}
                 {aiDraftMeta?.area && (

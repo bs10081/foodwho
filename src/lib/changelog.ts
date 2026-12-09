@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.7.0-beta'
+export const APP_VERSION = '0.8.0-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,60 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.8.0-beta',
+    stage: 'Beta',
+    date: '2026-12-09',
+    title: '首頁近期成交動態牆、極簡頂部導覽列、智慧訂單分頁與 Google 地圖按鈕修正',
+    summary: '讓首頁更聚焦在「現在就能點」的團購、離峰也有熱度，訂單與導覽操作全面更清爽順手。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '首頁「進行中主舞台 ＋ 近期成交動態牆」',
+            detail:
+              '開放中的開團與求代買維持上方完整卡片；已認領與已結單濃縮為底部精簡的「近期成交動態」清單（預設露出 3 筆，超過可展開），離峰沒有進行中團購時則顯示暖場邀請並自動展開最近 5 筆成交紀錄。',
+          },
+          {
+            title: '成交動態一鍵「點這家」快速開團',
+            detail:
+              '看到同學剛買完某家好店，直接點右側「點這家」就能帶入店名跳轉發布頁，並自動載入該店家的 Google 地圖連結與共享菜單。',
+          },
+          {
+            title: '動態熱度標籤（在線人數／本週媒合數）',
+            detail:
+              '人多時顯示即時在線人數；離峰人數較少時自動改顯示「本週已媒合 N 單」，點一下就能滑動到近期成交動態。',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: '統一手機與電腦版極簡頂部導覽列',
+            detail:
+              '將語言、自動翻譯、深淺色主題、快速導覽與更新紀錄收進右上角「快速偏好」選單，頂部只保留聊天室、通知與快速偏好三顆圖示，手機與 Telegram Mini App 不再擁擠裁切。',
+          },
+          {
+            title: '「我的訂單」智慧切換分頁與歷史訂單摺疊',
+            detail:
+              '開啟訂單頁會自動跳到目前有進行中訂單的分頁（不再一律停在「我買的」）；「我買的」與「我幫買」皆將已結清／已取消的歷史訂單摺疊成精簡清單，有進行中訂單時畫面更專注，點任一歷史訂單即可展開完整明細或評價。',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: '修正開團後找不到 Google Maps 按鈕',
+            detail:
+              '貼文卡片與貼文詳情頁現在只要有店家名稱，一律清楚顯示「Google Maps」開啟按鈕，無論是瀏覽器或 Telegram Mini App 都能直接開啟導航。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.7.0-beta',
     stage: 'Beta',
@@ -308,6 +362,60 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.8.0-beta',
+    stage: 'Beta',
+    date: '2026-12-09',
+    title: 'Recent Matches Ledger, Minimalist Header, Smart Orders Tab & Google Maps Button Fix',
+    summary: 'Cleaner top chrome on mobile & desktop, active-first feed with social proof, smarter Orders navigation, and reliable Google Maps links.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Active-first feed + compact Recent Matches ledger',
+            detail:
+              'Open runs and requests stay as full cards on top, while claimed and closed posts fold into a sleek Recent Matches list below (3 rows by default, auto-expanding to 5 during quiet hours with a warm invite card).',
+          },
+          {
+            title: 'One-tap "Order here" shortcut from recent matches',
+            detail:
+              'Spot a store someone just ordered from? Tap "Order here" on any recent match to jump straight to Publish with the store, Maps link, and shared menu preloaded.',
+          },
+          {
+            title: 'Dynamic activity pill (live online count / weekly matches)',
+            detail:
+              'Displays live online count during busy hours and smoothly switches to weekly matched orders during quiet periods, linking straight to the Recent Matches section.',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'Unified minimalist top header on mobile and desktop',
+            detail:
+              'Language, auto-translate, light/dark theme, quick guide, and changelog now live inside a clean Quick Settings popover, leaving only Chat, Notifications, and Quick Settings icons in the top bar.',
+          },
+          {
+            title: 'Smart active-tab landing & collapsible past orders',
+            detail:
+              'Opening Orders now lands directly on the tab with active in-progress orders instead of always defaulting to Buying. Completed and cancelled orders collapse into compact rows in both Buying and Helping tabs, expandable on tap.',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: 'Fixed missing Google Maps button on published posts',
+            detail:
+              'Feed cards and post detail pages now always display a clear Google Maps button whenever a store is set, opening cleanly in both browsers and Telegram Mini App.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.7.0-beta',
     stage: 'Beta',

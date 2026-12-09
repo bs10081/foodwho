@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router'
 import { api, ApiError } from '../lib/api.ts'
 import { invalidateCache, prefetchPost, primePostFromFeed, useMe } from '../lib/cache.ts'
 import { isTelegramMiniApp, tgOpenExternalLink } from '../lib/telegram.ts'
-import type { FeedPost, OrderSheet, PostDetail } from '../lib/feed-types.ts'
+import { storeMapsHref, type FeedPost, type OrderSheet, type PostDetail } from '../lib/feed-types.ts'
 import { copyToClipboard } from '../lib/share.ts'
 import {
   avatarInitial,
@@ -416,36 +416,13 @@ export const PostCard = memo(function PostCard({
             </div>
           </header>
 
-          {/* Store pill + Body (clickable to /p/:id without nested <a>) */}
+          {/* Store pill + Google Maps button + Body */}
           <div className="mt-3">
-            {post.store_name && (
-              <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                {post.store_maps_uri ? (
-                  <a
-                    href={post.store_maps_uri}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(e) => {
-                      if (isTelegramMiniApp() && post.store_maps_uri) {
-                        e.preventDefault()
-                        tgOpenExternalLink(post.store_maps_uri)
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3 py-1 text-xs font-bold text-white transition hover:bg-stone-700 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-white"
-                  >
-                    <IconStore size={12} />
-                    <InlineTranslate
-                      text={post.store_name}
-                      targetLang={lang}
-                      active={cardFieldsTranslated}
-                      showOriginalSubtle
-                      linkify={false}
-                      originalClassName="ml-1 text-[10px] font-normal text-stone-300"
-                    />
-                    <IconExternalLink size={11} className="opacity-70" />
-                  </a>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-3 py-1 text-xs font-bold text-stone-800">
+            {post.store_name && (() => {
+              const mapsHref = storeMapsHref(post.store_maps_uri, post.store_name)
+              return (
+                <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-3 py-1 text-xs font-bold text-stone-800 dark:bg-stone-800 dark:text-stone-100">
                     <IconStore size={12} className="text-orange-600" />
                     <InlineTranslate
                       text={post.store_name}
@@ -455,15 +432,33 @@ export const PostCard = memo(function PostCard({
                       linkify={false}
                     />
                   </span>
-                )}
-                {post.fee_offered != null && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200/70 tabular-nums">
-                    <IconDollar size={12} />
-                    {t('feeBadge', { fee: post.fee_offered })}
-                  </span>
-                )}
-              </div>
-            )}
+                  {mapsHref && (
+                    <a
+                      href={mapsHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => {
+                        if (isTelegramMiniApp()) {
+                          e.preventDefault()
+                          tgOpenExternalLink(mapsHref)
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-stone-200/90 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-stone-700 dark:bg-stone-800/80 dark:text-stone-200 dark:hover:border-orange-500/50 dark:hover:text-orange-300"
+                    >
+                      <IconMapPin size={11} className="text-orange-600" />
+                      Google Maps
+                      <IconExternalLink size={10} className="opacity-65" />
+                    </a>
+                  )}
+                  {post.fee_offered != null && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200/70 tabular-nums">
+                      <IconDollar size={12} />
+                      {t('feeBadge', { fee: post.fee_offered })}
+                    </span>
+                  )}
+                </div>
+              )
+            })()}
 
             <TranslateText
               text={post.body}
@@ -530,7 +525,7 @@ export const PostCard = memo(function PostCard({
             )}
             {post.meet_at != null && (
               <span className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums">
-                {t('meetLabel')} {formatClock(post.meet_at, lang)}
+                {t('meetLabel', { time: formatClock(post.meet_at, lang) })}
               </span>
             )}
             {(post.pickup_point_name || post.area) && (

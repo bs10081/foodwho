@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { FeedList, FilterBar } from '../components/FeedView.tsx'
 import { Compose } from '../components/Compose.tsx'
@@ -147,7 +147,7 @@ export function HomePage() {
         )}
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {onlineCount != null && onlineCount > 0 && (
+          {onlineCount != null && onlineCount >= 5 ? (
             <span
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200/90 bg-emerald-50/85 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 tabular-nums dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
               title={t('onlineNow', { count: onlineCount })}
@@ -155,7 +155,34 @@ export function HomePage() {
               <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.22)]" />
               {t('onlineNow', { count: onlineCount })}
             </span>
-          )}
+          ) : feed.stats && (feed.stats.weekMatched > 0 || feed.stats.totalMatched > 0) ? (
+            <button
+              type="button"
+              onClick={() => {
+                tgHapticSelection()
+                document.getElementById('recent-matched')?.scrollIntoView({ behavior: 'smooth' })
+              }}
+              title={
+                onlineCount != null && onlineCount > 0
+                  ? t('onlineNow', { count: onlineCount })
+                  : t('ledger.title')
+              }
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-orange-200/90 bg-orange-50/85 px-2.5 py-1.5 text-[11px] font-bold text-orange-800 tabular-nums transition hover:bg-orange-100/90 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300 dark:hover:bg-orange-500/25"
+            >
+              <IconFlame size={12} className="text-orange-500" />
+              {feed.stats.weekMatched > 0
+                ? t('activityPill.weekMatched', { count: feed.stats.weekMatched })
+                : t('activityPill.totalMatched', { count: feed.stats.totalMatched })}
+            </button>
+          ) : onlineCount != null && onlineCount > 0 ? (
+            <span
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200/90 bg-emerald-50/85 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 tabular-nums dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+              title={t('onlineNow', { count: onlineCount })}
+            >
+              <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.22)]" />
+              {t('onlineNow', { count: onlineCount })}
+            </span>
+          ) : null}
           <button
             type="button"
             onClick={() => void manualRefresh()}
@@ -187,6 +214,8 @@ export function HomePage() {
         onChanged={() => void feed.refresh()}
         empty={t('empty.open')}
         emptyCta={{ to: '/publish', label: t('emptyCta.publish') }}
+        splitMatched
+        stats={feed.stats}
       />
     </div>
   )
@@ -258,6 +287,7 @@ export function PublishPage() {
   const { t } = useTranslation('feed')
   const { data: session } = useSession()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const labs = useColleges()
   const areas = useAreaList()
   const me = useMe()
@@ -266,6 +296,10 @@ export function PublishPage() {
   const defaultArea = me.data?.prefs?.defaultArea ?? null
   const firstSchool = me.data?.schools?.[0]
   const primarySchool = firstSchool ? { id: firstSchool.id, name: firstSchool.name } : null
+  const rawKind = searchParams.get('kind')
+  const initialKind: PostKind | null =
+    rawKind === 'offer' || rawKind === 'request' ? rawKind : null
+  const initialStore = searchParams.get('store')?.trim() || null
 
   if (!session?.user) return null
 
@@ -284,6 +318,8 @@ export function PublishPage() {
         pickupPoints={points}
         suggestedAreas={areas.map((a) => a.area)}
         primarySchool={primarySchool}
+        initialKind={initialKind}
+        initialStore={initialStore}
         onPosted={(postId) => {
           invalidateCache('/api/posts/feed')
           invalidateCache('/api/posts/areas')

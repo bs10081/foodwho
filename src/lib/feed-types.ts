@@ -145,3 +145,19 @@ export type OrderSheet = {
   total: number | null
   partial: boolean
 }
+
+/**
+ * Resolve a clickable Google Maps URL for a store:
+ * prefers the backend place_id-derived URL when present, and otherwise
+ * falls back to the official Google Maps Search URL using our own store name.
+ */
+export function storeMapsHref(
+  storeMapsUri: string | null | undefined,
+  storeName: string | null | undefined,
+): string | null {
+  if (storeMapsUri) return storeMapsUri
+  const name = storeName?.trim()
+  if (!name) return null
+  const params = new URLSearchParams({ api: '1', query: name })
+  return `https://www.google.com/maps/search/?${params.toString()}`
+}
