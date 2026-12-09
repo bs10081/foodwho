@@ -79,6 +79,7 @@ const editOrderSchema = z.object({
   mealPriceEst: z.number().int().min(0).max(MEAL_PRICE_MAX).nullable().optional(),
   mealPriceActual: z.number().int().min(0).max(MEAL_PRICE_MAX).nullable().optional(),
   feeAmount: z.number().int().min(0).max(500).optional(),
+  paid: z.boolean().optional(),
 })
 
 const REVIEW_EDIT_WINDOW_MS = 24 * 3600_000
@@ -126,6 +127,7 @@ function toPublicOrder(o: OrderWithPost) {
     qty: o.qty,
     meal_price_est: o.meal_price_est,
     meal_price_actual: o.meal_price_actual,
+    paid_at: o.paid_at ?? null,
     fee_amount: o.fee_amount,
     status: o.status,
     created_at: o.created_at,
@@ -650,7 +652,15 @@ orders.patch('/:id', async (c) => {
   const nextPriceEst = d.mealPriceEst !== undefined ? d.mealPriceEst : order.meal_price_est
   const nextPriceActual = d.mealPriceActual !== undefined ? d.mealPriceActual : order.meal_price_actual
   const nextFee = d.feeAmount !== undefined ? d.feeAmount : order.fee_amount
+  const prevPaid = order.paid_at != null
+  const nextPaid = d.paid !== undefined ? d.paid : prevPaid
+  const now = Date.now()
+  const nextPaidAt =
+    d.paid === undefined ? (order.paid_at ?? null) : d.paid ? (order.paid_at ?? now) : null
 
+  if (role === 'buyer' && nextPaid !== prevPaid) {
+    return c.json({ error: 'paid_runner_only' }, 403)
+  }
   if (role === 'buyer' && !buyerPreBuying) {
     const lockedChanged =
       nextItem !== order.item_text ||
@@ -674,13 +684,13 @@ orders.patch('/:id', async (c) => {
     changes.meal_price_actual = [order.meal_price_actual, nextPriceActual]
   }
   if (nextFee !== order.fee_amount) changes.fee_amount = [order.fee_amount, nextFee]
+  if (nextPaid !== prevPaid) changes.paid = [prevPaid, nextPaid]
 
   if (Object.keys(changes).length === 0) {
     return c.json({ ok: true, unchanged: true, order: toPublicOrder(order) })
   }
 
   const db = c.env.DB
-  const now = Date.now()
   const needsCapCheck =
     order.post_id != null &&
     order.post_kind === 'offer' &&
@@ -692,7 +702,7 @@ orders.patch('/:id', async (c) => {
         .prepare(
           `UPDATE orders
               SET item_text = ?, qty = ?, note = ?, meal_price_est = ?,
-                  meal_price_actual = ?, fee_amount = ?, updated_at = ?
+                  meal_price_actual = ?, fee_amount = ?, paid_at = ?, updated_at = ?
             WHERE id = ? AND status = ?
               AND ((SELECT COALESCE(SUM(qty), 0) FROM orders
                      WHERE post_id = ? AND status IN ${ACTIVE_SQL}) - qty + ?) <= ?`,
@@ -704,6 +714,7 @@ orders.patch('/:id', async (c) => {
           nextPriceEst,
           nextPriceActual,
           nextFee,
+          nextPaidAt,
           now,
           order.id,
           order.status,
@@ -716,7 +727,7 @@ orders.patch('/:id', async (c) => {
         .prepare(
           `UPDATE orders
               SET item_text = ?, qty = ?, note = ?, meal_price_est = ?,
-                  meal_price_actual = ?, fee_amount = ?, updated_at = ?
+                  meal_price_actual = ?, fee_amount = ?, paid_at = ?, updated_at = ?
             WHERE id = ? AND status = ?`,
         )
         .bind(
@@ -726,6 +737,7 @@ orders.patch('/:id', async (c) => {
           nextPriceEst,
           nextPriceActual,
           nextFee,
+          nextPaidAt,
           now,
           order.id,
           order.status,

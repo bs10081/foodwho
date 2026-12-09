@@ -113,6 +113,8 @@ const structuredItemSchema = z.object({
   qty: z.number().int().min(1).max(20).default(1),
   price: z.number().int().min(0).max(MEAL_PRICE_MAX).nullable().optional(),
   note: z.string().trim().max(200).nullable().optional(),
+  forName: z.string().trim().max(40).nullable().optional(),
+  paid: z.boolean().optional(),
 })
 
 const menuItemSchema = z.object({
@@ -1694,7 +1696,14 @@ posts.get('/:id/order-sheet', async (c) => {
     return c.json({ error: 'not_found' }, 404)
   }
 
-  type Buyer = { user_name: string; qty: number; note: string | null; price_est: number | null }
+  type Buyer = {
+    user_name: string
+    qty: number
+    note: string | null
+    price_est: number | null
+    paid?: boolean
+    offline?: boolean
+  }
   type LineAgg = { qty: number; subtotal: number | null; buyers: Buyer[] }
   const lines = new Map<string, LineAgg>()
   const addLine = (target: Map<string, LineAgg>, item: string | null, buyer: Buyer) => {
@@ -1728,15 +1737,23 @@ posts.get('/:id/order-sheet', async (c) => {
     if (m.price != null) menuPriceByName.set(m.name.trim().toLowerCase(), m.price)
   }
 
-  const authorRows: { name: string; qty?: number; price?: number | null; note?: string | null }[] =
-    structured
-      ? (JSON.parse(structured.items) as {
-          name: string
-          qty?: number
-          price?: number | null
-          note?: string | null
-        }[])
-      : []
+  const authorRows: {
+    name: string
+    qty?: number
+    price?: number | null
+    note?: string | null
+    forName?: string | null
+    paid?: boolean
+  }[] = structured
+    ? (JSON.parse(structured.items) as {
+        name: string
+        qty?: number
+        price?: number | null
+        note?: string | null
+        forName?: string | null
+        paid?: boolean
+      }[])
+    : []
 
   for (const it of authorRows) {
     let priceEst: number | null =
@@ -1772,11 +1789,14 @@ posts.get('/:id/order-sheet', async (c) => {
       if (lookup != null) priceEst = lookup
     }
 
+    const proxyName = it.forName?.trim() || null
     addLine(lines, it.name ?? '', {
-      user_name: post.author_name,
+      user_name: proxyName ?? post.author_name,
       qty: it.qty ?? 1,
       note: cleanedNote,
       price_est: priceEst,
+      paid: Boolean(it.paid),
+      offline: Boolean(proxyName),
     })
   }
 
@@ -1785,7 +1805,7 @@ posts.get('/:id/order-sheet', async (c) => {
   // order never wipes it from the shopping list). Declined, cancelled, and
   // expired buyers dropped out and do not appear here (review B-3).
   const joins = await c.env.DB.prepare(
-    `SELECT o.buyer_id AS user_id, o.item_text, o.qty, o.note,
+    `SELECT o.buyer_id AS user_id, o.item_text, o.qty, o.note, o.paid_at, o.status,
             COALESCE(o.meal_price_actual, o.meal_price_est) AS price_est, u.name AS user_name
      FROM orders o JOIN user u ON u.id = o.buyer_id
      WHERE o.post_id = ?1 AND o.status IN ('accepted','buying','bought','at_pickup','picked_up','settled')
@@ -1797,6 +1817,8 @@ posts.get('/:id/order-sheet', async (c) => {
       item_text: string | null
       qty: number
       note: string | null
+      paid_at: number | null
+      status: string
       price_est: number | null
       user_name: string
     }>()
@@ -1807,6 +1829,7 @@ posts.get('/:id/order-sheet', async (c) => {
       qty: r.qty,
       note: r.note,
       price_est: r.price_est,
+      paid: Boolean(r.paid_at || r.status === 'settled'),
     })
   }
 

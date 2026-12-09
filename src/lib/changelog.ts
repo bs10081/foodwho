@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.10.1-beta'
+export const APP_VERSION = '0.11.0-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,30 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.11.0-beta',
+    stage: 'Beta',
+    date: '2026-12-09',
+    title: '支援「已先付清」標記與面對面下單代登記',
+    summary: '還沒去買但同學已經先給錢了？現在可以一鍵標記已先收款，也能幫面對面口頭點餐的同學一起記進採購清單！',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '訂單新增「💰 已先付清」標記（獨立於購買與取餐進度）',
+            detail:
+              '還沒出發購買前若買家已先付現或轉帳，跑腿者可在訂單卡片點一下「標記已收款」，買家與採購清單會同步顯示「已先付清」徽章，面交不再重複收錢。',
+          },
+          {
+            title: '採購清單支援「面對面代登記」＋ 預付狀態切換',
+            detail:
+              '開團者可在採購清單幫旁邊口頭點餐的同學登記姓名、餐點、備註與是否已先付清，複製採購清單時也會自動標註 [已付]。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.10.0-beta',
     stage: 'Beta',
@@ -465,6 +489,30 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.11.0-beta',
+    stage: 'Beta',
+    date: '2026-12-09',
+    title: 'Prepaid Badge & In-Person Walk-Up Order Recording',
+    summary: 'Track upfront payments before heading out to buy, and log face-to-face classmate orders right inside your Order Sheet.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Upfront "Prepaid" toggle on active orders',
+            detail:
+              'Runners can mark an order as prepaid at any active stage without prematurely settling it; both sides and the Order Sheet display a clear Prepaid badge.',
+          },
+          {
+            title: 'In-person walk-up recording in Order Sheet',
+            detail:
+              'Hosts can log walk-up classmate orders with name, dish, custom notes, price, and prepaid status — automatically included when copying the shopping list.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.10.0-beta',
     stage: 'Beta',

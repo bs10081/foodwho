@@ -140,7 +140,8 @@ function sheetToText(sheet: OrderSheet, t: (k: string) => string): string {
     for (const b of l.buyers) {
       const note = b.note ? ` (${b.note})` : ''
       const price = b.price_est != null ? ` $${b.price_est}x${b.qty}` : ''
-      out.push(`    ${b.user_name} x${b.qty}${note}${price}`)
+      const paid = b.paid ? ' [已付]' : ''
+      out.push(`    ${b.user_name} x${b.qty}${note}${price}${paid}`)
     }
   }
   if (sheet.total != null) {
@@ -309,6 +310,8 @@ export function PostPage() {
   const [hostItemQty, setHostItemQty] = useState(1)
   const [hostItemPrice, setHostItemPrice] = useState('')
   const [hostItemNote, setHostItemNote] = useState('')
+  const [hostItemForName, setHostItemForName] = useState('')
+  const [hostItemPaid, setHostItemPaid] = useState(false)
 
   const [hostEditOrderId, setHostEditOrderId] = useState<string | null>(null)
   const [hostEditItem, setHostEditItem] = useState('')
@@ -592,6 +595,8 @@ export function PostPage() {
     setHostItemQty(1)
     setHostItemPrice(price != null ? String(price) : '')
     setHostItemNote('')
+    setHostItemForName('')
+    setHostItemPaid(false)
     setHostAddOpen(true)
     setTimeout(() => {
       hostNoteInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -608,11 +613,14 @@ export function PostPage() {
       const p = hostItemPrice.trim() !== '' ? Math.max(0, Math.floor(Number(hostItemPrice))) : null
       const validPrice = p != null && !Number.isNaN(p) ? p : null
       const extraNote = hostItemNote.trim() || null
+      const forName = hostItemForName.trim() || null
       const cur = (detail.structured ?? []).map((it) => ({
         name: it.name,
         qty: Math.max(1, it.qty ?? 1),
         price: it.price ?? null,
         note: it.note ?? null,
+        forName: it.forName ?? null,
+        paid: Boolean(it.paid),
       }))
       const next = [
         ...cur,
@@ -621,6 +629,8 @@ export function PostPage() {
           qty: Math.min(20, Math.max(1, hostItemQty)),
           price: validPrice,
           note: extraNote,
+          forName,
+          paid: hostItemPaid,
         },
       ]
       await api(`/api/posts/${post.id}`, { method: 'PATCH', body: { items: next } })
@@ -628,8 +638,31 @@ export function PostPage() {
       setHostItemQty(1)
       setHostItemPrice('')
       setHostItemNote('')
+      setHostItemForName('')
+      setHostItemPaid(false)
       setHostAddOpen(false)
       toast(t('postPage.addedToMySheetToast', { name: cleanName }))
+      await refreshAll()
+    } catch {
+      toast(t('actionError.failed'), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function toggleHostStructuredPaid(idx: number) {
+    if (!post || !detail?.structured) return
+    setBusy(true)
+    try {
+      const next = detail.structured.map((it, i) => ({
+        name: it.name,
+        qty: Math.max(1, it.qty ?? 1),
+        price: it.price ?? null,
+        note: it.note ?? null,
+        forName: it.forName ?? null,
+        paid: i === idx ? !it.paid : Boolean(it.paid),
+      }))
+      await api(`/api/posts/${post.id}`, { method: 'PATCH', body: { items: next } })
       await refreshAll()
     } catch {
       toast(t('actionError.failed'), 'error')
@@ -644,7 +677,14 @@ export function PostPage() {
     try {
       const next = detail.structured
         .filter((_, idx) => idx !== index)
-        .map((it) => ({ name: it.name, qty: Math.max(1, it.qty ?? 1), note: it.note ?? null }))
+        .map((it) => ({
+          name: it.name,
+          qty: Math.max(1, it.qty ?? 1),
+          price: it.price ?? null,
+          note: it.note ?? null,
+          forName: it.forName ?? null,
+          paid: Boolean(it.paid),
+        }))
       await api(`/api/posts/${post.id}`, { method: 'PATCH', body: { items: next } })
       toast(t('postEdit.savedToast'))
       await refreshAll()
@@ -1969,6 +2009,28 @@ export function PostPage() {
                   className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
                 />
               </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  value={hostItemForName}
+                  onChange={(e) => setHostItemForName(e.target.value)}
+                  maxLength={40}
+                  placeholder={
+                    uiLang === 'en'
+                      ? 'Ordered by (blank = me, or walk-up classmate name)'
+                      : '點餐人（留空＝自己，可填面對面同學名字）'
+                  }
+                  className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs focus:border-orange-500 focus:outline-none"
+                />
+                <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200/80 bg-white px-3 py-2 text-xs font-bold text-emerald-800">
+                  <input
+                    type="checkbox"
+                    checked={hostItemPaid}
+                    onChange={(e) => setHostItemPaid(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-600"
+                  />
+                  <span>💰 {uiLang === 'en' ? 'Already prepaid' : '已先付清'}</span>
+                </label>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="submit"
@@ -1997,7 +2059,31 @@ export function PostPage() {
                         key={`${it.name}-${i}`}
                         className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-stone-700"
                       >
+                        {it.forName && (
+                          <span className="rounded bg-stone-100 px-1 text-[10px] text-stone-500">
+                            {it.forName}
+                          </span>
+                        )}
                         {it.name} ×{it.qty ?? 1}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void toggleHostStructuredPaid(i)}
+                          className={`cursor-pointer rounded-full px-1.5 py-0.2 text-[10px] font-bold transition ${
+                            it.paid
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-stone-100 text-stone-500 hover:bg-emerald-50 hover:text-emerald-700'
+                          }`}
+                          title={uiLang === 'en' ? 'Toggle prepaid' : '切換已先付清'}
+                        >
+                          {it.paid
+                            ? uiLang === 'en'
+                              ? 'Paid'
+                              : '已付'
+                            : uiLang === 'en'
+                              ? 'Unpaid'
+                              : '未付'}
+                        </button>
                         <button
                           type="button"
                           disabled={busy}
@@ -2050,6 +2136,16 @@ export function PostPage() {
                       <li key={`${b.user_name}-${j}`} className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium text-stone-800">{b.user_name}</span>
                         <span className="whitespace-nowrap text-stone-400 tabular-nums">×{b.qty}</span>
+                        {b.offline && (
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/70">
+                            {uiLang === 'en' ? 'In-person' : '面對面'}
+                          </span>
+                        )}
+                        {b.paid && (
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 ring-1 ring-emerald-200/70">
+                            💰 {uiLang === 'en' ? 'Prepaid' : '已付清'}
+                          </span>
+                        )}
                         {b.note && (
                           <span className="max-w-full break-words rounded bg-white px-1.5 py-0.5 text-[11px] text-stone-600 ring-1 ring-stone-200/70">
                             <InlineTranslate

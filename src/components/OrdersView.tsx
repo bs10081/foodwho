@@ -393,6 +393,11 @@ function OrderCard({
             >
               {t(row.post.kind === 'offer' ? 'orders.kindOffer' : 'orders.kindRequest')}
             </span>
+            {isActive && o.paid_at != null && (
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-100/90 px-2 py-0.5 text-[10.5px] font-extrabold text-emerald-800">
+                💰 {lang === 'en' ? 'Prepaid' : '已先付清'}
+              </span>
+            )}
             <Link
               to={postTarget}
               className="inline-flex min-w-0 flex-1 items-center gap-1 text-sm font-bold text-stone-900 hover:text-orange-700"
@@ -668,6 +673,49 @@ function OrderCard({
                   {isActive && (
                     <button
                       type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true)
+                        setError(null)
+                        try {
+                          const nextPaid = o.paid_at == null
+                          await onEditOrder(row, { paid: nextPaid })
+                          toast(
+                            nextPaid
+                              ? lang === 'en'
+                                ? 'Marked as prepaid'
+                                : '已標記為「已先付清」'
+                              : lang === 'en'
+                                ? 'Cleared prepaid flag'
+                                : '已取消先付清標記',
+                          )
+                        } catch {
+                          setError(t('orders.actionFailed'))
+                        } finally {
+                          setBusy(false)
+                        }
+                      }}
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                        o.paid_at != null
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          : 'border-stone-200 bg-white text-stone-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700'
+                      }`}
+                    >
+                      <span>💰</span>
+                      <span>
+                        {o.paid_at != null
+                          ? lang === 'en'
+                            ? 'Prepaid ✓'
+                            : '已收款 ✓'
+                          : lang === 'en'
+                            ? 'Mark prepaid'
+                            : '標記已收款'}
+                      </span>
+                    </button>
+                  )}
+                  {isActive && (
+                    <button
+                      type="button"
                       onClick={openEditOrderPanel}
                       className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
                     >
@@ -716,6 +764,49 @@ function OrderCard({
                     >
                       <IconSparkles size={13} />
                       {t('orders.runnerProgressBtn')}
+                    </button>
+                  )}
+                  {isActive && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true)
+                        setError(null)
+                        try {
+                          const nextPaid = o.paid_at == null
+                          await onEditOrder(row, { paid: nextPaid })
+                          toast(
+                            nextPaid
+                              ? lang === 'en'
+                                ? 'Marked as prepaid'
+                                : '已標記為「已先付清」'
+                              : lang === 'en'
+                                ? 'Cleared prepaid flag'
+                                : '已取消先付清標記',
+                          )
+                        } catch {
+                          setError(t('orders.actionFailed'))
+                        } finally {
+                          setBusy(false)
+                        }
+                      }}
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                        o.paid_at != null
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          : 'border-stone-200 bg-white text-stone-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700'
+                      }`}
+                    >
+                      <span>💰</span>
+                      <span>
+                        {o.paid_at != null
+                          ? lang === 'en'
+                            ? 'Prepaid ✓'
+                            : '已收款 ✓'
+                          : lang === 'en'
+                            ? 'Mark prepaid'
+                            : '標記已收款'}
+                      </span>
                     </button>
                   )}
                   {isActive && (

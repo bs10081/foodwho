@@ -33,6 +33,7 @@ import sql0029 from '../../migrations/0029_contact_payment_sharing.sql?raw'
 import sql0030 from '../../migrations/0030_user_favorite_stores.sql?raw'
 import sql0031 from '../../migrations/0031_feedback_wishlist.sql?raw'
 import sql0032 from '../../migrations/0032_store_wiki_proposals.sql?raw'
+import sql0033 from '../../migrations/0033_order_prepaid.sql?raw'
 
 /** Run each statement separately (fine for plain DDL/DML files). */
 export async function execSql(sql: string): Promise<void> {
@@ -109,4 +110,5 @@ export async function applyAppSchema(): Promise<void> {
   await execSql(sql0030) // user-submitted store maps_url + user_favorite_stores
   await execSql(sql0031) // user feedback, bug reports & public wishlist voting
   await execSql(sql0032) // shared campus store wiki proposals & weighted votes
+  await execSql(sql0033) // early payment (paid_at) on orders
 }

@@ -74,6 +74,7 @@ export type OrderView = {
   status: string
   created_at: number
   updated_at: number
+  paid_at?: number | null
   legacy: boolean
 }
 

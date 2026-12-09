@@ -47,6 +47,7 @@ export type OrderWithPostRow = {
   source: string
   buyer_id: string
   runner_id: string
+  paid_at?: number | null
   item_text: string | null
   note: string | null
   qty: number
