@@ -36,11 +36,9 @@ export function HomePage() {
   const { t } = useTranslation('feed')
   const { data: session } = useSession()
   const uiLang = useUiLang()
-  const labs = useColleges()
   const schools = useSchools()
   const me = useMe()
   const [area, setArea] = useState<string | null>(null)
-  const [lab, setLab] = useState<string | null>(null)
   const [kindFilter, setKindFilter] = useState<PostKind | null>(null)
   const [tab, setTab] = useState<'all' | 'school' | 'open'>('all')
   const [refreshing, setRefreshing] = useState(false)
@@ -49,7 +47,7 @@ export function HomePage() {
   const schoolFilter =
     tab === 'school' && featuredSchool ? featuredSchool.id : tab === 'open' ? 'open' : null
   const areas = useAreaList(schoolFilter)
-  const feed = useFeed(45_000, { area, lab: tab === 'open' ? null : lab, school: schoolFilter }, uiLang)
+  const feed = useFeed(45_000, { area, school: schoolFilter }, uiLang)
   const onlineCount = useOnlineCount()
 
   useRealtime(() => {
@@ -120,7 +118,6 @@ export function HomePage() {
                 tgHapticSelection()
                 setTab('open')
                 setArea(null)
-                setLab(null)
               }}
               className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
                 tab === 'open'
@@ -188,12 +185,9 @@ export function HomePage() {
 
       <FilterBar
         areas={areas}
-        labs={tab === 'open' ? [] : labs}
         area={area}
-        lab={tab === 'open' ? null : lab}
         kindFilter={kindFilter}
         onArea={setArea}
-        onLab={setLab}
         onKindFilter={setKindFilter}
       />
 
@@ -254,11 +248,8 @@ export function TakePage() {
 
       <FilterBar
         areas={areas}
-        labs={[]}
         area={area}
-        lab={null}
         onArea={setArea}
-        onLab={() => {}}
       />
       <FeedList
         posts={posts}

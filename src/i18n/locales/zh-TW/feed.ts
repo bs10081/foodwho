@@ -243,8 +243,11 @@ export default {
     signOut: '登出',
   },
   compose: {
-    areaLabel: '粗略地區（選填）',
-    areaPlaceholder: '例：暨大校園／埔里市區',
+    areaLabel: '取貨區域／地區（選填）',
+    areaPlaceholder: '例：埔里市區、公館（請填區域，勿填店名）',
+    areaCustomBtn: '其他地區',
+    areaCampusHint: '點選校內主要取貨區域（詳細位置可填在「取貨點」）',
+    areaOpenHint: '點選生活圈或行政區（請填區域，勿填餐廳店名）',
     pickupLabel: '取貨點',
     pickupNone: '（不指定）',
     feeLabel: '跑腿費（預設 0 元）',

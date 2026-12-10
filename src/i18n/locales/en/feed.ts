@@ -243,8 +243,11 @@ export default {
     signOut: 'Sign out',
   },
   compose: {
-    areaLabel: 'Coarse area (optional)',
-    areaPlaceholder: 'e.g. NCNU campus / Puli town',
+    areaLabel: 'Pickup zone / area (optional)',
+    areaPlaceholder: 'e.g. Puli town, Gongguan (area only, not store name)',
+    areaCustomBtn: 'Other area',
+    areaCampusHint: 'Tap a campus pickup zone (use Pickup point for exact room/spot)',
+    areaOpenHint: 'Tap a neighborhood or district (never a restaurant name)',
     pickupLabel: 'Pickup point',
     pickupNone: '(none)',
     feeLabel: 'Errand fee (default 0)',

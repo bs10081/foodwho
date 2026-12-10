@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.12.0-beta'
+export const APP_VERSION = '0.12.1-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,40 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.12.1-beta',
+    stage: 'Beta',
+    date: '2026-12-10',
+    title: '地區分類標準化、店名誤植防呆與篩選列收斂',
+    summary: '徹底解決餐廳店名與校名混進地區篩選的問題，發布頁改為一鍵點選分區膠囊，並將重複的學院下拉選單收斂至統一分區篩選列。',
+    sections: [
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: '依分頁情境拆分「校內分區」與「開放市場生活圈」',
+            detail:
+              '校內分頁統一顯示標準取貨分區（管理學院、科技學院、圖書館、學生宿舍等），開放市場改顯示生活圈層級（埔里市區、暨大周邊、桃米、公館等），不再把校內大樓或重複校名混入開放市場。',
+          },
+          {
+            title: '發布頁改為一鍵點選分區膠囊並收斂學院下拉選單',
+            detail:
+              '發文選地點不再需要手動打字，點選對應範圍的標準分區即可完成；探索頁也移除右側重複的學院下拉選單，畫面更精簡。',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: 'AI 擷取與寫入／讀取三層防呆，徹底擋掉誤植店名',
+            detail:
+              '發文寫入、AI 欄位擷取與地區篩選列全面比對店家清單與餐飲名稱規則，防止餐廳或手搖飲店名出現在地區篩選列。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.12.0-beta',
     stage: 'Beta',
@@ -518,6 +552,40 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.12.1-beta',
+    stage: 'Beta',
+    date: '2026-12-10',
+    title: 'Standardized Area Taxonomy, Store-Name Guardrails & Unified Filter Strip',
+    summary: 'Prevents restaurant names and duplicate school labels from leaking into area filters, upgrades Publish to one-tap zone chips, and consolidates the redundant college dropdown.',
+    sections: [
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'Scope-aware Campus Zones vs. Open Market neighborhoods',
+            detail:
+              'School tabs show clean campus pickup zones while Open Market shows neighborhood-level areas, mapping campus landmarks cleanly instead of mixing granularities.',
+          },
+          {
+            title: 'One-tap area chips in Publish & unified Explore filter bar',
+            detail:
+              'Replaced free-text area typing with one-tap preset chips synced to School / Open Market scope, and merged the redundant college dropdown into the unified filter strip.',
+          },
+        ],
+      },
+      {
+        kind: 'fix',
+        items: [
+          {
+            title: 'End-to-end store-name & noise filtering',
+            detail:
+              'AI extraction, post creation/editing, and area clustering now reject store and restaurant names so area filters stay clean.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.12.0-beta',
     stage: 'Beta',

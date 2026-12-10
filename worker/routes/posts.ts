@@ -25,7 +25,7 @@ import { resolveMapsUrl } from '../ai/mapurl.ts'
 import { resolveStore } from '../ai/extract.ts'
 import { enrichStore, needsEnrichment } from '../ai/places.ts'
 import { normalizeUserMapsUrl } from '../ai/storelink.ts'
-import { clusterAreas } from '../ai/areas.ts'
+import { clusterAreas, sanitizeArea, type AreaScope } from '../ai/areas.ts'
 import {
   buildOrderConditionalOutboxInsert,
   outboxIdFor,
@@ -332,6 +332,8 @@ export const posts = new Hono<AppEnv>()
 
 async function loadClusteredAreas(env: AppEnv['Bindings'], schoolParam?: string | null) {
   const since = Date.now() - RECENT_MATCHED_WINDOW_MS
+  const scope: AreaScope =
+    schoolParam === 'open' ? 'open' : schoolParam ? 'school' : 'all'
   const binds: (string | number)[] = [since]
   let postSchoolClause = ''
   if (schoolParam === 'open') {
@@ -353,21 +355,20 @@ async function loadClusteredAreas(env: AppEnv['Bindings'], schoolParam?: string 
           SELECT area, 0 AS n FROM pickup_points
            WHERE visibility = 'public' AND archived_at IS NULL AND area IS NOT NULL`
 
-  const res = await env.DB.prepare(sql)
-    .bind(...binds)
-    .all<{ area: string; n: number }>()
+  const [res, storeRows] = await Promise.all([
+    env.DB.prepare(sql)
+      .bind(...binds)
+      .all<{ area: string; n: number }>(),
+    env.DB.prepare('SELECT canonical_name FROM stores LIMIT 500')
+      .all<{ canonical_name: string }>()
+      .catch(() => ({ results: [] as { canonical_name: string }[] })),
+  ])
 
   const rawRows = (res.results ?? []).map((r) => ({ area: r.area, posts: Number(r.n ?? 0) }))
-  if (rawRows.length === 0 && schoolParam !== 'open') {
-    // Fallback to active school names only when viewing campus/all feed and no areas exist yet
-    const schools = await env.DB
-      .prepare('SELECT name FROM schools WHERE is_active = 1 ORDER BY id')
-      .all<{ name: string }>()
-    for (const s of schools.results ?? []) {
-      if (s.name) rawRows.push({ area: s.name, posts: 0 })
-    }
-  }
-  return clusterAreas(env, rawRows)
+  const knownStoreNames = new Set(
+    (storeRows.results ?? []).map((s) => s.canonical_name).filter(Boolean),
+  )
+  return clusterAreas(env, rawRows, { scope, knownStoreNames })
 }
 
 /** Feed/order-sheet helper: prefers user-submitted store maps_url, otherwise
@@ -690,6 +691,19 @@ posts.post('/', async (c) => {
   }
   if (area !== null && (area.length > 40 || area.trim() === '')) {
     return c.json({ error: 'invalid_area' }, 400)
+  }
+  if (area !== null) {
+    const storeGuardNames: string[] = []
+    if (parsed.data.storeName) storeGuardNames.push(parsed.data.storeName)
+    if (parsed.data.storeId) {
+      const stRow = await c.env.DB.prepare('SELECT canonical_name FROM stores WHERE id = ?')
+        .bind(parsed.data.storeId)
+        .first<{ canonical_name: string }>()
+        .catch(() => null)
+      if (stRow?.canonical_name) storeGuardNames.push(stRow.canonical_name)
+    }
+    const areaScope: AreaScope = schoolId ? 'school' : parsed.data.scope === 'open' ? 'open' : 'all'
+    area = sanitizeArea(area, { storeNames: storeGuardNames, scope: areaScope })
   }
 
   const rl = await assertRateLimit(c.env, user)
@@ -1208,6 +1222,18 @@ posts.patch('/:id', async (c) => {
     } else {
       nextPickupId = null
     }
+  }
+  if (d.area !== undefined && nextArea !== null) {
+    const targetStoreId = d.storeId !== undefined ? d.storeId : post.store_id
+    const storeGuardNames: string[] = []
+    if (targetStoreId) {
+      const stRow = await c.env.DB.prepare('SELECT canonical_name FROM stores WHERE id = ?')
+        .bind(targetStoreId)
+        .first<{ canonical_name: string }>()
+        .catch(() => null)
+      if (stRow?.canonical_name) storeGuardNames.push(stRow.canonical_name)
+    }
+    nextArea = sanitizeArea(nextArea, { storeNames: storeGuardNames, scope: 'all' })
   }
 
   // Validate cutoffAt if changed on an open offer

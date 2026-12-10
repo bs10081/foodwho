@@ -24,25 +24,19 @@ import {
 /**
  * Compact, subtraction-first FilterBar:
  * - Single horizontal-scrollable strip for Kind + Area chips (44px-friendly touch targets)
- * - Compact select dropdown for Community/Lab only when present
+ * - Campus zones unify location & college filtering (no redundant college dropdown)
  */
 export function FilterBar({
   areas,
-  labs,
   area,
-  lab,
   kindFilter,
   onArea,
-  onLab,
   onKindFilter,
 }: {
   areas: { area: string; posts: number }[]
-  labs: { id: string; name: string }[]
   area: string | null
-  lab: string | null
   kindFilter?: PostKind | null
   onArea: (v: string | null) => void
-  onLab: (v: string | null) => void
   onKindFilter?: (v: PostKind | null) => void
 }) {
   const { t } = useTranslation('feed')
@@ -54,120 +48,99 @@ export function FilterBar({
   const hasKinds = Boolean(onKindFilter)
   const hasAreas = areas.length > 0
 
-  if (!hasKinds && !hasAreas && labs.length === 0) return null
+  if (!hasKinds && !hasAreas) return null
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {(hasKinds || hasAreas) && (
-        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-0.5">
-          {onKindFilter && (
-            <>
+    <div className="flex items-center gap-2">
+      <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-0.5">
+        {onKindFilter && (
+          <>
+            <button
+              type="button"
+              className={chip(kindFilter === null)}
+              onClick={() => {
+                tgHapticSelection()
+                onKindFilter(null)
+              }}
+            >
+              <IconSparkles size={12} />
+              {t('filter.allKinds')}
+            </button>
+            <button
+              type="button"
+              className={
+                kindFilter === 'offer'
+                  ? 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95'
+                  : 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-orange-200/80 bg-orange-50/60 px-3.5 py-1.5 text-xs font-semibold text-orange-800 transition hover:bg-orange-100/70 active:scale-95 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300'
+              }
+              onClick={() => {
+                tgHapticSelection()
+                onKindFilter(kindFilter === 'offer' ? null : 'offer')
+              }}
+            >
+              <IconShoppingBag size={12} />
+              {t('kind.offer')}
+            </button>
+            <button
+              type="button"
+              className={
+                kindFilter === 'request'
+                  ? 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95'
+                  : 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/60 px-3.5 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100/70 active:scale-95 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300'
+              }
+              onClick={() => {
+                tgHapticSelection()
+                onKindFilter(kindFilter === 'request' ? null : 'request')
+              }}
+            >
+              <IconHand size={12} />
+              {t('kind.request')}
+            </button>
+          </>
+        )}
+
+        {hasKinds && hasAreas && (
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-5 w-px shrink-0 bg-stone-200 dark:bg-stone-700"
+          />
+        )}
+
+        {hasAreas && (
+          <>
+            {!hasKinds && (
               <button
                 type="button"
-                className={chip(kindFilter === null)}
+                className={chip(area === null)}
                 onClick={() => {
                   tgHapticSelection()
-                  onKindFilter(null)
+                  onArea(null)
                 }}
               >
-                <IconSparkles size={12} />
-                {t('filter.allKinds')}
+                {t('filter.allAreas')}
               </button>
+            )}
+            {areas.map((a) => (
               <button
+                key={a.area}
                 type="button"
-                className={
-                  kindFilter === 'offer'
-                    ? 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95'
-                    : 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-orange-200/80 bg-orange-50/60 px-3.5 py-1.5 text-xs font-semibold text-orange-800 transition hover:bg-orange-100/70 active:scale-95 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300'
-                }
+                className={chip(area === a.area)}
                 onClick={() => {
                   tgHapticSelection()
-                  onKindFilter(kindFilter === 'offer' ? null : 'offer')
+                  onArea(area === a.area ? null : a.area)
                 }}
               >
-                <IconShoppingBag size={12} />
-                {t('kind.offer')}
+                <IconMapPin
+                  size={12}
+                  className={area === a.area ? 'text-orange-400' : 'text-stone-400'}
+                />
+                {a.area}
+                {a.posts > 0 && <span className="opacity-60 tabular-nums">{a.posts}</span>}
               </button>
-              <button
-                type="button"
-                className={
-                  kindFilter === 'request'
-                    ? 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95'
-                    : 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/60 px-3.5 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100/70 active:scale-95 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300'
-                }
-                onClick={() => {
-                  tgHapticSelection()
-                  onKindFilter(kindFilter === 'request' ? null : 'request')
-                }}
-              >
-                <IconHand size={12} />
-                {t('kind.request')}
-              </button>
-            </>
-          )}
-
-          {hasKinds && hasAreas && (
-            <span
-              aria-hidden="true"
-              className="mx-0.5 h-5 w-px shrink-0 bg-stone-200 dark:bg-stone-700"
-            />
-          )}
-
-          {hasAreas && (
-            <>
-              {!hasKinds && (
-                <button
-                  type="button"
-                  className={chip(area === null)}
-                  onClick={() => {
-                    tgHapticSelection()
-                    onArea(null)
-                  }}
-                >
-                  {t('filter.allAreas')}
-                </button>
-              )}
-              {areas.map((a) => (
-                <button
-                  key={a.area}
-                  type="button"
-                  className={chip(area === a.area)}
-                  onClick={() => {
-                    tgHapticSelection()
-                    onArea(area === a.area ? null : a.area)
-                  }}
-                >
-                  <IconMapPin
-                    size={12}
-                    className={area === a.area ? 'text-orange-400' : 'text-stone-400'}
-                  />
-                  {a.area}
-                  {a.posts > 0 && <span className="opacity-60 tabular-nums">{a.posts}</span>}
-                </button>
-              ))}
-            </>
-          )}
-        </div>
-      )}
-
-      {labs.length > 0 && (
-        <select
-          aria-label={t('filter.community')}
-          value={lab ?? ''}
-          onChange={(e) => {
-            tgHapticSelection()
-            onLab(e.target.value || null)
-          }}
-          className="min-h-9 shrink-0 cursor-pointer rounded-full border border-stone-200/90 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-stone-300 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
-        >
-          <option value="">{t('filter.allCommunities')}</option>
-          {labs.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name}
-            </option>
-          ))}
-        </select>
-      )}
+            ))}
+          </>
+        )}
+      </div>
     </div>
   )
 }
