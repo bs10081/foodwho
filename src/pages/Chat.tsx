@@ -114,25 +114,25 @@ export function ChatPage() {
   const showMobileRoom = Boolean(paramOrderId)
 
   return (
-    <div className="mx-auto max-w-5xl animate-fw-fade-up">
-      <div className="grid grid-cols-1 overflow-hidden rounded-3xl border border-stone-200/80 bg-white shadow-xs dark:border-stone-800 dark:bg-stone-900 md:h-[calc(100dvh-112px)] md:grid-cols-[310px_1fr]">
+    <div className="mx-auto w-full max-w-5xl animate-fw-fade-up">
+      <div className="grid w-full grid-cols-1 overflow-clip rounded-3xl border border-stone-200/80 bg-white shadow-xs dark:border-stone-800 dark:bg-stone-900 md:h-[calc(100dvh-112px)] md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[288px_minmax(0,1fr)]">
         {/* Left pane: Inbox list (hidden on mobile when viewing a specific room) */}
         <aside
-          className={`flex min-h-0 flex-col border-stone-200/80 dark:border-stone-800 md:border-r ${
+          className={`flex min-h-0 min-w-0 flex-col overflow-hidden border-stone-200/80 dark:border-stone-800 md:border-r ${
             showMobileRoom ? 'hidden md:flex' : 'flex min-h-[65dvh] md:min-h-0'
           }`}
         >
-          <div className="flex items-center justify-between gap-2 border-b border-stone-100 px-4 py-3.5 dark:border-stone-800">
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400">
+          <div className="flex min-w-0 items-center justify-between gap-2 border-b border-stone-100 px-3.5 py-3 dark:border-stone-800">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400">
                 <IconMessage size={16} />
               </span>
-              <h1 className="text-base font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
+              <h1 className="truncate text-sm font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
                 {t('common:chatPage.title')}
               </h1>
             </div>
 
-            <div className="inline-flex rounded-xl bg-stone-100 p-0.5 text-[11px] font-bold dark:bg-stone-800">
+            <div className="inline-flex shrink-0 rounded-xl bg-stone-100 p-0.5 text-[11px] font-bold dark:bg-stone-800">
               <button
                 type="button"
                 onClick={() => {
@@ -206,7 +206,7 @@ export function ChatPage() {
                       tgHapticSelection()
                       navigate(`/chat/${th.orderId}`)
                     }}
-                    className={`flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition ${
+                    className={`flex w-full min-w-0 cursor-pointer items-center gap-2.5 px-3.5 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-400/70 ${
                       active
                         ? 'bg-orange-50/85 dark:bg-orange-500/12'
                         : 'hover:bg-stone-50 dark:hover:bg-stone-800/60'
@@ -271,14 +271,14 @@ export function ChatPage() {
 
         {/* Right pane: Focused conversation room */}
         <section
-          className={`flex min-h-0 flex-col ${
+          className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${
             showMobileRoom ? 'flex h-[calc(100dvh-138px)] md:h-auto' : 'hidden md:flex'
           }`}
         >
           {paramOrderId && selectedThread ? (
             <>
               {/* Calm slim conversation header */}
-              <header className="flex items-center gap-2.5 border-b border-stone-200/80 bg-white px-3.5 py-3 dark:border-stone-800 dark:bg-stone-900">
+              <header className="flex min-w-0 items-center gap-2.5 border-b border-stone-200/80 bg-white px-3.5 py-3 dark:border-stone-800 dark:bg-stone-900">
                 <Link
                   to="/chat"
                   aria-label={t('common:chatPage.backInbox')}

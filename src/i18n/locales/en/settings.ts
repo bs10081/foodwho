@@ -149,7 +149,7 @@ export default {
   },
   studentVerify: {
     title: 'Student verification',
-    hint: 'Enter your school email to receive a 6-digit code and 1-click verification link; if outbound delivery is blocked, you can also verify by emailing us from your school inbox.',
+    hint: 'Enter your school email to receive a 6-digit code and 1-click verification link.',
     emailTip: 'NCNU students: @mail1.ncnu.edu.tw (Google Cloudmail) delivers fastest; @ncnu.edu.tw is also supported.',
     request: 'Send verification email',
     sending: 'Sending…',
@@ -158,7 +158,7 @@ export default {
     changeEmail: 'Change email',
     resendEmail: 'Resend email',
     outboundSentBanner: 'Verification email sent to {{email}}! Click the link inside or enter the 6-digit code below.',
-    outboundNotSentBanner: 'Could not deliver to {{email}} right now — use the fallback below to email us from your school inbox.',
+    outboundNotSentBanner: 'Could not deliver to {{email}} right now — please check the address or click "Resend email" in a moment.',
     legacySwitchToOutbound: 'Send verification email to this address instead',
     otpPlaceholder: 'Enter 6-digit code from email',
     otpSubmit: 'Verify code',

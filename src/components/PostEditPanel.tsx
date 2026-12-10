@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { api, ApiError } from '../lib/api.ts'
 import type { MenuImage, MenuItem, PostDetail } from '../lib/feed-types.ts'
-import { menuImagePayload, toMenuImage, uploadMenuPhoto } from '../lib/image-upload.ts'
+import { MENU_IMAGE_ACCEPT, menuImagePayload, toMenuImage, uploadMenuPhoto } from '../lib/image-upload.ts'
 import { useToast } from '../lib/toast-context.ts'
 import { ImageLightbox } from './ImageLightbox.tsx'
 import {
@@ -325,7 +325,7 @@ export function PostEditPanel({
               {ocrBusy ? t('compose.ocrBusy') : t('compose.ocrButton')}
               <input
                 type="file"
-                accept="image/jpeg,image/png,image/webp"
+                accept={MENU_IMAGE_ACCEPT}
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0]

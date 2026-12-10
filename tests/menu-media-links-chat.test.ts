@@ -216,21 +216,12 @@ describe('In-place Activity chat metadata, unread badges, notifications & claime
     expect(hostOrders.runner.find((r) => r.order.id === orderId)?.unread_messages).toBe(1)
     expect(hostOrders.total_unread_messages).toBeGreaterThanOrEqual(1)
 
-    // Host's notification bell receives chat_message with actorName + orderId + postId
+    // Chat messages stay in the dedicated chat inbox/badge and must NOT clutter the order notification bell
     const notifs = await (await call(hostCookie, 'GET', '/api/notifications')).json<{
       notifications: { kind: string; post_id: string | null; payload: string }[]
     }>()
     const chatNotif = notifs.notifications.find((n) => n.kind === 'chat_message')
-    expect(chatNotif).toBeTruthy()
-    expect(chatNotif?.post_id).toBe(postId)
-    const notifPayload = JSON.parse(chatNotif!.payload) as {
-      actorName: string
-      orderId: string
-      preview: string
-    }
-    expect(notifPayload.actorName).toBe('JerryChen')
-    expect(notifPayload.orderId).toBe(orderId)
-    expect(notifPayload.preview).toContain('大瓶可樂')
+    expect(chatNotif).toBeUndefined()
 
     // Host opens chat -> messages marked read -> unread_messages drops to 0!
     const readChat = await call(hostCookie, 'GET', `/api/chat/orders/${orderId}`)

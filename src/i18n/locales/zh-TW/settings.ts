@@ -149,7 +149,7 @@ export default {
   },
   studentVerify: {
     title: '學生認證',
-    hint: '輸入你的學校信箱，系統會立即寄出 6 位數驗證碼與快速認證連結；若學校信箱收不到，也可改由學校信箱寄信完成認證。',
+    hint: '輸入你的學校信箱，系統會立即寄出 6 位數驗證碼與快速認證連結，收信後點選連結或輸入驗證碼即可完成認證。',
     emailTip: '暨大同學建議填 @mail1.ncnu.edu.tw（Google 學術信箱，收信最快），也支援 @ncnu.edu.tw。',
     request: '寄出驗證信',
     sending: '寄送中……',
@@ -158,7 +158,7 @@ export default {
     changeEmail: '更換信箱',
     resendEmail: '重寄驗證信',
     outboundSentBanner: '驗證信已寄至 {{email}}！請點選信中按鈕，或在下方輸入信裡的 6 位數驗證碼。',
-    outboundNotSentBanner: '系統暫時無法寄信至 {{email}}，請改用下方「由學校信箱寄信認證」完成驗證。',
+    outboundNotSentBanner: '系統暫時無法寄信至 {{email}}，請確認信箱是否正確，或稍後點選「重寄驗證信」再試一次。',
     legacySwitchToOutbound: '改由系統寄驗證信到此信箱',
     otpPlaceholder: '輸入信中 6 位數驗證碼',
     otpSubmit: '確認驗證碼',

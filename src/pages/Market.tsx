@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 
 import { FeedList, FilterBar } from '../components/FeedView.tsx'
 import { Compose } from '../components/Compose.tsx'
@@ -23,7 +23,6 @@ import {
   IconHand,
   IconRefresh,
   IconSchool,
-  IconSparkles,
 } from '../components/Icons.tsx'
 import { tgHapticSelection } from '../lib/telegram.ts'
 
@@ -69,24 +68,7 @@ export function HomePage() {
   }
 
   return (
-    <div className="space-y-4 animate-fw-fade-up">
-      {/* Quick AI Compose Prompt Card */}
-      <Link
-        to="/publish"
-        className="group flex items-center gap-3 rounded-2xl border border-orange-200/80 bg-gradient-to-r from-orange-50/90 via-amber-50/40 to-white px-4 py-3.5 shadow-2xs transition hover:border-orange-300 hover:shadow-sm active:scale-[0.99] dark:border-orange-500/30 dark:from-orange-500/15 dark:via-amber-500/5 dark:to-stone-900"
-      >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-orange-600 to-orange-500 text-white shadow-sm shadow-orange-600/20 transition group-hover:scale-105">
-          <IconSparkles size={18} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-stone-900">{t('homeBanner.title')}</p>
-          <p className="truncate text-xs text-stone-500">{t('homeBanner.subtitle')}</p>
-        </div>
-        <span className="shrink-0 whitespace-nowrap rounded-full bg-orange-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition group-hover:bg-orange-700">
-          {t('homeBanner.cta')}
-        </span>
-      </Link>
-
+    <div className="space-y-3.5 animate-fw-fade-up">
       {/* All / School / Open Marketplace segmented switcher + refresh button */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {featuredSchool ? (

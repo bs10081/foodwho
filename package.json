@@ -1,7 +1,7 @@
 {
   "name": "foodwho",
   "private": true,
-  "version": "0.11.1-beta",
+  "version": "0.12.0-beta",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -22,6 +22,7 @@
   "dependencies": {
     "@types/web-push": "^3.6.4",
     "better-auth": "^1.7.11",
+    "heic-to": "^1.6.7",
     "hono": "^4.13.13",
     "i18next": "^26.5.2",
     "nodemailer": "^10.1.7",

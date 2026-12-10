@@ -865,9 +865,10 @@ export function PostPage() {
             <button
               type="button"
               onClick={() => setSearchParams({}, { replace: true })}
-              className="cursor-pointer text-xs text-stone-400 hover:text-stone-600"
+              aria-label="Close"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-stone-400 hover:bg-stone-100 hover:text-stone-600"
             >
-              ✕
+              <IconX size={14} />
             </button>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -1484,14 +1485,14 @@ export function PostPage() {
                 onChange={(e) => setItemText(e.target.value)}
                 maxLength={200}
                 placeholder={t('postPage.itemInputPlaceholder')}
-                className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
               />
               {/* Qty stepper */}
               <div className="flex items-center justify-between rounded-xl border border-stone-300 bg-stone-50 px-2 py-1 sm:w-32">
                 <button
                   type="button"
                   onClick={() => setQty((q) => Math.max(1, q - 1))}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
+                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
                   aria-label="Decrease quantity"
                 >
                   <IconMinus size={14} />
@@ -1500,7 +1501,7 @@ export function PostPage() {
                 <button
                   type="button"
                   onClick={() => setQty((q) => Math.min(10, q + 1))}
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
+                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
                   aria-label="Increase quantity"
                 >
                   <IconPlus size={14} />
@@ -1514,7 +1515,7 @@ export function PostPage() {
                 onChange={(e) => setNote(e.target.value)}
                 maxLength={200}
                 placeholder={t('postPage.notePlaceholder')}
-                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20"
               />
               <input
                 type="number"
@@ -1523,7 +1524,7 @@ export function PostPage() {
                 value={priceEst}
                 onChange={(e) => setPriceEst(e.target.value)}
                 placeholder={t('actions.pricePrompt')}
-                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-2 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/20"
               />
             </div>
 
@@ -2028,7 +2029,10 @@ export function PostPage() {
                     onChange={(e) => setHostItemPaid(e.target.checked)}
                     className="h-4 w-4 accent-emerald-600"
                   />
-                  <span>💰 {uiLang === 'en' ? 'Already prepaid' : '已先付清'}</span>
+                  <span className="inline-flex items-center gap-1">
+                    <IconDollar size={13} />
+                    {uiLang === 'en' ? 'Already prepaid' : '已先付清'}
+                  </span>
                 </label>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -2142,8 +2146,9 @@ export function PostPage() {
                           </span>
                         )}
                         {b.paid && (
-                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 ring-1 ring-emerald-200/70">
-                            💰 {uiLang === 'en' ? 'Prepaid' : '已付清'}
+                          <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 ring-1 ring-emerald-200/70">
+                            <IconDollar size={10} />
+                            {uiLang === 'en' ? 'Prepaid' : '已付清'}
                           </span>
                         )}
                         {b.note && (

@@ -23,11 +23,13 @@ import {
 } from '../lib/translate.ts'
 import { useToast } from '../lib/toast-context.ts'
 import {
+  IconAlertCircle,
   IconCheck,
   IconCheckCircle,
   IconChevronDown,
   IconChevronRight,
   IconClock,
+  IconDollar,
   IconMapPin,
   IconMinus,
   IconNavigation,
@@ -37,8 +39,10 @@ import {
   IconReceipt,
   IconShoppingBag,
   IconShoppingCart,
+  IconSmile,
   IconSparkles,
   IconStar,
+  IconThumbsUp,
   IconTruck,
   IconUsers,
   IconXCircle,
@@ -394,8 +398,9 @@ function OrderCard({
               {t(row.post.kind === 'offer' ? 'orders.kindOffer' : 'orders.kindRequest')}
             </span>
             {isActive && o.paid_at != null && (
-              <span className="shrink-0 whitespace-nowrap rounded-full bg-emerald-100/90 px-2 py-0.5 text-[10.5px] font-extrabold text-emerald-800">
-                💰 {lang === 'en' ? 'Prepaid' : '已先付清'}
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-100/90 px-2 py-0.5 text-[10.5px] font-extrabold text-emerald-800">
+                <IconDollar size={11} />
+                {lang === 'en' ? 'Prepaid' : '已先付清'}
               </span>
             )}
             <Link
@@ -597,13 +602,15 @@ function OrderCard({
                     </span>
                   )}
                   {e.data?.pickup_location && (
-                    <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">
-                      📍 {e.data.pickup_location}
+                    <span className="inline-flex items-center gap-1 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">
+                      <IconMapPin size={10} />
+                      {e.data.pickup_location}
                     </span>
                   )}
                   {e.data?.eta_at && (
-                    <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-600 tabular-nums">
-                      ⏰ {formatClock(e.data.eta_at, lang)}
+                    <span className="inline-flex items-center gap-1 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-600 tabular-nums">
+                      <IconClock size={10} />
+                      {formatClock(e.data.eta_at, lang)}
                     </span>
                   )}
                   <span className="text-[10px] text-stone-400 tabular-nums">
@@ -654,7 +661,7 @@ function OrderCard({
                       type="button"
                       disabled={busy}
                       onClick={openBuyerComplete}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                      className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
                     >
                       <IconCheck size={14} />
                       {t('orders.buyerCompleteCta')}
@@ -665,7 +672,7 @@ function OrderCard({
                       type="button"
                       disabled={busy}
                       onClick={() => void act('picked_up')}
-                      className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                      className="min-h-9 cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
                     >
                       {t('orders.actions.picked_up')}
                     </button>
@@ -695,18 +702,18 @@ function OrderCard({
                           setBusy(false)
                         }
                       }}
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                      className={`inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
                         o.paid_at != null
                           ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                           : 'border-stone-200 bg-white text-stone-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700'
                       }`}
                     >
-                      <span>💰</span>
+                      <IconDollar size={13} />
                       <span>
                         {o.paid_at != null
                           ? lang === 'en'
-                            ? 'Prepaid ✓'
-                            : '已收款 ✓'
+                            ? 'Prepaid'
+                            : '已收款'
                           : lang === 'en'
                             ? 'Mark prepaid'
                             : '標記已收款'}
@@ -717,7 +724,7 @@ function OrderCard({
                     <button
                       type="button"
                       onClick={openEditOrderPanel}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                      className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
                     >
                       <IconPencil size={12} />
                       {t('orders.editOrderBtn')}
@@ -731,7 +738,7 @@ function OrderCard({
                         setError(null)
                         setPanelMode('note')
                       }}
-                      className="cursor-pointer rounded-xl border border-stone-200 bg-stone-50/80 px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-100"
+                      className="min-h-9 cursor-pointer rounded-xl border border-stone-200 bg-stone-50/80 px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-100"
                     >
                       {t('orders.addNoteBtn')}
                     </button>
@@ -751,7 +758,7 @@ function OrderCard({
                           ? void act('start_buying')
                           : openRunnerPanel(primaryRunnerAction)
                       }
-                      className="cursor-pointer rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-orange-700 disabled:opacity-50"
+                      className="min-h-9 cursor-pointer rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-orange-700 disabled:opacity-50"
                     >
                       {t(`orders.actions.${primaryRunnerAction}`)}
                     </button>
@@ -760,7 +767,7 @@ function OrderCard({
                     <button
                       type="button"
                       onClick={() => openRunnerPanel('progress_update')}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-2 text-xs font-bold text-orange-800 transition hover:bg-orange-100/70"
+                      className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-2 text-xs font-bold text-orange-800 transition hover:bg-orange-100/70"
                     >
                       <IconSparkles size={13} />
                       {t('orders.runnerProgressBtn')}
@@ -791,18 +798,18 @@ function OrderCard({
                           setBusy(false)
                         }
                       }}
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
+                      className={`inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-50 ${
                         o.paid_at != null
                           ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                           : 'border-stone-200 bg-white text-stone-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700'
                       }`}
                     >
-                      <span>💰</span>
+                      <IconDollar size={13} />
                       <span>
                         {o.paid_at != null
                           ? lang === 'en'
-                            ? 'Prepaid ✓'
-                            : '已收款 ✓'
+                            ? 'Prepaid'
+                            : '已收款'
                           : lang === 'en'
                             ? 'Mark prepaid'
                             : '標記已收款'}
@@ -813,7 +820,7 @@ function OrderCard({
                     <button
                       type="button"
                       onClick={openEditOrderPanel}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                      className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
                     >
                       <IconPencil size={12} />
                       {t('orders.editOrderBtn')}
@@ -1284,14 +1291,14 @@ function RunnerGroupBatchBar({
               onChange={(e) => setLoc(e.target.value)}
               maxLength={120}
               placeholder={t('orders.pickupLocPlaceholder')}
-              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs dark:border-stone-700 dark:bg-stone-900"
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-base sm:text-xs dark:border-stone-700 dark:bg-stone-900"
             />
             <input
               value={detail}
               onChange={(e) => setDetail(e.target.value)}
               maxLength={300}
               placeholder={t('orders.detailPlaceholder')}
-              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs dark:border-stone-700 dark:bg-stone-900"
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-base sm:text-xs dark:border-stone-700 dark:bg-stone-900"
             />
           </div>
 
@@ -1369,7 +1376,10 @@ function PostSettleMicroFeedback({ lang }: { lang: string }) {
   if (step === 'thanks') {
     return (
       <div className="mt-2.5 flex items-center justify-between rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-[11.5px] font-semibold text-emerald-800 animate-fw-fade-up">
-        <span>{isEn ? 'Thanks for the quick feedback! 🙌' : '感謝你的回饋！我們會持續越做越順 🙌'}</span>
+        <span className="inline-flex items-center gap-1.5">
+          <IconCheckCircle size={14} className="shrink-0" />
+          {isEn ? 'Thanks for the quick feedback!' : '感謝你的回饋！我們會持續越做越順'}
+        </span>
         <button
           type="button"
           onClick={() => setDismissed(true)}
@@ -1388,30 +1398,33 @@ function PostSettleMicroFeedback({ lang }: { lang: string }) {
           <span className="font-semibold text-stone-700">
             {isEn ? 'How smooth was this order?' : '這次順路代買流程順手嗎？'}
           </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={busy}
               onClick={() => void sendRating('great', isEn ? 'Smooth order (great)' : '結清微回饋：超順')}
-              className="cursor-pointer rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-emerald-300 hover:bg-emerald-50"
+              className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-emerald-300 hover:bg-emerald-50"
             >
-              😍 {isEn ? 'Great' : '超順'}
+              <IconThumbsUp size={12} className="text-emerald-600" />
+              {isEn ? 'Great' : '超順'}
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => void sendRating('ok', isEn ? 'Order was okay' : '結清微回饋：還行')}
-              className="cursor-pointer rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-amber-300 hover:bg-amber-50"
+              className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-amber-300 hover:bg-amber-50"
             >
-              🙂 {isEn ? 'Okay' : '還行'}
+              <IconSmile size={12} className="text-amber-600" />
+              {isEn ? 'Okay' : '還行'}
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => setStep('rough_input')}
-              className="cursor-pointer rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50"
+              className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50"
             >
-              😅 {isEn ? 'Rough' : '有點卡'}
+              <IconAlertCircle size={12} className="text-orange-600" />
+              {isEn ? 'Rough' : '有點卡'}
             </button>
           </div>
         </div>
@@ -1427,18 +1440,18 @@ function PostSettleMicroFeedback({ lang }: { lang: string }) {
           <p className="font-semibold text-stone-700">
             {isEn ? 'Where did it feel clunky? Tell us in one line:' : '哪個步驟覺得卡卡的？一句話告訴我們：'}
           </p>
-          <div className="flex gap-1.5">
+          <div className="flex gap-2">
             <input
               value={note}
               onChange={(e) => setNote(e.target.value)}
               maxLength={300}
               placeholder={isEn ? 'e.g. hard to find the chat button...' : '例：剛剛找不太到填金額的地方…'}
-              className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs focus:border-orange-500 focus:outline-none"
+              className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-base sm:text-xs focus:border-orange-500 focus:outline-none"
             />
             <button
               type="submit"
               disabled={busy || note.trim().length < 2}
-              className="shrink-0 cursor-pointer rounded-xl bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
+              className="min-h-9 shrink-0 cursor-pointer rounded-xl bg-orange-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-50"
             >
               {isEn ? 'Send' : '送出'}
             </button>

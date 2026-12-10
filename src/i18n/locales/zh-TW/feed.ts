@@ -433,7 +433,7 @@ export default {
     photoCountBadge: '{{count}} 張原圖',
     tapToZoom: '點選可放大檢視',
     maxImagesHint: '每篇貼文最多可上傳 5 張菜單照片。',
-    uploadFailed: '圖片上傳失敗，請確認檔案小於 5 MB 並為 JPG／PNG／WebP 格式。',
+    uploadFailed: '圖片上傳失敗，請確認檔案小於 5 MB 並為 JPG／PNG／WebP／HEIC 格式。',
     translateItemsBtn: '翻譯品項',
   },
   postEdit: {

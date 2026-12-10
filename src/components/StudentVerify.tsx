@@ -3,12 +3,9 @@ import { useTranslation } from 'react-i18next'
 
 import { api, ApiError } from '../lib/api.ts'
 import { invalidateCache } from '../lib/cache.ts'
-import { copyToClipboard } from '../lib/share.ts'
 import { useToast } from '../lib/toast-context.ts'
 import {
   IconCheck,
-  IconChevronDown,
-  IconCopy,
   IconMail,
   IconRefresh,
   IconSchool,
@@ -34,8 +31,6 @@ export function StudentVerifyPanel() {
   const [otp, setOtp] = useState('')
   const [busy, setBusy] = useState(false)
   const [verifyingOtp, setVerifyingOtp] = useState(false)
-  const [checking, setChecking] = useState(false)
-  const [checkedAt, setCheckedAt] = useState<number | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [otpErr, setOtpErr] = useState<string | null>(null)
 
@@ -89,7 +84,6 @@ export function StudentVerifyPanel() {
     setBusy(true)
     setErr(null)
     setOtpErr(null)
-    setCheckedAt(null)
     try {
       const r = await api<Status>('/api/me/verify-school', {
         method: 'POST',
@@ -148,25 +142,10 @@ export function StudentVerifyPanel() {
       const r = await api<Status>('/api/me/verify-school', { method: 'DELETE' })
       setSt(r)
       setOtp('')
-      setCheckedAt(null)
     } catch {
       setErr(t('studentVerify.failed'))
     } finally {
       setBusy(false)
-    }
-  }
-
-  async function check() {
-    setChecking(true)
-    try {
-      const r = await load()
-      if (r?.status === 'verified') {
-        toast(t('studentVerify.verifiedToast'))
-      } else {
-        setCheckedAt(Date.now())
-      }
-    } finally {
-      setChecking(false)
     }
   }
 
@@ -184,11 +163,6 @@ export function StudentVerifyPanel() {
       </section>
     )
   }
-
-  const verifyAddress = st.address || 'verify@shareby.cc'
-  const mailtoHref = st.code
-    ? `mailto:${verifyAddress}?subject=${encodeURIComponent(`Foodwho 學生認證 ${st.code}`)}&body=${encodeURIComponent(st.code)}`
-    : `mailto:${verifyAddress}`
 
   return (
     <section className="rounded-3xl border border-stone-200/80 bg-white p-5 shadow-xs">
@@ -286,86 +260,6 @@ export function StudentVerifyPanel() {
               </button>
             )
           )}
-
-          {/* Fallback path: inbound email from school mailbox -> Cloudflare Email Routing */}
-          <details
-            open={!st.outboundSent}
-            className="group rounded-2xl border border-stone-200/80 bg-stone-50/50 p-3.5"
-          >
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-stone-700">
-              <span>{t('studentVerify.inboundToggle')}</span>
-              <IconChevronDown
-                size={15}
-                className="text-stone-400 transition-transform group-open:rotate-180"
-              />
-            </summary>
-            <div className="mt-3 space-y-3">
-              <p className="rounded-xl bg-amber-50 p-2.5 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200/70">
-                {t('studentVerify.pendingInstructions', { address: verifyAddress })}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs text-stone-700">
-                <span>{t('studentVerify.addressLabel')}：</span>
-                <code className="break-all rounded-xl bg-white px-2.5 py-1 font-mono text-xs font-bold text-stone-900 ring-1 ring-stone-200">
-                  {verifyAddress}
-                </code>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (await copyToClipboard(verifyAddress)) {
-                      toast(t('studentVerify.addressCopied'))
-                    }
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-600 hover:bg-stone-50"
-                >
-                  <IconCopy size={12} />
-                  {t('studentVerify.copyAddress')}
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs text-stone-700">
-                <span>{t('studentVerify.codeLabel')}：</span>
-                <code className="rounded-xl bg-white px-3 py-1 font-mono text-sm font-bold text-stone-900 ring-1 ring-stone-200">
-                  {st.code}
-                </code>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (st.code && (await copyToClipboard(st.code))) {
-                      toast(t('studentVerify.codeCopied'))
-                    }
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold text-stone-600 hover:bg-stone-50"
-                >
-                  <IconCopy size={12} />
-                  {t('studentVerify.copyCode')}
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={mailtoHref}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-stone-800"
-                >
-                  <IconMail size={13} />
-                  {t('studentVerify.openMailApp')}
-                </a>
-                <button
-                  type="button"
-                  onClick={() => void check()}
-                  disabled={checking}
-                  className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
-                >
-                  {checking ? t('studentVerify.checking') : t('studentVerify.check')}
-                </button>
-                {checkedAt != null && (
-                  <span className="text-xs text-stone-500">
-                    {t('studentVerify.stillPendingHint', { address: verifyAddress })}
-                  </span>
-                )}
-              </div>
-            </div>
-          </details>
 
           {err && <p className="text-xs font-medium text-red-700">{err}</p>}
         </div>

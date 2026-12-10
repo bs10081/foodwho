@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.11.1-beta'
+export const APP_VERSION = '0.12.0-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,35 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.12.0-beta',
+    stage: 'Beta',
+    date: '2026-12-10',
+    title: '極簡減法設計系統升級與跨裝置瀏覽器體驗重構',
+    summary: '全面精簡版面雜訊、釐清買家與跑腿者動線，並針對 iPhone Safari、Android Chrome、桌機 Chrome 與 Mac Safari 全面優化觸控與對比度。',
+    sections: [
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: '首頁與探索動態做減法：重要順路團一眼看見',
+            detail:
+              '移除上方佔空間的大型橫幅，將篩選列收斂為單一橫向滑動條，電腦版升級為雙欄卡片格線；每張貼文卡精簡為「發起人／狀態」、「店家與時間名額」、「主要操作」三大區域，次要動作收入右上角選單。',
+          },
+          {
+            title: '跨裝置與跨瀏覽器操作手感全面統一',
+            detail:
+              '全面補齊手機安全區間距、44px 舒適觸控按鈕、防止 iPhone Safari 點擊輸入框自動放大的字體設定，以及桌機鍵盤聚焦外框與手型游標。',
+          },
+          {
+            title: '清除介面原生表情符號，改用統一向量圖示',
+            detail:
+              '將貼文、訂單與回饋按鈕上的雜亂表情符號替換為一致的向量圖示，在淺色與暖炭黑深色模式下都更乾淨好讀。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.11.0-beta',
     stage: 'Beta',
@@ -489,6 +518,30 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.12.0-beta',
+    stage: 'Beta',
+    date: '2026-12-10',
+    title: 'Subtraction-First UI Design System & Cross-Browser Polish',
+    summary: 'Removed visual clutter across the feed and shell, clarified buyer and runner flows, and tuned touch targets, focus rings, and safe areas for iPhone Safari, Android Chrome, PC Chrome, and Mac Safari.',
+    sections: [
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'Cleaner Explore feed & 3-zone Post Cards',
+            detail:
+              'Removed the oversized home banner so open runs appear immediately above the fold, consolidated filters into a single scrollable strip, upgraded desktop feeds to a 2-column grid, and tucked secondary actions into a clean overflow menu.',
+          },
+          {
+            title: 'Cross-browser & mobile ergonomics',
+            detail:
+              'Added consistent 44px touch targets, safe-area inset handling, 16px mobile inputs to prevent iOS Safari auto-zoom, crisp focus-visible rings, and consistent SVG icons replacing raw UI emojis.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.11.0-beta',
     stage: 'Beta',

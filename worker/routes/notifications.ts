@@ -44,13 +44,13 @@ notifications.get('/', async (c) => {
   const user = c.get('user')
   const res = await c.env.DB.prepare(
     `SELECT id, dedupe_key, kind, post_id, payload, read_at, created_at
-     FROM notifications WHERE user_id = ?
+     FROM notifications WHERE user_id = ? AND kind != 'chat_message'
      ORDER BY created_at DESC LIMIT 50`,
   )
     .bind(user.id)
     .all<NotifDbRow>()
   const unread = await c.env.DB.prepare(
-    'SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL',
+    `SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL AND kind != 'chat_message'`,
   )
     .bind(user.id)
     .first<{ n: number }>()

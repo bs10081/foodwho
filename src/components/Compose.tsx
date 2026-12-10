@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { api, ApiError, type Lab, type PickupPoint } from '../lib/api.ts'
 import type { MenuImage, MenuItem, PostKind } from '../lib/feed-types.ts'
-import { menuImagePayload, toMenuImage, uploadMenuPhoto } from '../lib/image-upload.ts'
+import { MENU_IMAGE_ACCEPT, menuImagePayload, toMenuImage, uploadMenuPhoto } from '../lib/image-upload.ts'
 import { formatClock } from '../lib/time.ts'
 import { ImageLightbox } from './ImageLightbox.tsx'
 import {
@@ -711,7 +711,7 @@ export function Compose({
                   ? t('compose.bodyPlaceholderOffer')
                   : t('compose.bodyPlaceholderRequest')
               }
-              className="w-full resize-y rounded-2xl border border-stone-300 bg-white px-4 py-3 text-[15px] leading-relaxed text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+              className="w-full resize-y rounded-2xl border border-stone-300 bg-white px-4 py-3 text-base sm:text-[15px] leading-relaxed text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
             />
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1137,7 +1137,7 @@ export function Compose({
                 }}
                 maxLength={80}
                 placeholder={t('compose.storeSearchPlaceholder')}
-                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 py-2.5 pl-8 pr-8 text-xs font-medium text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/15"
+                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 py-2.5 pl-8 pr-8 text-base sm:text-xs font-medium text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/15"
               />
               {(storeQuery || aiStore) && (
                 <button
@@ -1242,7 +1242,7 @@ export function Compose({
                 {ocrBusy ? t('compose.ocrBusy') : t('compose.ocrButton')}
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept={MENU_IMAGE_ACCEPT}
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0]
@@ -1263,7 +1263,7 @@ export function Compose({
                   onChange={(e) => setMenuUrl(e.target.value)}
                   maxLength={500}
                   placeholder={t('menu.menuUrlPlaceholder')}
-                  className="w-full min-w-0 rounded-xl border border-stone-200 bg-stone-50/70 py-2 pl-8 pr-3 text-xs text-stone-800 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none"
+                  className="w-full min-w-0 rounded-xl border border-stone-200 bg-stone-50/70 py-2 pl-8 pr-3 text-base sm:text-xs text-stone-800 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -1281,7 +1281,7 @@ export function Compose({
                   scheduleLinkResolve(e.target.value)
                 }}
                 placeholder={t('compose.mapsLinkPlaceholder')}
-                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 py-2 pl-8 pr-3 text-xs text-stone-800 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-stone-200 bg-stone-50/70 py-2 pl-8 pr-3 text-base sm:text-xs text-stone-800 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none"
               />
             </div>
 
@@ -1581,7 +1581,7 @@ export function Compose({
           <button
             type="submit"
             disabled={status === 'posting'}
-            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-600 to-orange-500 px-6 py-3 text-sm font-bold text-white shadow-sm shadow-orange-600/25 transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.98] disabled:opacity-50"
+            className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-600 to-orange-500 px-6 py-3 text-sm font-bold text-white shadow-sm shadow-orange-600/25 transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.98] disabled:opacity-50"
           >
             <IconPlus size={16} />
             {status === 'posting' ? t('compose.posting') : t('compose.submitAndShare')}

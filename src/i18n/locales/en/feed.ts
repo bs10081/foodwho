@@ -433,7 +433,7 @@ export default {
     photoCountBadge: '{{count}} photo(s)',
     tapToZoom: 'Tap to zoom',
     maxImagesHint: 'Up to 5 menu photos per post.',
-    uploadFailed: 'Upload failed — please choose a JPG, PNG, or WebP image under 5 MB.',
+    uploadFailed: 'Upload failed — please choose a JPG, PNG, WebP, or HEIC image under 5 MB.',
     translateItemsBtn: 'Translate items',
   },
   postEdit: {

@@ -143,6 +143,10 @@ export function CommentsThread({
   const [now] = useState(() => Date.now())
   const inputRef = useRef<HTMLInputElement>(null)
   const lastMentionSeq = useRef(0)
+  const onCountChangeRef = useRef(onCountChange)
+  useEffect(() => {
+    onCountChangeRef.current = onCountChange
+  }, [onCountChange])
 
   useEffect(() => {
     if (!draftMention || draftMention.seq === lastMentionSeq.current) return
@@ -158,11 +162,11 @@ export function CommentsThread({
     try {
       const res = await api<{ comments: PostComment[] }>(`/api/posts/${postId}/comments`)
       setComments(res.comments)
-      onCountChange?.(res.comments.length)
+      onCountChangeRef.current?.(res.comments.length)
     } catch {
       setComments([])
     }
-  }, [postId, onCountChange])
+  }, [postId])
 
   useEffect(() => {
     let active = true
@@ -170,7 +174,7 @@ export function CommentsThread({
       .then((res) => {
         if (!active) return
         setComments(res.comments)
-        onCountChange?.(res.comments.length)
+        onCountChangeRef.current?.(res.comments.length)
       })
       .catch(() => {
         if (active) setComments([])
@@ -178,7 +182,7 @@ export function CommentsThread({
     return () => {
       active = false
     }
-  }, [postId, onCountChange, refreshTick])
+  }, [postId, refreshTick])
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()

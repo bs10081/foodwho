@@ -16,14 +16,15 @@ import {
   IconMapPin,
   IconPlus,
   IconRefresh,
-  IconSchool,
   IconShoppingBag,
   IconSparkles,
   IconStore,
 } from './Icons.tsx'
 
 /**
- * Modern FilterBar: horizontal-scrollable chip rails on mobile + quick post kind filter.
+ * Compact, subtraction-first FilterBar:
+ * - Single horizontal-scrollable strip for Kind + Area chips (44px-friendly touch targets)
+ * - Compact select dropdown for Community/Lab only when present
  */
 export function FilterBar({
   areas,
@@ -47,118 +48,125 @@ export function FilterBar({
   const { t } = useTranslation('feed')
   const chip = (active: boolean) =>
     active
-      ? 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95 dark:bg-stone-100 dark:text-stone-900'
-      : 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-stone-200/90 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900 active:scale-95'
+      ? 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95 dark:bg-stone-100 dark:text-stone-900'
+      : 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-stone-200/90 bg-white px-3.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900 active:scale-95 dark:border-stone-700 dark:bg-stone-800/80 dark:text-stone-300 dark:hover:bg-stone-800'
+
+  const hasKinds = Boolean(onKindFilter)
+  const hasAreas = areas.length > 0
+
+  if (!hasKinds && !hasAreas && labs.length === 0) return null
 
   return (
-    <div className="space-y-2.5">
-      {onKindFilter && (
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <button
-            type="button"
-            className={chip(kindFilter === null)}
-            onClick={() => {
-              tgHapticSelection()
-              onKindFilter(null)
-            }}
-          >
-            <IconSparkles size={12} />
-            {t('filter.allKinds')}
-          </button>
-          <button
-            type="button"
-            className={
-              kindFilter === 'offer'
-                ? 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95'
-                : 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-orange-200/80 bg-orange-50/50 px-3.5 py-1.5 text-xs font-semibold text-orange-800 transition hover:bg-orange-100/70 active:scale-95'
-            }
-            onClick={() => {
-              tgHapticSelection()
-              onKindFilter(kindFilter === 'offer' ? null : 'offer')
-            }}
-          >
-            <IconShoppingBag size={12} />
-            {t('kind.offer')}
-          </button>
-          <button
-            type="button"
-            className={
-              kindFilter === 'request'
-                ? 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95'
-                : 'inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/50 px-3.5 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100/70 active:scale-95'
-            }
-            onClick={() => {
-              tgHapticSelection()
-              onKindFilter(kindFilter === 'request' ? null : 'request')
-            }}
-          >
-            <IconHand size={12} />
-            {t('kind.request')}
-          </button>
-        </div>
-      )}
+    <div className="flex flex-wrap items-center gap-2">
+      {(hasKinds || hasAreas) && (
+        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-0.5">
+          {onKindFilter && (
+            <>
+              <button
+                type="button"
+                className={chip(kindFilter === null)}
+                onClick={() => {
+                  tgHapticSelection()
+                  onKindFilter(null)
+                }}
+              >
+                <IconSparkles size={12} />
+                {t('filter.allKinds')}
+              </button>
+              <button
+                type="button"
+                className={
+                  kindFilter === 'offer'
+                    ? 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95'
+                    : 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-orange-200/80 bg-orange-50/60 px-3.5 py-1.5 text-xs font-semibold text-orange-800 transition hover:bg-orange-100/70 active:scale-95 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300'
+                }
+                onClick={() => {
+                  tgHapticSelection()
+                  onKindFilter(kindFilter === 'offer' ? null : 'offer')
+                }}
+              >
+                <IconShoppingBag size={12} />
+                {t('kind.offer')}
+              </button>
+              <button
+                type="button"
+                className={
+                  kindFilter === 'request'
+                    ? 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95'
+                    : 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-sky-200/80 bg-sky-50/60 px-3.5 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100/70 active:scale-95 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300'
+                }
+                onClick={() => {
+                  tgHapticSelection()
+                  onKindFilter(kindFilter === 'request' ? null : 'request')
+                }}
+              >
+                <IconHand size={12} />
+                {t('kind.request')}
+              </button>
+            </>
+          )}
 
-      {areas.length > 0 && (
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <span className="shrink-0 text-[11px] font-bold text-stone-400">{t('filter.area')}</span>
-          <button
-            type="button"
-            className={chip(area === null)}
-            onClick={() => {
-              tgHapticSelection()
-              onArea(null)
-            }}
-          >
-            {t('filter.allAreas')}
-          </button>
-          {areas.map((a) => (
-            <button
-              key={a.area}
-              type="button"
-              className={chip(area === a.area)}
-              onClick={() => {
-                tgHapticSelection()
-                onArea(area === a.area ? null : a.area)
-              }}
-            >
-              <IconMapPin size={11} className={area === a.area ? 'text-orange-400' : 'text-stone-400'} />
-              {a.area}
-              {a.posts > 0 && <span className="opacity-60 tabular-nums">{a.posts}</span>}
-            </button>
-          ))}
+          {hasKinds && hasAreas && (
+            <span
+              aria-hidden="true"
+              className="mx-0.5 h-5 w-px shrink-0 bg-stone-200 dark:bg-stone-700"
+            />
+          )}
+
+          {hasAreas && (
+            <>
+              {!hasKinds && (
+                <button
+                  type="button"
+                  className={chip(area === null)}
+                  onClick={() => {
+                    tgHapticSelection()
+                    onArea(null)
+                  }}
+                >
+                  {t('filter.allAreas')}
+                </button>
+              )}
+              {areas.map((a) => (
+                <button
+                  key={a.area}
+                  type="button"
+                  className={chip(area === a.area)}
+                  onClick={() => {
+                    tgHapticSelection()
+                    onArea(area === a.area ? null : a.area)
+                  }}
+                >
+                  <IconMapPin
+                    size={12}
+                    className={area === a.area ? 'text-orange-400' : 'text-stone-400'}
+                  />
+                  {a.area}
+                  {a.posts > 0 && <span className="opacity-60 tabular-nums">{a.posts}</span>}
+                </button>
+              ))}
+            </>
+          )}
         </div>
       )}
 
       {labs.length > 0 && (
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <span className="shrink-0 text-[11px] font-bold text-stone-400">
-            {t('filter.community')}
-          </span>
-          <button
-            type="button"
-            className={chip(lab === null)}
-            onClick={() => {
-              tgHapticSelection()
-              onLab(null)
-            }}
-          >
-            {t('filter.allCommunities')}
-          </button>
+        <select
+          aria-label={t('filter.community')}
+          value={lab ?? ''}
+          onChange={(e) => {
+            tgHapticSelection()
+            onLab(e.target.value || null)
+          }}
+          className="min-h-9 shrink-0 cursor-pointer rounded-full border border-stone-200/90 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-stone-300 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+        >
+          <option value="">{t('filter.allCommunities')}</option>
           {labs.map((l) => (
-            <button
-              key={l.id}
-              type="button"
-              className={chip(lab === l.id)}
-              onClick={() => {
-                tgHapticSelection()
-                onLab(lab === l.id ? null : l.id)
-              }}
-            >
-              <IconSchool size={11} className={lab === l.id ? 'text-orange-400' : 'text-stone-400'} />
+            <option key={l.id} value={l.id}>
               {l.name}
-            </button>
+            </option>
           ))}
-        </div>
+        </select>
       )}
     </div>
   )
@@ -193,22 +201,22 @@ export function FeedList({
 
   if (state === 'loading') {
     return (
-      <div className="space-y-3" aria-busy="true">
-        {[0, 1, 2].map((i) => (
+      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2" aria-busy="true">
+        {[0, 1, 2, 3].map((i) => (
           <div
             key={i}
-            className="rounded-2xl border border-stone-200/70 bg-white p-4 shadow-2xs"
+            className="rounded-2xl border border-stone-200/70 bg-white p-4 shadow-2xs dark:border-stone-800 dark:bg-stone-900"
           >
             <div className="flex items-center gap-2.5">
-              <div className="h-7 w-7 rounded-full fw-skeleton" />
+              <div className="h-8 w-8 rounded-full fw-skeleton" />
               <div className="h-4 w-24 rounded-full fw-skeleton" />
               <div className="ml-auto h-5 w-16 rounded-full fw-skeleton" />
             </div>
             <div className="mt-3 h-4 w-4/5 rounded-lg fw-skeleton" />
             <div className="mt-2 h-4 w-3/5 rounded-lg fw-skeleton" />
-            <div className="mt-4 flex gap-2 border-t border-stone-100 pt-3">
-              <div className="h-8 w-24 rounded-xl fw-skeleton" />
-              <div className="ml-auto h-8 w-16 rounded-xl fw-skeleton" />
+            <div className="mt-4 flex gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
+              <div className="h-9 w-24 rounded-xl fw-skeleton" />
+              <div className="ml-auto h-9 w-16 rounded-xl fw-skeleton" />
             </div>
           </div>
         ))}
@@ -218,13 +226,13 @@ export function FeedList({
 
   if (state === 'error') {
     return (
-      <div className="rounded-2xl border border-red-200 bg-red-50/80 p-5 text-center text-sm text-red-800">
+      <div className="rounded-2xl border border-red-200 bg-red-50/80 p-5 text-center text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
         <p className="font-semibold">{t('loadError')}</p>
         <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
           <button
             type="button"
             onClick={onChanged}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50"
+            className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50"
           >
             <IconRefresh size={13} />
             {t('retry')}
@@ -232,7 +240,7 @@ export function FeedList({
           <button
             type="button"
             onClick={() => openFeedbackModal({ category: 'bug' })}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-50"
+            className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-50"
           >
             {uiLang === 'en' ? 'Report issue' : '回報異常'}
           </button>
@@ -255,7 +263,7 @@ export function FeedList({
     return (
       <div className="space-y-5">
         {activePosts.length > 0 ? (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
             {activePosts.map((p) => (
               <PostCard
                 key={p.id}
@@ -396,7 +404,7 @@ export function FeedList({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
       {posts.map((p) => (
         <PostCard
           key={p.id}

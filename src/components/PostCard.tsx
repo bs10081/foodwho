@@ -14,7 +14,7 @@ import {
   formatCountdown,
   formatRelative,
 } from '../lib/time.ts'
-import { CommentsThread, ReactionBar } from './CommentsSection.tsx'
+import { CommentsThread } from './CommentsSection.tsx'
 import { CutoffControlBar } from './CutoffControlBar.tsx'
 import { InlineTranslate } from './InlineTranslate.tsx'
 import { ReputationBadge, ReputationModal } from './ReputationCard.tsx'
@@ -45,6 +45,7 @@ import {
   IconMapPin,
   IconMessage,
   IconMinus,
+  IconMoreHorizontal,
   IconPencil,
   IconPlus,
   IconSchool,
@@ -120,8 +121,32 @@ export const PostCard = memo(function PostCard({
     commentCountOverride?.postId === post.id ? commentCountOverride.count : (post.comment_count ?? 0)
   const [reportOpen, setReportOpen] = useState(false)
   const [repOpen, setRepOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreRef = useRef<HTMLDivElement>(null)
   const [confirmHide, setConfirmHide] = useState(false)
   const [hiding, setHiding] = useState(false)
+
+  useEffect(() => {
+    if (!moreOpen) return
+    const onDocClick = (e: MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false)
+        setConfirmHide(false)
+      }
+    }
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoreOpen(false)
+        setConfirmHide(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocClick)
+    window.addEventListener('keydown', onEsc)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      window.removeEventListener('keydown', onEsc)
+    }
+  }, [moreOpen])
   const [itemText, setItemText] = useState('')
   const [qty, setQty] = useState(1)
   const [priceEst, setPriceEst] = useState('')
@@ -338,11 +363,11 @@ export const PostCard = memo(function PostCard({
         />
 
         <div className="p-4 pl-5">
-          {/* Card Header */}
+          {/* Zone 1: Card Header */}
           <header className="flex items-start justify-between gap-2 text-xs">
-            <div className="flex min-w-0 flex-1 items-start gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <span
-                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${avatarTone(post.author_name)}`}
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${avatarTone(post.author_name)}`}
               >
                 {avatarInitial(post.author_name)}
               </span>
@@ -351,7 +376,7 @@ export const PostCard = memo(function PostCard({
                 <button
                   type="button"
                   onClick={() => setRepOpen(true)}
-                  className="max-w-full cursor-pointer truncate font-bold text-stone-900 underline-offset-2 hover:underline"
+                  className="max-w-full cursor-pointer truncate font-bold text-stone-900 underline-offset-2 hover:underline dark:text-stone-100"
                   title={t('reputation.viewProfile')}
                 >
                   {post.author_name}
@@ -366,14 +391,14 @@ export const PostCard = memo(function PostCard({
                 <span
                   className={
                     isOffer
-                      ? 'whitespace-nowrap rounded-full bg-orange-100/90 px-2 py-0.5 text-[11px] font-bold text-orange-800'
-                      : 'whitespace-nowrap rounded-full bg-sky-100/90 px-2 py-0.5 text-[11px] font-bold text-sky-800'
+                      ? 'whitespace-nowrap rounded-full bg-orange-100/90 px-2 py-0.5 text-[11px] font-bold text-orange-800 dark:bg-orange-500/20 dark:text-orange-300'
+                      : 'whitespace-nowrap rounded-full bg-sky-100/90 px-2 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300'
                   }
                 >
                   {t(`kind.${post.kind}`)}
                 </span>
                 {post.school_name && (
-                  <span className="inline-flex max-w-full items-center gap-0.5 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                  <span className="inline-flex max-w-full items-center gap-0.5 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                     <IconSchool size={11} className="shrink-0" />
                     <span className="truncate">
                       <InlineTranslate
@@ -386,42 +411,125 @@ export const PostCard = memo(function PostCard({
                   </span>
                 )}
                 {post.mine > 0 && (
-                  <span className="whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                  <span className="whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
                     {t('mineBadge')}
                   </span>
                 )}
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span
-                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
-                  STATUS_STYLE[effectiveStatus] ?? ''
-                }`}
-              >
-                {effectiveStatus === 'open' && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            <div className="flex shrink-0 items-center gap-1">
+              {effectiveStatus !== 'open' && (
+                <span
+                  className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+                    STATUS_STYLE[effectiveStatus] ?? ''
+                  }`}
+                >
+                  {t(`status.${effectiveStatus}`)}
+                </span>
+              )}
+              <div ref={moreRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMoreOpen((v) => !v)}
+                  aria-expanded={moreOpen}
+                  aria-label={t('share.button')}
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-stone-800 dark:hover:text-stone-200"
+                >
+                  <IconMoreHorizontal size={18} />
+                </button>
+                {moreOpen && (
+                  <div className="animate-fw-pop absolute right-0 top-10 z-20 w-48 overflow-hidden rounded-2xl border border-stone-200/90 bg-white p-1.5 text-xs shadow-xl dark:border-stone-700 dark:bg-stone-900">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false)
+                        setShareOpen(true)
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-stone-700 transition hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800"
+                    >
+                      <IconShare size={14} className="text-orange-500" />
+                      {t('share.button')}
+                    </button>
+                    {signedIn && !isAuthor && post.author_id != null && (
+                      <>
+                        <Link
+                          to={`/requests?to=${post.author_id}&toName=${encodeURIComponent(post.author_name)}&post=${post.id}`}
+                          onClick={() => setMoreOpen(false)}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 font-semibold text-stone-700 transition hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800"
+                        >
+                          <IconSend size={14} className="text-orange-500" />
+                          {t('actions.sendRequest')}
+                        </Link>
+                        <button
+                          type="button"
+                          disabled={reported}
+                          onClick={() => {
+                            setMoreOpen(false)
+                            setReportOpen(true)
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-stone-600 transition hover:bg-red-50 hover:text-red-700 disabled:opacity-50 dark:text-stone-300 dark:hover:bg-red-500/15"
+                        >
+                          <IconFlag size={14} />
+                          {reported ? t('actions.reported') : t('actions.report')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoreOpen(false)
+                            void blockAuthor()
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-stone-600 transition hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-stone-800"
+                        >
+                          <IconBan size={14} />
+                          {t('actions.blockAuthor')}
+                        </button>
+                      </>
+                    )}
+                    {signedIn && isAdmin && (
+                      <div className="mt-1 border-t border-stone-100 pt-1 dark:border-stone-800">
+                        {confirmHide ? (
+                          <div className="flex items-center gap-1.5 px-2 py-1">
+                            <button
+                              type="button"
+                              disabled={hiding}
+                              onClick={() => void adminHidePost()}
+                              className="flex-1 cursor-pointer rounded-lg bg-red-600 px-2 py-1.5 font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                            >
+                              {t('adminMod.confirmHide')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmHide(false)}
+                              className="cursor-pointer rounded-lg bg-stone-100 px-2 py-1.5 font-semibold text-stone-600 hover:bg-stone-200 dark:bg-stone-800 dark:text-stone-300"
+                            >
+                              {t('actions.cancel')}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmHide(true)}
+                            className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-red-700 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/15"
+                          >
+                            <IconShield size={14} />
+                            {t('adminMod.hidePost')}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
-                {t(`status.${effectiveStatus}`)}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShareOpen(true)}
-                className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-stone-400 transition hover:bg-stone-100 hover:text-orange-600"
-                title={t('share.button')}
-                aria-label={t('share.button')}
-              >
-                <IconShare size={15} />
-              </button>
+              </div>
             </div>
           </header>
 
-          {/* Store pill + Google Maps button + Body */}
-          <div className="mt-3">
+          {/* Zone 2: Core Body */}
+          <div className="mt-2.5">
             {post.store_name && (() => {
               const mapsHref = storeMapsHref(post.store_maps_uri, post.store_name)
               return (
-                <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                <div className="mb-2 flex flex-wrap items-center gap-1.5">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-3 py-1 text-xs font-bold text-stone-800 dark:bg-stone-800 dark:text-stone-100">
                     <IconStore size={12} className="text-orange-600" />
                     <InlineTranslate
@@ -446,12 +554,12 @@ export const PostCard = memo(function PostCard({
                       className="inline-flex items-center gap-1 rounded-full border border-stone-200/90 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-stone-700 dark:bg-stone-800/80 dark:text-stone-200 dark:hover:border-orange-500/50 dark:hover:text-orange-300"
                     >
                       <IconMapPin size={11} className="text-orange-600" />
-                      Google Maps
+                      Maps
                       <IconExternalLink size={10} className="opacity-65" />
                     </a>
                   )}
                   {post.fee_offered != null && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200/70 tabular-nums">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200/70 tabular-nums dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30">
                       <IconDollar size={12} />
                       {t('feeBadge', { fee: post.fee_offered })}
                     </span>
@@ -487,7 +595,7 @@ export const PostCard = memo(function PostCard({
                   }}
                   className="block cursor-pointer group/link"
                 >
-                  <p className="whitespace-pre-wrap break-words text-[14.5px] leading-relaxed text-stone-800 transition group-hover/link:text-stone-950">
+                  <p className="whitespace-pre-wrap break-words text-[14.5px] leading-relaxed text-stone-800 transition group-hover/link:text-stone-950 dark:text-stone-200 dark:group-hover/link:text-white">
                     {linkifiedNode}
                   </p>
                 </div>
@@ -495,8 +603,8 @@ export const PostCard = memo(function PostCard({
             />
           </div>
 
-          {/* Metadata pills strip */}
-          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-stone-500">
+          {/* Single metadata line */}
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-stone-500 dark:text-stone-400">
             {post.cutoff_at != null && (
               <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 tabular-nums">
                 <span className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -509,8 +617,8 @@ export const PostCard = memo(function PostCard({
                   <span
                     className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold leading-snug ${
                       countdown.urgent
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-orange-50 text-orange-700'
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                        : 'bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300'
                     }`}
                   >
                     {countdown.label}
@@ -551,7 +659,7 @@ export const PostCard = memo(function PostCard({
               </span>
             )}
             {!post.store_name && post.fee_offered != null && (
-              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700 ring-1 ring-emerald-200/70 tabular-nums">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700 ring-1 ring-emerald-200/70 tabular-nums dark:bg-emerald-500/15 dark:text-emerald-300">
                 {t('feeBadge', { fee: post.fee_offered })}
               </span>
             )}
@@ -563,26 +671,25 @@ export const PostCard = memo(function PostCard({
           {/* Capacity progress bar (when offer has seat cap) */}
           {seatPct != null && (
             <div className="mt-2.5 flex items-center gap-2.5">
-              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-stone-100">
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-stone-100 dark:bg-stone-800">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-400 transition-all"
                   style={{ width: `${seatPct}%` }}
                 />
               </div>
-              <span className="text-[11px] font-bold text-stone-500 tabular-nums">
+              <span className="text-[11px] font-bold text-stone-500 tabular-nums dark:text-stone-400">
                 {post.join_count} / {post.capacity}
               </span>
             </div>
           )}
 
-          {/* Action Row */}
-          <footer className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3">
-            {/* Primary interactive buttons */}
+          {/* Zone 3: Primary Action Footer */}
+          <footer className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
             {signedIn && !closedish && joinable && !joined && !joinOpen && (
               <button
                 type="button"
                 onClick={() => setJoinOpen(true)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-600 to-orange-500 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.98]"
+                className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-600 to-orange-500 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.98]"
               >
                 <IconPlus size={14} />
                 {t('actions.join')}
@@ -591,7 +698,7 @@ export const PostCard = memo(function PostCard({
 
             {signedIn && !closedish && joined && (
               <>
-                <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                <span className="inline-flex min-h-9 items-center gap-1 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
                   <IconCheck size={13} />
                   {t('actions.joined', { count: post.join_count })}
                 </span>
@@ -599,7 +706,7 @@ export const PostCard = memo(function PostCard({
                   type="button"
                   disabled={busy}
                   onClick={() => void act('leave', undefined, t('postPage.leftToast'))}
-                  className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50"
+                  className="min-h-9 cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300"
                 >
                   {t('actions.leave')}
                 </button>
@@ -611,7 +718,7 @@ export const PostCard = memo(function PostCard({
                 type="button"
                 disabled={busy}
                 onClick={() => void act('help', undefined, t('postPage.helpedToast'))}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700"
+                className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700"
               >
                 <IconHand size={14} />
                 {t('actions.help')}
@@ -624,7 +731,7 @@ export const PostCard = memo(function PostCard({
                   <button
                     type="button"
                     onClick={() => void loadDetail()}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700 active:scale-[0.98]"
+                    className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700 active:scale-[0.98]"
                   >
                     <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-300" />
                     {t('actions.helpWaitingCta', { count: post.help_count })}
@@ -634,7 +741,7 @@ export const PostCard = memo(function PostCard({
                   type="button"
                   disabled={busy}
                   onClick={() => void act('close', undefined, t('postPage.closedToast'))}
-                  className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50"
+                  className="min-h-9 cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300"
                 >
                   {t('actions.close')}
                 </button>
@@ -642,18 +749,18 @@ export const PostCard = memo(function PostCard({
                   type="button"
                   disabled={busy}
                   onClick={() => void act('cancel', undefined, t('postPage.cancelledToast'))}
-                  className="cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                  className="min-h-9 cursor-pointer rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-400"
                 >
                   {t('actions.cancel')}
                 </button>
               </>
             )}
 
-            {/* Stats & quick drawers */}
+            {/* Menu & Quick Drawers */}
             {((post.menu_count ?? 0) > 0 || (post.menu_image_count ?? 0) > 0) && (
               <Link
                 to={`/p/${post.id}`}
-                className="inline-flex items-center gap-1 rounded-xl bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100"
+                className="inline-flex min-h-9 items-center gap-1 rounded-xl bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300"
               >
                 {(post.menu_image_count ?? 0) > 0 && (post.menu_count ?? 0) === 0 ? (
                   <>
@@ -664,7 +771,7 @@ export const PostCard = memo(function PostCard({
                   <>
                     <IconBookOpen size={13} className="text-orange-600" />
                     {t('actions.menuBadge', { count: post.menu_count ?? 0 })}
-                    {(post.menu_image_count ?? 0) > 0 ? ` · ${post.menu_image_count}📷` : ''}
+                    {(post.menu_image_count ?? 0) > 0 ? ` · ${post.menu_image_count}` : ''}
                   </>
                 )}
               </Link>
@@ -680,7 +787,7 @@ export const PostCard = memo(function PostCard({
                     tgOpenExternalLink(post.menu_url)
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-xs font-bold text-sky-700 transition hover:bg-sky-100"
+                className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-xs font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300"
               >
                 <IconGlobe size={12} />
                 {t('menu.onlineMenuBtn')}
@@ -691,10 +798,10 @@ export const PostCard = memo(function PostCard({
               <button
                 type="button"
                 onClick={() => setCutoffOpen((o) => !o)}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
                   cutoffOpen
                     ? 'border-orange-300 bg-orange-50 text-orange-700'
-                    : 'border-amber-200 bg-amber-50/70 text-amber-800 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700'
+                    : 'border-amber-200 bg-amber-50/70 text-amber-800 hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'
                 }`}
               >
                 <IconClock size={12} />
@@ -706,7 +813,7 @@ export const PostCard = memo(function PostCard({
             {signedIn && isAuthor && post.status !== 'cancelled' && post.status !== 'expired' && (
               <Link
                 to={`/p/${post.id}?edit=1`}
-                className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700"
+                className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
               >
                 <IconPencil size={12} />
                 {t('postEdit.shortBtn')}
@@ -716,7 +823,7 @@ export const PostCard = memo(function PostCard({
               <button
                 type="button"
                 onClick={() => (expanded ? setExpanded(false) : void loadDetail())}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
+                className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800"
               >
                 <IconUsers size={13} className="text-orange-600" />
                 {t('actions.joinCount', { count: post.join_count })}
@@ -726,7 +833,7 @@ export const PostCard = memo(function PostCard({
               <button
                 type="button"
                 onClick={() => void toggleSheet()}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:bg-stone-100 hover:text-stone-900"
+                className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800"
               >
                 <IconList size={13} className="text-orange-600" />
                 {t('actions.orderSheet')}
@@ -736,22 +843,21 @@ export const PostCard = memo(function PostCard({
               <button
                 type="button"
                 onClick={() => (expanded ? setExpanded(false) : void loadDetail())}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-50"
+                className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-sky-500/15"
               >
                 <IconHand size={13} />
                 {t('actions.helpCount', { count: post.help_count })}
               </button>
             )}
 
-            {/* Open dedicated page + Comments toggle */}
             <div className="ml-auto flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={() => setCommentsOpen((o) => !o)}
-                className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
                   commentsOpen
-                    ? 'bg-orange-50 text-orange-700'
-                    : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+                    ? 'bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300'
+                    : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800'
                 }`}
               >
                 <IconMessage size={13} className={commentsOpen ? 'text-orange-600' : 'text-stone-400'} />
@@ -763,56 +869,13 @@ export const PostCard = memo(function PostCard({
               </button>
               <Link
                 to={`/p/${post.id}`}
-                className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-semibold text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
+                className="inline-flex min-h-9 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-semibold text-stone-500 transition hover:bg-stone-100 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
               >
                 {t('actions.openDetail')}
                 <IconChevronRight size={14} />
               </Link>
             </div>
           </footer>
-
-          {/* 1-tap campus reactions + inline latest comment preview */}
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-            <ReactionBar
-              postId={post.id}
-              initialCounts={post.reactions}
-              initialMine={post.my_reactions}
-              signedIn={signedIn}
-            />
-          </div>
-
-          {!commentsOpen && post.latest_comments && post.latest_comments.length > 0 && (
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => setCommentsOpen(true)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  setCommentsOpen(true)
-                }
-              }}
-              className="mt-2.5 block w-full cursor-pointer rounded-2xl bg-stone-50/90 px-3 py-2 text-left text-xs transition hover:bg-stone-100/80"
-            >
-              <ul className="space-y-1">
-                {post.latest_comments.map((cm) => (
-                  <li key={cm.id} className="break-words text-stone-600">
-                    <span className="font-bold text-stone-800">{cm.author_name}</span>{' '}
-                    <InlineTranslate
-                      text={cm.body}
-                      targetLang={lang}
-                      active={cardFieldsTranslated}
-                    />
-                  </li>
-                ))}
-              </ul>
-              {commentCount > post.latest_comments.length && (
-                <span className="mt-1 inline-block text-[11px] font-semibold text-orange-600">
-                  {t('comments.viewAll', { count: commentCount })}
-                </span>
-              )}
-            </div>
-          )}
 
           {commentsOpen && (
             <CommentsThread
@@ -827,21 +890,21 @@ export const PostCard = memo(function PostCard({
 
           {/* Inline quick-join form drawer */}
           {signedIn && !closedish && joinable && !joined && joinOpen && (
-            <div className="animate-fw-fade-up mt-3 rounded-2xl border border-orange-200/80 bg-orange-50/40 p-3">
+            <div className="animate-fw-fade-up mt-3 rounded-2xl border border-orange-200/80 bg-orange-50/40 p-3 dark:border-orange-500/30 dark:bg-orange-500/10">
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
                 <input
                   value={itemText}
                   onChange={(e) => setItemText(e.target.value)}
                   placeholder={t('actions.joinPrompt')}
                   autoFocus
-                  className="min-w-0 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+                  className="min-h-10 min-w-0 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-base focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 sm:text-sm dark:border-stone-700 dark:bg-stone-900"
                 />
                 <div className="flex items-center gap-2">
-                  <div className="flex shrink-0 items-center rounded-xl border border-stone-300 bg-white px-1 py-1">
+                  <div className="flex shrink-0 items-center rounded-xl border border-stone-300 bg-white px-1 py-1 dark:border-stone-700 dark:bg-stone-900">
                     <button
                       type="button"
                       onClick={() => setQty((q) => Math.max(1, q - 1))}
-                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100"
+                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
                       aria-label="Decrease"
                     >
                       <IconMinus size={13} />
@@ -850,7 +913,7 @@ export const PostCard = memo(function PostCard({
                     <button
                       type="button"
                       onClick={() => setQty((q) => Math.min(10, q + 1))}
-                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100"
+                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
                       aria-label="Increase"
                     >
                       <IconPlus size={13} />
@@ -862,7 +925,7 @@ export const PostCard = memo(function PostCard({
                     value={priceEst}
                     onChange={(e) => setPriceEst(e.target.value)}
                     placeholder={t('actions.pricePrompt')}
-                    className="min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-sm focus:border-orange-500 focus:outline-none sm:w-24 sm:flex-none"
+                    className="min-h-10 min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-base focus:border-orange-500 focus:outline-none sm:w-24 sm:flex-none sm:text-sm dark:border-stone-700 dark:bg-stone-900"
                   />
                 </div>
               </div>
@@ -870,7 +933,7 @@ export const PostCard = memo(function PostCard({
                 <button
                   type="button"
                   onClick={() => setJoinOpen(false)}
-                  className="cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold text-stone-500 hover:bg-stone-100"
+                  className="min-h-9 cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
                 >
                   {t('orders.reviewCancel')}
                 </button>
@@ -893,77 +956,11 @@ export const PostCard = memo(function PostCard({
                       setJoinOpen(false)
                     })
                   }
-                  className="cursor-pointer rounded-xl bg-orange-600 px-4 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-orange-700 disabled:opacity-50"
+                  className="min-h-9 cursor-pointer rounded-xl bg-orange-600 px-4 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-orange-700 disabled:opacity-50"
                 >
                   {t('actions.join')}
                 </button>
               </div>
-            </div>
-          )}
-
-          {/* Secondary actions: Private request / Report / Block / Inline Admin */}
-          {(signedIn && ((!isAuthor && post.author_id != null) || isAdmin)) && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[11px] text-stone-400">
-              {!isAuthor && post.author_id != null && (
-                <>
-                  <Link
-                    to={`/requests?to=${post.author_id}&toName=${encodeURIComponent(post.author_name)}&post=${post.id}`}
-                    className="inline-flex items-center gap-1 font-semibold text-orange-600 hover:text-orange-700"
-                  >
-                    <IconSend size={11} />
-                    {t('actions.sendRequest')}
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => setReportOpen(true)}
-                    disabled={reported}
-                    className="inline-flex cursor-pointer items-center gap-1 hover:text-red-600 disabled:cursor-default"
-                  >
-                    <IconFlag size={11} />
-                    {reported ? t('actions.reported') : t('actions.report')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void blockAuthor()}
-                    className="inline-flex cursor-pointer items-center gap-1 hover:text-stone-600"
-                  >
-                    <IconBan size={11} />
-                    {t('actions.blockAuthor')}
-                  </button>
-                </>
-              )}
-              {isAdmin && (
-                <div className="ml-auto flex items-center gap-1.5">
-                  {confirmHide ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={hiding}
-                        onClick={() => void adminHidePost()}
-                        className="cursor-pointer rounded-lg bg-red-600 px-2 py-0.5 font-bold text-white hover:bg-red-700 disabled:opacity-50"
-                      >
-                        {t('adminMod.confirmHide')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmHide(false)}
-                        className="cursor-pointer rounded-lg bg-stone-100 px-2 py-0.5 font-semibold text-stone-600 hover:bg-stone-200"
-                      >
-                        {t('actions.cancel')}
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmHide(true)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-stone-100 px-2 py-0.5 font-semibold text-stone-600 hover:bg-red-50 hover:text-red-700"
-                    >
-                      <IconShield size={11} />
-                      {t('adminMod.hidePost')}
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
@@ -1006,11 +1003,11 @@ export const PostCard = memo(function PostCard({
 
           {/* Expanded responses */}
           {expanded && detail && (
-            <div className="animate-fw-fade-up mt-3 border-t border-stone-100 pt-3">
+            <div className="animate-fw-fade-up mt-3 border-t border-stone-100 pt-3 dark:border-stone-800">
               {detail.claim && (
                 <p
                   role="status"
-                  className="mb-2 rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800"
+                  className="mb-2 rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 dark:bg-sky-500/15 dark:text-sky-300"
                 >
                   {t('claimedBuyer', { name: detail.claim.responder_name })}
                 </p>
@@ -1019,15 +1016,15 @@ export const PostCard = memo(function PostCard({
                 {detail.responses
                   .filter((r) => (isOffer ? r.kind === 'join' : r.kind === 'help'))
                   .map((r) => (
-                  <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-stone-50/80 px-2.5 py-2">
-                    <span className="font-bold text-stone-800">{r.user_name}</span>
+                  <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-stone-50/80 px-2.5 py-2 dark:bg-stone-800/60">
+                    <span className="font-bold text-stone-800 dark:text-stone-100">{r.user_name}</span>
                     {r.kind === 'join' && (
-                      <span className="rounded bg-orange-100 px-1.5 py-0.5 font-bold text-orange-800 tabular-nums">
+                      <span className="rounded bg-orange-100 px-1.5 py-0.5 font-bold text-orange-800 tabular-nums dark:bg-orange-500/20 dark:text-orange-300">
                         ×{r.qty}
                       </span>
                     )}
                     {r.item_text && (
-                      <span className="text-stone-700">
+                      <span className="text-stone-700 dark:text-stone-200">
                         <InlineTranslate
                           text={r.item_text}
                           targetLang={lang}
@@ -1057,7 +1054,7 @@ export const PostCard = memo(function PostCard({
                         className={`ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold transition ${
                           (r.unread_messages ?? 0) > 0
                             ? 'bg-sky-600 text-white hover:bg-sky-700'
-                            : 'bg-sky-50 text-sky-700 hover:bg-sky-100'
+                            : 'bg-sky-50 text-sky-700 hover:bg-sky-100 dark:bg-sky-500/15 dark:text-sky-300'
                         }`}
                       >
                         <IconMessage size={11} />
@@ -1088,14 +1085,14 @@ export const PostCard = memo(function PostCard({
 
           {/* Inline Order Sheet */}
           {sheet && (
-            <div className="animate-fw-fade-up mt-3 rounded-2xl border border-orange-200/70 bg-orange-50/40 p-3.5 text-xs">
+            <div className="animate-fw-fade-up mt-3 rounded-2xl border border-orange-200/70 bg-orange-50/40 p-3.5 text-xs dark:border-orange-500/30 dark:bg-orange-500/10">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-orange-900">{t('orderSheetTitle')}</span>
+                <span className="font-bold text-orange-900 dark:text-orange-200">{t('orderSheetTitle')}</span>
                 {sheet.store_name && <span className="text-stone-500">{sheet.store_name}</span>}
                 <button
                   type="button"
                   onClick={copySheet}
-                  className="ml-auto inline-flex cursor-pointer items-center gap-1 rounded-lg border border-orange-200 bg-white px-2.5 py-1 font-semibold text-orange-700 hover:bg-orange-50"
+                  className="ml-auto inline-flex cursor-pointer items-center gap-1 rounded-lg border border-orange-200 bg-white px-2.5 py-1 font-semibold text-orange-700 hover:bg-orange-50 dark:border-orange-500/30 dark:bg-stone-900 dark:text-orange-300"
                 >
                   {copied ? <IconCheck size={12} /> : <IconCopy size={12} />}
                   {copied ? t('actions.copied') : t('actions.copyList')}
@@ -1107,7 +1104,7 @@ export const PostCard = memo(function PostCard({
               <ul className="mt-2 space-y-2">
                 {sheet.lines.map((l, i) => (
                   <li key={`${l.item ?? 'none'}-${i}`}>
-                    <div className="font-bold text-stone-900">
+                    <div className="font-bold text-stone-900 dark:text-stone-100">
                       {i + 1}.{' '}
                       {l.item ? (
                         <InlineTranslate
@@ -1127,7 +1124,7 @@ export const PostCard = memo(function PostCard({
                         </span>
                       )}
                     </div>
-                    <ul className="ml-4 mt-0.5 text-stone-600">
+                    <ul className="ml-4 mt-0.5 text-stone-600 dark:text-stone-300">
                       {l.buyers.map((b, j) => (
                         <li key={`${b.user_name}-${j}`}>
                           · {b.user_name} ×{b.qty}
@@ -1160,7 +1157,7 @@ export const PostCard = memo(function PostCard({
                 </p>
               )}
               {sheet.total != null && (
-                <p className="mt-2.5 border-t border-orange-200/60 pt-2 font-bold text-stone-900 tabular-nums">
+                <p className="mt-2.5 border-t border-orange-200/60 pt-2 font-bold text-stone-900 tabular-nums dark:border-orange-500/20 dark:text-stone-100">
                   {t('totalLabel')}
                   {sheet.partial ? ' ≈' : ':'} NT${sheet.total}
                   {sheet.partial && (

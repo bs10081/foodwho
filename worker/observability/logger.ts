@@ -236,24 +236,10 @@ function shouldSkipHttpLog(method: string, pathname: string, status: number, dur
   if (pathname === '/api/health') return true
   if (pathname === '/api/client-logs') return true
   // Protect D1 free-tier daily row-write budget (each app_logs insert = 5 row writes
-  // with 4 indexes): skip routine 2xx GET polling/read endpoints from D1 persistence.
+  // with 4 indexes): skip ALL routine 2xx/3xx GET requests from D1 persistence.
+  // Errors (>= 400), slow requests (>= SLOW_REQUEST_MS), and mutations are always logged.
   if (method === 'GET') {
-    if (
-      pathname === '/api/notifications' ||
-      pathname === '/api/posts/feed' ||
-      pathname === '/api/orders/mine' ||
-      pathname === '/api/chat/inbox' ||
-      pathname === '/api/me' ||
-      pathname === '/api/schools' ||
-      pathname === '/api/labs' ||
-      pathname === '/api/stores/search' ||
-      pathname.startsWith('/api/realtime') ||
-      pathname.startsWith('/api/media/') ||
-      pathname.startsWith('/api/og/') ||
-      pathname.startsWith('/api/chat/orders/')
-    ) {
-      return true
-    }
+    return true
   }
   return false
 }

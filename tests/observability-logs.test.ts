@@ -93,15 +93,16 @@ describe('Structured Log Capture & Debug Tracing', () => {
     const webReqId = webRes.headers.get('x-request-id')
     expect(webReqId).toBeTruthy()
 
-    // 2) Telegram Mini App request
-    const tgRes = await call('GET', '/api/posts/areas', {
+    // 2) Telegram Mini App error/mutating request (routine 2xx GETs are intentionally skipped from D1)
+    const tgRes = await call('POST', '/api/posts', {
       headers: {
         'x-foodwho-client': 'tg-miniapp',
         'cf-connecting-ip': '203.0.113.42',
         'cf-ray': '8a1b2c3d4e5f-TPE',
       },
+      body: {},
     })
-    expect(tgRes.status).toBe(200)
+    expect(tgRes.status).toBe(401)
     const tgReqId = tgRes.headers.get('x-request-id')
     expect(tgReqId).toContain('8a1b2c3d4e5f')
 
@@ -135,7 +136,7 @@ describe('Structured Log Capture & Debug Tracing', () => {
 
     expect((rows.results ?? []).length).toBe(2)
     expect(rows.results![0].source).toBe('telegram_miniapp')
-    expect(rows.results![0].status).toBe(200)
+    expect(rows.results![0].status).toBe(401)
     expect(rows.results![0].ip_hash).toHaveLength(16)
     expect(rows.results![0].ip_hash).not.toContain('203.0.113.42')
     expect(rows.results![1].category).toBe('client')
@@ -159,8 +160,9 @@ describe('Structured Log Capture & Debug Tracing', () => {
     const adminCookie = await loginCookie(ADMIN_EMAIL, 'Admin Ops')
 
     const customTraceId = 'trace-e2e-verify-01'
-    const trackedRes = await call('GET', '/api/posts/areas', {
+    const trackedRes = await call('POST', '/api/posts', {
       headers: { 'x-request-id': customTraceId, 'x-foodwho-client': 'tg-miniapp' },
+      body: {},
     })
     expect(trackedRes.headers.get('x-request-id')).toBe(customTraceId)
 

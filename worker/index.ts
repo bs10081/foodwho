@@ -12,7 +12,6 @@ import {
   type NotificationJob,
 } from './notify/outbox.ts'
 import { ClaimBusyError, processNotification } from './notify/service.ts'
-import { handleInboundEmail } from './email/inbound.ts'
 import { recordLog } from './observability/logger.ts'
 
 export { FeedChannel, RealtimeHub }
@@ -71,10 +70,10 @@ export default {
     return app.fetch(request, env, ctx)
   },
 
-  // R3 student verification: inbound email (routed here via Cloudflare Email
-  // Routing) matches code + authenticated school sender and auto-verifies.
-  async email(message: EmailMessage, env: Env): Promise<void> {
-    await handleInboundEmail(message, env)
+  // Student verification uses outbound verification email only; inbound
+  // student-sends-email channel is disabled.
+  async email(message: ForwardableEmailMessage): Promise<void> {
+    message.setReject('Inbound student verification is disabled; please use the verification email link or 6-digit code in Foodwho.')
   },
 
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {

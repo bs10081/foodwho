@@ -394,27 +394,6 @@ export async function sendOrderChatMessage(
 
   const counterpartyId = order.buyer_id === input.senderId ? order.runner_id : order.buyer_id
   broadcastRealtime(env, ctx, { scope: 'message', id: order.id, reason: 'new' })
-  await env.DB.prepare(
-    `INSERT INTO notifications (id, user_id, dedupe_key, kind, post_id, payload, created_at)
-     VALUES (?, ?, ?, 'chat_message', ?, ?, ?)
-     ON CONFLICT (dedupe_key) DO NOTHING`,
-  )
-    .bind(
-      crypto.randomUUID(),
-      counterpartyId,
-      `chat/${id}`,
-      order.post_id,
-      JSON.stringify({
-        conversationId: conv.id,
-        orderId: order.id,
-        postId: order.post_id,
-        actorName: input.senderName,
-        preview: trimmed.slice(0, 60),
-      }),
-      now,
-    )
-    .run()
-    .catch((err) => console.error('[chat] notify failed', String(err)))
 
   ctx.waitUntil(
     notifyTelegramChatMessage(env, {

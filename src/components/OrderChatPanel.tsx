@@ -215,7 +215,7 @@ export function OrderChatPanel({
     <div
       className={
         isStandalone
-          ? 'flex min-h-0 flex-1 flex-col bg-[#faf8f5]/60 dark:bg-stone-950/40'
+          ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#faf8f5]/60 dark:bg-stone-950/40'
           : `animate-fw-fade-up rounded-2xl border border-sky-200/80 bg-sky-50/40 ${
               compact ? 'p-2.5' : 'p-3'
             }`

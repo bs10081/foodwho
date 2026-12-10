@@ -60,11 +60,14 @@ const MOBILE_TABS = [
   { to: '/me', labelKey: 'nav.tab.me', icon: IconUser },
 ] as const
 
-const DESKTOP_NAV = [
+const DESKTOP_PRIMARY_NAV = [
   { to: '/', labelKey: 'nav.tab.explore', icon: IconCompass },
   { to: '/take', labelKey: 'nav.tab.take', icon: IconHand },
   { to: '/orders', labelKey: 'nav.tab.orders', icon: IconReceipt },
   { to: '/chat', labelKey: 'nav.chat', icon: IconMessage },
+] as const
+
+const DESKTOP_SECONDARY_NAV = [
   { to: '/stores', labelKey: 'nav.stores', icon: IconStore },
   { to: '/requests', labelKey: 'nav.requests', icon: IconSend },
   { to: '/me', labelKey: 'nav.tab.me', icon: IconUser },
@@ -152,14 +155,14 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <ToastProvider>
       <TelegramBridge />
-      <div className="min-h-screen overflow-x-clip bg-[#faf8f5] text-stone-900 transition-colors duration-150 dark:bg-[#11100f] dark:text-stone-100">
+      <div className="min-h-dvh overflow-x-clip bg-[#faf8f5] text-stone-900 transition-colors duration-150 dark:bg-[#11100f] dark:text-stone-100">
         {/* Sticky glassmorphic top header */}
-        <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/85 pt-[var(--fw-safe-top)] backdrop-blur-md dark:border-stone-800/90 dark:bg-stone-900/88">
-          <div className="mx-auto flex max-w-5xl items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4">
-            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              <Link to="/" className="group flex shrink-0 items-center gap-2 sm:gap-2.5">
+        <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/88 pt-[var(--fw-safe-top)] backdrop-blur-md dark:border-stone-800/90 dark:bg-stone-900/90">
+          <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-5">
+            <div className="flex shrink-0 items-center gap-2">
+              <Link to="/" className="group flex shrink-0 items-center gap-2">
                 <BrandLogo
-                  size={30}
+                  size={28}
                   className="shrink-0 shadow-xs transition-transform duration-200 group-hover:scale-105"
                 />
                 <span className="whitespace-nowrap text-base font-extrabold tracking-tight text-stone-900 dark:text-stone-50">
@@ -170,12 +173,9 @@ export function Shell({ children }: { children: ReactNode }) {
                 to="/changelog"
                 title={`${APP_VERSION_LABEL} · ${t('changelog.navLabel')}`}
                 aria-label={`${APP_VERSION_LABEL} ${t('changelog.navLabel')}`}
-                className="relative inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800 ring-1 ring-amber-300/70 transition hover:bg-amber-200/80 sm:px-2 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/35 dark:hover:bg-amber-500/30"
+                className="relative inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100/90 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 ring-1 ring-amber-300/70 transition hover:bg-amber-200/80 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/35 dark:hover:bg-amber-500/30"
               >
                 <span>{APP_STAGE}</span>
-                <span className="hidden font-semibold opacity-80 tabular-nums sm:inline">
-                  {APP_VERSION_LABEL}
-                </span>
                 {hasUnseenChangelog && (
                   <span
                     className="h-1.5 w-1.5 rounded-full bg-orange-600 dark:bg-orange-400"
@@ -185,7 +185,7 @@ export function Shell({ children }: { children: ReactNode }) {
               </Link>
             </div>
 
-            <nav className="ml-auto flex shrink-0 items-center gap-1 text-sm sm:gap-1.5">
+            <nav className="ml-auto flex shrink-0 items-center gap-1.5 text-sm">
               {session?.user ? (
                 <>
                   <ChatHeaderButton />
@@ -202,11 +202,11 @@ export function Shell({ children }: { children: ReactNode }) {
                   />
                   <span
                     aria-hidden="true"
-                    className="mx-1 hidden h-5 w-px bg-stone-200/90 sm:block dark:bg-stone-700/80"
+                    className="mx-0.5 hidden h-5 w-px bg-stone-200/90 sm:block dark:bg-stone-700/80"
                   />
                   <Link
                     to="/me"
-                    className="hidden h-9 shrink-0 items-center gap-2 rounded-full border border-stone-200/90 bg-white pl-1.5 pr-3 text-xs font-semibold text-stone-700 transition hover:border-stone-300 hover:bg-stone-50 sm:inline-flex dark:border-stone-700 dark:bg-stone-800/90 dark:text-stone-200 dark:hover:bg-stone-800"
+                    className="hidden h-10 shrink-0 items-center gap-2 rounded-full border border-stone-200/90 bg-white pl-1.5 pr-3 text-xs font-semibold text-stone-700 transition hover:border-stone-300 hover:bg-stone-50 sm:inline-flex dark:border-stone-700 dark:bg-stone-800/90 dark:text-stone-200 dark:hover:bg-stone-800"
                   >
                     <span
                       className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${avatarTone(session.user.name ?? 'U')}`}
@@ -230,7 +230,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   />
                   <Link
                     to="/login"
-                    className="ml-1 shrink-0 cursor-pointer whitespace-nowrap rounded-full bg-gradient-to-r from-orange-600 to-orange-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs shadow-orange-600/20 transition hover:from-orange-700 hover:to-orange-600 sm:px-4"
+                    className="ml-1 inline-flex min-h-10 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full bg-gradient-to-r from-orange-600 to-orange-500 px-4 py-2 text-xs font-bold text-white shadow-xs shadow-orange-600/20 transition hover:from-orange-700 hover:to-orange-600"
                   >
                     {t('nav.login')}
                   </Link>
@@ -240,21 +240,21 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <div className="mx-auto flex max-w-5xl gap-6 px-0 sm:px-4">
+        <div className="mx-auto flex max-w-6xl gap-6 px-0 sm:px-5">
           {/* Desktop left navigation rail */}
-          <aside className="sticky top-[61px] hidden h-[calc(100vh-61px)] w-52 shrink-0 flex-col justify-between py-6 md:flex">
-            <div className="space-y-4">
+          <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-52 shrink-0 flex-col justify-between py-6 md:flex">
+            <div className="space-y-5">
               <Link
                 to="/publish"
                 data-tour="publish"
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-600 to-orange-500 px-4 py-3 text-sm font-bold text-white shadow-sm shadow-orange-600/25 transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.98]"
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-600 to-orange-500 px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-orange-600/25 transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.98]"
               >
                 <IconPlus size={18} />
                 {t('nav.createCta')}
               </Link>
 
               <ul className="space-y-1 text-sm">
-                {DESKTOP_NAV.map((item) => {
+                {DESKTOP_PRIMARY_NAV.map((item) => {
                   const active = isActive(pathname, item.to)
                   const IconComp = item.icon
                   return (
@@ -265,115 +265,96 @@ export function Shell({ children }: { children: ReactNode }) {
                         onMouseEnter={() => {
                           if (item.to === '/orders' && session?.user) prefetchOrders()
                         }}
-                        className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 font-semibold transition ${
+                        className={`flex min-h-10 items-center gap-3 rounded-xl px-3.5 py-2 font-semibold transition ${
                           active
-                            ? 'bg-orange-50 text-orange-700 ring-1 ring-orange-200/70'
-                            : 'text-stone-600 hover:bg-stone-200/50 hover:text-stone-900'
+                            ? 'bg-orange-50 text-orange-700 ring-1 ring-orange-200/70 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30'
+                            : 'text-stone-600 hover:bg-stone-200/50 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800/70 dark:hover:text-stone-50'
                         }`}
                       >
                         <IconComp
                           size={18}
-                          className={active ? 'text-orange-600' : 'text-stone-400'}
+                          className={active ? 'text-orange-600 dark:text-orange-400' : 'text-stone-400'}
                         />
                         {t(item.labelKey)}
                       </Link>
                     </li>
                   )
                 })}
-                {isAdmin && (
-                  <li>
-                    <Link
-                      to="/admin"
-                      className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 font-semibold transition ${
-                        isActive(pathname, '/admin')
-                          ? 'bg-stone-900 text-white shadow-xs'
-                          : 'text-stone-600 hover:bg-stone-200/50 hover:text-stone-900'
-                      }`}
-                    >
-                      <IconShield
-                        size={18}
-                        className={isActive(pathname, '/admin') ? 'text-orange-400' : 'text-stone-400'}
-                      />
-                      {t('nav.admin')}
-                    </Link>
-                  </li>
-                )}
               </ul>
+
+              <div className="border-t border-stone-200/80 pt-3 dark:border-stone-800/80">
+                <ul className="space-y-1 text-sm">
+                  {DESKTOP_SECONDARY_NAV.map((item) => {
+                    const active = isActive(pathname, item.to)
+                    const IconComp = item.icon
+                    return (
+                      <li key={item.to}>
+                        <Link
+                          to={item.to}
+                          className={`flex min-h-10 items-center gap-3 rounded-xl px-3.5 py-2 font-semibold transition ${
+                            active
+                              ? 'bg-orange-50 text-orange-700 ring-1 ring-orange-200/70 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30'
+                              : 'text-stone-600 hover:bg-stone-200/50 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800/70 dark:hover:text-stone-50'
+                          }`}
+                        >
+                          <IconComp
+                            size={18}
+                            className={active ? 'text-orange-600 dark:text-orange-400' : 'text-stone-400'}
+                          />
+                          {t(item.labelKey)}
+                        </Link>
+                      </li>
+                    )
+                  })}
+                  {isAdmin && (
+                    <li>
+                      <Link
+                        to="/admin"
+                        className={`flex min-h-10 items-center gap-3 rounded-xl px-3.5 py-2 font-semibold transition ${
+                          isActive(pathname, '/admin')
+                            ? 'bg-stone-900 text-white shadow-xs dark:bg-stone-100 dark:text-stone-900'
+                            : 'text-stone-600 hover:bg-stone-200/50 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800/70'
+                        }`}
+                      >
+                        <IconShield
+                          size={18}
+                          className={isActive(pathname, '/admin') ? 'text-orange-400' : 'text-stone-400'}
+                        />
+                        {t('nav.admin')}
+                      </Link>
+                    </li>
+                  )}
+                </ul>
+              </div>
             </div>
 
-            <div className="space-y-2.5 px-3.5 text-xs text-stone-400">
+            <div className="flex items-center justify-between gap-2 px-3 text-xs text-stone-400">
               <Link
                 to="/changelog"
-                className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition ${
-                  isActive(pathname, '/changelog')
-                    ? 'border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-500/40 dark:bg-orange-500/15 dark:text-orange-300'
-                    : 'border-stone-200/80 bg-white/80 text-stone-600 hover:border-amber-300 hover:bg-amber-50/60 hover:text-stone-900 dark:border-stone-800 dark:bg-stone-900/70 dark:text-stone-300 dark:hover:border-amber-500/40'
-                }`}
+                className="inline-flex items-center gap-1.5 font-semibold text-stone-500 transition hover:text-orange-600 dark:text-stone-400 dark:hover:text-orange-400"
               >
-                <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold">
-                  <IconSparkles size={13} className="shrink-0 text-amber-500" />
-                  <span className="truncate">{t('changelog.navLabel')}</span>
-                </span>
-                <span className="inline-flex shrink-0 items-center gap-1">
-                  <span className="text-[10.5px] font-bold tabular-nums opacity-80">
-                    {APP_VERSION_LABEL}
-                  </span>
-                  {hasUnseenChangelog && (
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-orange-600 dark:bg-orange-400"
-                      aria-label={t('changelog.newDotLabel')}
-                    />
-                  )}
-                </span>
+                <span className="tabular-nums">{APP_VERSION_LABEL}</span>
+                {hasUnseenChangelog && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-orange-600 dark:bg-orange-400"
+                    aria-label={t('changelog.newDotLabel')}
+                  />
+                )}
               </Link>
-              <button
-                type="button"
-                onClick={() => setGuideOpen(true)}
-                className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-600 transition hover:text-orange-700 dark:text-stone-300 dark:hover:text-orange-400"
+              <Link
+                to="/terms"
+                className="font-medium text-stone-400 transition hover:text-stone-700 hover:underline dark:hover:text-stone-200"
               >
-                <IconHelpCircle size={14} className="text-orange-500" />
-                {t('onboarding.openGuide')}
-              </button>
-              <div>
-                <button
-                  type="button"
-                  onClick={() => openFeedbackModal({ category: 'feature' })}
-                  className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-600 transition hover:text-orange-700 dark:text-stone-300 dark:hover:text-orange-400"
-                >
-                  <IconMessage size={14} className="text-sky-500" />
-                  {i18n.language === 'en' ? 'Feedback / Wishlist' : '意見回饋／許願'}
-                </button>
-              </div>
-              <div>
-                <Link to="/terms" className="hover:text-stone-600 hover:underline">
-                  {t('termsLink')}
-                </Link>
-              </div>
+                {t('termsLink')}
+              </Link>
             </div>
           </aside>
 
-          <main className="min-w-0 flex-1 px-4 py-5 pb-28 md:py-6 md:pb-10">
+          <main className="min-w-0 flex-1 px-3.5 py-4 pb-[calc(5.25rem+var(--fw-safe-bottom))] sm:px-0 md:py-6 md:pb-10">
             {session?.user && <TermsGate />}
             {children}
           </main>
         </div>
-
-        <footer className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 pb-28 pt-2 text-center text-xs text-stone-400 md:hidden">
-          <Link
-            to="/changelog"
-            className="inline-flex items-center gap-1 font-semibold hover:text-stone-600 hover:underline"
-          >
-            <span className="tabular-nums">{APP_VERSION_LABEL}</span>
-            <span className="rounded-full bg-amber-100 px-1.5 py-0.2 text-[10px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-              {APP_STAGE}
-            </span>
-            <span>· {t('changelog.navLabel')}</span>
-          </Link>
-          <span aria-hidden="true">·</span>
-          <Link to="/terms" className="hover:text-stone-600 hover:underline">
-            {t('termsLink')}
-          </Link>
-        </footer>
 
         {/* Mobile bottom tab bar */}
         <FeedbackModal signedIn={Boolean(session?.user)} />
@@ -384,7 +365,7 @@ export function Shell({ children }: { children: ReactNode }) {
         />
         <nav
           aria-label="Primary"
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200/80 bg-white/92 pb-[var(--fw-safe-bottom)] backdrop-blur-md dark:border-stone-800/90 dark:bg-stone-900/92 md:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200/80 bg-white/95 pb-[var(--fw-safe-bottom)] backdrop-blur-md dark:border-stone-800/90 dark:bg-stone-900/95 md:hidden"
         >
           <ul className="mx-auto flex max-w-md items-stretch justify-around px-1">
             {MOBILE_TABS.map((tab) => {
@@ -397,7 +378,7 @@ export function Shell({ children }: { children: ReactNode }) {
                       to={tab.to}
                       data-tour="publish"
                       onClick={() => tgHapticSelection()}
-                      className="mx-auto -mt-4 flex h-13 w-13 cursor-pointer items-center justify-center rounded-2xl bg-gradient-to-br from-orange-600 to-orange-500 text-white shadow-lg shadow-orange-600/30 ring-4 ring-white transition active:scale-95 dark:ring-stone-900"
+                      className="mx-auto -mt-3.5 flex h-12 w-12 cursor-pointer items-center justify-center rounded-2xl bg-gradient-to-br from-orange-600 to-orange-500 text-white shadow-md shadow-orange-600/30 ring-4 ring-white transition active:scale-95 dark:ring-stone-900"
                       aria-label={t(tab.labelKey)}
                     >
                       <IconPlus size={22} />
@@ -414,13 +395,19 @@ export function Shell({ children }: { children: ReactNode }) {
                     onTouchStart={() => {
                       if (tab.to === '/orders' && session?.user) prefetchOrders()
                     }}
-                    className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold transition active:scale-95 ${
+                    className={`flex min-h-12 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
                       active
                         ? 'text-orange-600 dark:text-orange-400'
                         : 'text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200'
                     }`}
                   >
-                    <IconComp size={20} />
+                    <span
+                      className={`flex h-6 w-9 items-center justify-center rounded-full transition ${
+                        active ? 'bg-orange-50 dark:bg-orange-500/15' : ''
+                      }`}
+                    >
+                      <IconComp size={20} />
+                    </span>
                     <span>{t(tab.labelKey)}</span>
                   </Link>
                 </li>
