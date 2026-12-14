@@ -1770,12 +1770,14 @@ posts.get('/:id/order-sheet', async (c) => {
   }
 
   type Buyer = {
+    user_id?: string | null
     user_name: string
     qty: number
     note: string | null
     price_est: number | null
     paid?: boolean
     offline?: boolean
+    is_me?: boolean
   }
   type LineAgg = { qty: number; subtotal: number | null; buyers: Buyer[] }
   const lines = new Map<string, LineAgg>()
@@ -1873,6 +1875,7 @@ posts.get('/:id/order-sheet', async (c) => {
 
     const proxyName = it.forName?.trim() || null
     addLine(lines, it.name ?? '', {
+      user_id: proxyName ? null : post.author_id,
       user_name: proxyName ?? post.author_name,
       qty: it.qty ?? 1,
       note: cleanedNote,
@@ -1962,6 +1965,7 @@ posts.get('/:id/order-sheet', async (c) => {
     const paid = Boolean(r.paid_at || r.status === 'settled')
     for (const part of splitMultiOrder(r)) {
       addLine(lines, part.name, {
+        user_id: r.user_id,
         user_name: r.user_name,
         qty: part.qty,
         note: r.note,
@@ -1983,61 +1987,71 @@ posts.get('/:id/order-sheet', async (c) => {
     generated_at: Date.now(),
   }
 
-  // R2 visibility (PM-approved shape): the full itemized sheet (every
-  // line, per-line subtotals, the total) belongs to the offer author.
-  // Everyone else - same-group buyers, anonymous, signed-in non-members -
-  // gets only their OWN rows plus a collapsed "other N people, X items"
-  // summary: no other buyer's item text and no subtotals that could be
-  // divided back into their price estimate (review F-1).
-  const isAuthor = viewer != null && post.author_id === viewer.id
+  // 4-tier Order Sheet visibility:
+  // 1. anonymous   -> nothing shown; frontend prompts login to view.
+  // 2. author      -> full sheet (items, buyers, notes, prices, paid, subtotals, total).
+  // 3. participant -> Scheme A: all merged items + qty + buyer display names;
+  //                   other buyers' notes, prices, paid flags & subtotals stay private.
+  // 4. signed_in   -> Scheme B: all merged items + aggregated qty only (no buyer names,
+  //                   no notes, no prices/subtotals).
+  if (!viewer) {
+    return c.json({
+      ...publicSheet,
+      visibility: 'anonymous' as const,
+      restricted: true,
+      lines: [],
+      others: null,
+      total: null,
+      partial: false,
+    })
+  }
+
+  const isAuthor = post.author_id === viewer.id
   if (!isAuthor) {
-    const mine = viewer ? joinList.filter((r) => r.user_id === viewer.id) : []
-    const others = viewer ? joinList.filter((r) => r.user_id !== viewer.id) : joinList
-    const ownLines = new Map<string, LineAgg>()
-    // The author's structured list stays visible to signed-in viewers
-    // (same exposure as the public GET /:id for signed-in users), but is
-    // masked for ANONYMOUS viewers too - the anonymous GET /:id masks
-    // item_text, so the sheet must not leak it via structured items
-    // (P0: R2 non-blocking-5).
-    if (viewer) {
-      for (const it of authorRows) {
-        addLine(ownLines, it.name ?? '', {
-          user_name: post.author_name,
-          qty: it.qty ?? 1,
-          note: null,
-          price_est: null,
-        })
-      }
+    const isParticipant = joinList.some((r) => r.user_id === viewer.id)
+    if (isParticipant) {
+      const ordered = [...lines.entries()].map(([item, l]) => ({
+        item: item === '' ? null : item,
+        qty: l.qty,
+        subtotal: null,
+        buyers: l.buyers.map((b) => {
+          const isMe = b.user_id === viewer.id
+          return {
+            user_name: b.user_name,
+            qty: b.qty,
+            note: isMe ? b.note : null,
+            price_est: isMe ? b.price_est : null,
+            ...(isMe && b.paid ? { paid: true } : {}),
+            ...(isMe ? { is_me: true } : {}),
+          }
+        }),
+      }))
+      return c.json({
+        ...publicSheet,
+        visibility: 'participant' as const,
+        restricted: true,
+        lines: ordered,
+        others: null,
+        total: null,
+        partial: false,
+      })
     }
-    const myKeys = new Set<string>()
-    for (const r of mine) {
-      // the person's OWN row keeps their own note/price (PM: 回應者本人
-      // 那一筆 always visible to its owner)
-      for (const part of splitMultiOrder(r)) {
-        myKeys.add(part.name)
-        addLine(ownLines, part.name, {
-          user_name: r.user_name,
-          qty: part.qty,
-          note: r.note,
-          price_est: part.price_est,
-        })
-      }
-    }
-    const ordered = [...ownLines.entries()].map(([item, l]) => ({
+
+    // Signed-in non-participant (Scheme B): aggregated items & counts only, no names/notes/prices.
+    const ordered = [...lines.entries()].map(([item, l]) => ({
       item: item === '' ? null : item,
       qty: l.qty,
       subtotal: null,
-      buyers: l.buyers.map((b) =>
-        myKeys.has(item) ? b : { user_name: b.user_name, qty: b.qty, note: null, price_est: null },
-      ),
+      buyers: [],
     }))
-    const otherPeople = new Set(others.map((o) => o.user_id)).size
-    const otherQty = others.reduce((s, o) => s + o.qty, 0)
+    const totalPeople = new Set(joinList.map((o) => o.user_id)).size
+    const totalQty = joinList.reduce((s, o) => s + o.qty, 0)
     return c.json({
       ...publicSheet,
+      visibility: 'signed_in' as const,
       restricted: true,
       lines: ordered,
-      others: otherPeople > 0 ? { people: otherPeople, qty: otherQty } : null,
+      others: totalPeople > 0 ? { people: totalPeople, qty: totalQty } : null,
       total: null,
       partial: false,
     })
@@ -2047,7 +2061,7 @@ posts.get('/:id/order-sheet', async (c) => {
     item: item === '' ? null : item,
     qty: l.qty,
     subtotal: l.subtotal,
-    buyers: l.buyers,
+    buyers: l.buyers.map(({ user_id: _uid, ...rest }) => rest),
   }))
 
   let total: number | null = null
@@ -2059,6 +2073,7 @@ posts.get('/:id/order-sheet', async (c) => {
 
   return c.json({
     ...publicSheet,
+    visibility: 'author' as const,
     restricted: false,
     lines: ordered,
     others: null,

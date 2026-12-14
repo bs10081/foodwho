@@ -180,52 +180,54 @@ describe('r1.5 anonymous detail privacy', () => {
     expect(mineRow.pickup_point_id).toBe(annasPrivatePpId)
   })
 
-  it('order-sheet: restricted view (PM decision) - others collapsed, own row kept', async () => {
+  it('order-sheet: 4-tier visibility (anonymous hidden, signed-in items only, participant names, author full)', async () => {
+    // 1. Anonymous: sees nothing (empty lines, no others, no total) -> UI prompts login
     const anon = await call('', 'GET', `/api/posts/${annasOfferId}/order-sheet`)
     expect(anon.status).toBe(200)
     const anonBody = await anon.json<{
+      visibility: string
       restricted: boolean
-      lines: { buyers: { note: unknown; price_est: unknown; user_name: string }[] }[]
-      others: { people: number; qty: number } | null
-      total: unknown
-    }>()
-    expect(anonBody.restricted).toBe(true)
-    for (const l of anonBody.lines)
-      for (const b of l.buyers) {
-        expect(b.note).toBeNull()
-        expect(b.price_est).toBeNull()
-      }
-    // anonymous has no own rows: same-group buyers collapse to a summary
-    expect(anonBody.others).toMatchObject({ people: 1 })
-    expect(anonBody.total).toBeNull()
-    const ben = await call(benCookie, 'GET', `/api/posts/${annasOfferId}/order-sheet`)
-    const benBody = await ben.json<{
-      restricted: boolean
-      lines: { buyers: { note: string | null }[] }[]
+      lines: unknown[]
       others: unknown
       total: unknown
     }>()
-    expect(benBody.restricted).toBe(true)
-    const allBuyers = benBody.lines.flatMap((l) => l.buyers)
-    expect(allBuyers.some((b) => b.note === 'ben-personal-note-def')).toBe(true)
+    expect(anonBody.visibility).toBe('anonymous')
+    expect(anonBody.restricted).toBe(true)
+    expect(anonBody.lines).toEqual([])
+    expect(anonBody.others).toBeNull()
+    expect(anonBody.total).toBeNull()
 
-    // signed-in but not in the run (admin Cara): author rows + collapsed
-    // others only - NO per-line subtotals and NO total (a one-buyer line
-    // would reveal their price estimate via subtotal / qty).
+    // 2. Participant (Ben): sees all merged items + buyer names + own note/price; no subtotals/total
+    const ben = await call(benCookie, 'GET', `/api/posts/${annasOfferId}/order-sheet`)
+    const benBody = await ben.json<{
+      visibility: string
+      restricted: boolean
+      lines: { subtotal: unknown; buyers: { note: string | null; price_est: unknown; is_me?: boolean }[] }[]
+      others: unknown
+      total: unknown
+    }>()
+    expect(benBody.visibility).toBe('participant')
+    expect(benBody.restricted).toBe(true)
+    expect(benBody.total).toBeNull()
+    const allBuyers = benBody.lines.flatMap((l) => l.buyers)
+    expect(allBuyers.some((b) => b.note === 'ben-personal-note-def' && b.is_me === true)).toBe(true)
+    for (const l of benBody.lines) expect(l.subtotal).toBeNull()
+
+    // 3. Signed-in non-participant (Cara): Scheme B — aggregated items + qty only, NO buyer names/notes/prices
     const cara = await call(caraCookie, 'GET', `/api/posts/${annasOfferId}/order-sheet`)
     const caraBody = await cara.json<{
+      visibility: string
       restricted: boolean
-      lines: { subtotal: unknown; buyers: { note: unknown; price_est: unknown }[] }[]
+      lines: { item: string | null; qty: number; subtotal: unknown; buyers: unknown[] }[]
       others: { people: number; qty: number } | null
       total: unknown
     }>()
+    expect(caraBody.visibility).toBe('signed_in')
     expect(caraBody.restricted).toBe(true)
+    expect(caraBody.lines.length).toBeGreaterThan(0)
     for (const l of caraBody.lines) {
       expect(l.subtotal).toBeNull()
-      for (const b of l.buyers) {
-        expect(b.note).toBeNull()
-        expect(b.price_est).toBeNull()
-      }
+      expect(l.buyers).toEqual([])
     }
     expect(caraBody.total).toBeNull()
     expect(caraBody.others!.people).toBe(1)

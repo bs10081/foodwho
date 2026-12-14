@@ -138,6 +138,7 @@ export type OrderBuyer = {
   price_est: number | null
   paid?: boolean
   offline?: boolean
+  is_me?: boolean
 }
 
 export type OrderLine = {
@@ -147,12 +148,15 @@ export type OrderLine = {
   buyers: OrderBuyer[]
 }
 
+export type OrderSheetVisibility = 'author' | 'participant' | 'signed_in' | 'anonymous'
+
 export type OrderSheet = {
   post_id: string
   store_name: string | null
   store_maps_uri: string | null
   status: string
   generated_at: number
+  visibility?: OrderSheetVisibility
   restricted?: boolean
   others?: { people: number; qty: number } | null
   lines: OrderLine[]

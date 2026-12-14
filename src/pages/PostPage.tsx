@@ -2311,16 +2311,32 @@ export function PostPage() {
         </div>
       )}
 
-      {/* Aggregated Order Sheet (for offers with orders or host) */}
+      {/* Aggregated Order Sheet (4-tier visibility: author / participant / signed_in / anonymous) */}
       {isOffer && sheet && (
         <section className="rounded-3xl border border-stone-200/80 bg-white p-5 shadow-sm">
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2">
               <IconList size={17} className="shrink-0 text-orange-600" />
-              <h2 className="text-sm font-bold text-stone-900">{t('orderSheetTitle')}</h2>
-              {sheet.restricted && (
-                <span className="whitespace-nowrap rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-500">
-                  {t('postPage.privacyProtected')}
+              <h2 className="text-sm font-bold text-stone-900">
+                {sheet.visibility === 'signed_in'
+                  ? uiLang === 'en'
+                    ? 'What others ordered'
+                    : '大家點了什麼'
+                  : t('orderSheetTitle')}
+              </h2>
+              {sheet.visibility === 'participant' && (
+                <span className="whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/70">
+                  {uiLang === 'en' ? 'Group members' : '同團清單'}
+                </span>
+              )}
+              {sheet.visibility === 'signed_in' && (
+                <span className="whitespace-nowrap rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200/70">
+                  {uiLang === 'en' ? 'Popular items' : '熱門品項預覽'}
+                </span>
+              )}
+              {sheet.visibility === 'anonymous' && (
+                <span className="whitespace-nowrap rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-500">
+                  {uiLang === 'en' ? 'Sign in required' : '需登入查看'}
                 </span>
               )}
             </div>
@@ -2335,7 +2351,7 @@ export function PostPage() {
                   {t('postPage.hostAddOwnMealBtn')}
                 </button>
               )}
-              {sheet.lines.length > 0 && (
+              {sheet.visibility !== 'anonymous' && sheet.lines.length > 0 && (
                 <button
                   type="button"
                   onClick={async () => {
@@ -2502,16 +2518,60 @@ export function PostPage() {
             </form>
           )}
 
-          {sheet.lines.length === 0 && !sheet.others ? (
+          {sheet.visibility === 'anonymous' ? (
+            <div className="mt-3.5 flex flex-col items-center gap-3 rounded-2xl border border-dashed border-stone-200 bg-stone-50/70 px-5 py-6 text-center">
+              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-orange-50 text-orange-600 ring-1 ring-orange-200/70">
+                <IconShield size={20} />
+              </span>
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-stone-900">
+                  {uiLang === 'en' ? 'Sign in to see what people ordered' : '登入查看大家點了什麼'}
+                </p>
+                <p className="mx-auto max-w-xs text-xs leading-relaxed text-stone-500">
+                  {uiLang === 'en'
+                    ? 'Sign in to preview popular items in this run. Join the run to see who ordered what.'
+                    : '登入即可查看本團熱門品項統計；跟團後可看到同團成員的完整點餐清單。'}
+                </p>
+              </div>
+              <Link
+                to={`/login?next=${encodeURIComponent(`/p/${post.id}`)}`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-orange-600 to-orange-500 px-5 py-2.5 text-xs font-bold text-white shadow-xs shadow-orange-600/20 transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.98]"
+              >
+                {uiLang === 'en' ? 'Sign in to view' : '立即登入查看'}
+              </Link>
+            </div>
+          ) : sheet.lines.length === 0 && !sheet.others ? (
             <p className="mt-3 text-xs text-stone-400">{t('postPage.noOrdersYet')}</p>
           ) : (
             <div className="mt-3 space-y-2.5">
-              {sheet.lines.map((l, idx) => (
+              {sheet.lines.map((l, idx) => {
+                const canQuickOrderPopular =
+                  sheet.visibility === 'signed_in' &&
+                  isOffer &&
+                  isOpen &&
+                  !isAuthor &&
+                  !joined &&
+                  Boolean(l.item)
+                const popularCartMatch =
+                  canQuickOrderPopular && l.item
+                    ? cartItems.find((ci) => ci.name.trim() === l.item!.trim())
+                    : undefined
+                const matchedMenu =
+                  l.item
+                    ? menuList.find(
+                        (m) => m.name.trim().toLowerCase() === l.item!.trim().toLowerCase(),
+                      )
+                    : undefined
+                return (
                 <div
                   key={`${l.item ?? 'none'}-${idx}`}
-                  className="rounded-2xl border border-stone-100 bg-stone-50/70 p-3"
+                  className={`rounded-2xl border p-3 transition ${
+                    popularCartMatch
+                      ? 'border-orange-300 bg-orange-50/50'
+                      : 'border-stone-100 bg-stone-50/70'
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-2 text-sm font-bold text-stone-900">
+                  <div className="flex items-center justify-between gap-2 text-sm font-bold text-stone-900">
                     <span className="min-w-0 break-words">
                       {l.item ? (
                         <InlineTranslate
@@ -2526,53 +2586,105 @@ export function PostPage() {
                       )}{' '}
                       <span className="whitespace-nowrap text-orange-600 tabular-nums">×{l.qty}</span>
                     </span>
-                    {l.subtotal != null && (
-                      <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-stone-600 tabular-nums">
-                        NT${l.subtotal}
-                      </span>
-                    )}
+                    <div className="flex shrink-0 items-center gap-2">
+                      {l.subtotal != null && (
+                        <span className="whitespace-nowrap text-xs font-semibold text-stone-600 tabular-nums">
+                          NT${l.subtotal}
+                        </span>
+                      )}
+                      {canQuickOrderPopular && l.item && (
+                        popularCartMatch ? (
+                          <button
+                            type="button"
+                            onClick={() => pickMenuItem(l.item!, matchedMenu?.price ?? null, matchedMenu?.note ?? null)}
+                            className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-orange-700"
+                          >
+                            <IconCheck size={11} />
+                            {uiLang === 'en'
+                              ? `Added ×${popularCartMatch.qty}`
+                              : `已選 ×${popularCartMatch.qty}`}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              pickMenuItem(l.item!, matchedMenu?.price ?? null, matchedMenu?.note ?? null)
+                              toast(
+                                uiLang === 'en'
+                                  ? `Added "${l.item}"`
+                                  : `已將「${l.item}」加入待選清單`,
+                              )
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-orange-200 bg-white px-2.5 py-1 text-[11px] font-bold text-orange-700 transition hover:bg-orange-50"
+                          >
+                            <IconPlus size={11} />
+                            {uiLang === 'en' ? '+1 this' : '也點這道'}
+                          </button>
+                        )
+                      )}
+                    </div>
                   </div>
-                  <ul className="mt-1.5 space-y-1 text-xs text-stone-600">
-                    {l.buyers.map((b, j) => (
-                      <li key={`${b.user_name}-${j}`} className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium text-stone-800">{b.user_name}</span>
-                        <span className="whitespace-nowrap text-stone-400 tabular-nums">×{b.qty}</span>
-                        {b.offline && (
-                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/70">
-                            {uiLang === 'en' ? 'In-person' : '面對面'}
-                          </span>
-                        )}
-                        {b.paid && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 ring-1 ring-emerald-200/70">
-                            <IconDollar size={10} />
-                            {uiLang === 'en' ? 'Prepaid' : '已付清'}
-                          </span>
-                        )}
-                        {b.note && (
-                          <span className="max-w-full break-words rounded bg-white px-1.5 py-0.5 text-[11px] text-stone-600 ring-1 ring-stone-200/70">
-                            <InlineTranslate
-                              text={b.note}
-                              targetLang={uiLang}
-                              active={fieldsTranslated}
-                            />
-                          </span>
-                        )}
-                        {b.price_est != null && (
-                          <span className="ml-auto shrink-0 whitespace-nowrap text-stone-500 tabular-nums">
-                            NT${b.price_est}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+                  {l.buyers.length > 0 && (
+                    <ul className="mt-1.5 space-y-1 text-xs text-stone-600">
+                      {l.buyers.map((b, j) => (
+                        <li key={`${b.user_name}-${j}`} className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-stone-800">{b.user_name}</span>
+                          {b.is_me && (
+                            <span className="rounded bg-orange-100 px-1.5 py-0.2 text-[10px] font-bold text-orange-800">
+                              {uiLang === 'en' ? 'Me' : '我'}
+                            </span>
+                          )}
+                          <span className="whitespace-nowrap text-stone-400 tabular-nums">×{b.qty}</span>
+                          {b.offline && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/70">
+                              {uiLang === 'en' ? 'In-person' : '面對面'}
+                            </span>
+                          )}
+                          {b.paid && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 ring-1 ring-emerald-200/70">
+                              <IconDollar size={10} />
+                              {uiLang === 'en' ? 'Prepaid' : '已付清'}
+                            </span>
+                          )}
+                          {b.note && (
+                            <span className="max-w-full break-words rounded bg-white px-1.5 py-0.5 text-[11px] text-stone-600 ring-1 ring-stone-200/70">
+                              <InlineTranslate
+                                text={b.note}
+                                targetLang={uiLang}
+                                active={fieldsTranslated}
+                              />
+                            </span>
+                          )}
+                          {b.price_est != null && (
+                            <span className="ml-auto shrink-0 whitespace-nowrap text-stone-500 tabular-nums">
+                              NT${b.price_est}
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-              ))}
-              {sheet.others && (
-                <p className="rounded-xl bg-stone-50 px-3 py-2 text-xs text-stone-500">
-                  {t('postPage.othersSummary', {
-                    people: sheet.others.people,
-                    qty: sheet.others.qty,
-                  })}
+                )
+              })}
+              {sheet.visibility === 'signed_in' && (
+                <p className="flex items-center gap-1.5 rounded-xl bg-stone-50 px-3 py-2 text-[11px] text-stone-500">
+                  <IconShield size={12} className="shrink-0 text-stone-400" />
+                  <span>
+                    {uiLang === 'en'
+                      ? 'Join this run to see who ordered each item. Notes, prices & payment status remain private to you and the host.'
+                      : '跟團後可查看同團成員的點餐名單；個人備註、金額與付款狀態僅開團者與本人可見。'}
+                  </span>
+                </p>
+              )}
+              {sheet.visibility === 'participant' && (
+                <p className="flex items-center gap-1.5 rounded-xl bg-stone-50 px-3 py-2 text-[11px] text-stone-500">
+                  <IconShield size={12} className="shrink-0 text-emerald-600" />
+                  <span>
+                    {uiLang === 'en'
+                      ? 'Only you and the host can see your note, price, and payment status.'
+                      : '個人備註、金額與已付清狀態僅開團者與本人可見。'}
+                  </span>
                 </p>
               )}
               {sheet.total != null && (

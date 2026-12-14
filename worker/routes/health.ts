@@ -25,7 +25,7 @@ health.get('/', async (c) => {
   return c.json({
     ok: true,
     service: 'foodwho',
-    version: '0.13.2-beta',
+    version: '0.13.3-beta',
     stage: 'beta',
     time: new Date().toISOString(),
     bindings,
