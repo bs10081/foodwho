@@ -36,6 +36,7 @@ import {
   IconArrowLeft,
   IconBookOpen,
   IconCheck,
+  IconChevronDown,
   IconClock,
   IconCopy,
   IconDollar,
@@ -54,6 +55,7 @@ import {
   IconPlus,
   IconReceipt,
   IconSchool,
+  IconSearch,
   IconSend,
   IconShare,
   IconShield,
@@ -308,6 +310,9 @@ export function PostPage() {
 
   // R4: Original menu photo lightbox, host inline manual meal add, in-place Activity chat & host quick-edit
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
+  const [menuExpanded, setMenuExpanded] = useState(false)
+  const [menuSearch, setMenuSearch] = useState('')
+  const [sheetExpanded, setSheetExpanded] = useState(false)
   const focusChatParam = searchParams.get('chat')
   const [manualChatOrderId, setManualChatOrderId] = useState<string | null | undefined>(undefined)
   const openChatOrderId = manualChatOrderId !== undefined ? manualChatOrderId : focusChatParam
@@ -1519,103 +1524,199 @@ export function PostPage() {
             </div>
           )}
 
-          {menuList.length > 0 && (
-          <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {menuList.map((m, idx) => {
-              const clickableBuyer = !isAuthor && ((isOffer && isOpen && !joined) || editingMyOrder)
-              const clickableHost = isAuthor && canAuthorEdit && isOffer
-              const canPick = clickableBuyer || clickableHost
-              const usesCart = (!isAuthor && isOffer && isOpen && !joined) || clickableHost
-              const cartMatch = usesCart
-                ? cartItems.find((ci) => ci.name.trim() === m.name.trim())
-                : undefined
-              const selected =
-                Boolean(cartMatch) ||
-                (!isAuthor && !joined && itemText.trim() === m.name.trim()) ||
-                (editingMyOrder && editOrderItem.includes(m.name.trim()))
-              const canTapCard = canPick && (!cartMatch || cartMatch.qty === 1)
-              return (
-                <div
-                  key={`${m.name}-${idx}`}
-                  onClick={
-                    canTapCard
-                      ? () => pickMenuItem(m.name, m.price, m.note)
-                      : undefined
-                  }
-                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs transition ${
-                    selected
-                      ? `${canTapCard ? 'cursor-pointer ' : ''}border-orange-500 bg-orange-50 ring-1 ring-orange-400/40`
-                      : canPick
-                        ? 'cursor-pointer border-stone-200/80 bg-stone-50/70 hover:border-orange-300 hover:bg-orange-50/50'
-                        : 'border-stone-200/70 bg-stone-50/60'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="break-words font-bold text-stone-900">
-                      <InlineTranslate
-                        text={m.name}
-                        targetLang={uiLang}
-                        active={fieldsTranslated}
-                        showOriginalSubtle
-                        linkify={false}
-                      />
-                    </div>
-                    {m.note && (
-                      <div className="break-words text-[11px] text-stone-500">
-                        <InlineTranslate
-                          text={m.note}
-                          targetLang={uiLang}
-                          active={fieldsTranslated}
-                        />
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {m.price != null && (
-                      <span className="whitespace-nowrap font-extrabold text-orange-700 tabular-nums">
-                        NT${m.price}
-                      </span>
-                    )}
-                    {canPick && cartMatch ? (
-                      <div
-                        className="inline-flex items-center gap-0.5 rounded-lg bg-orange-600 p-0.5 text-white shadow-2xs"
-                        onClick={(e) => e.stopPropagation()}
+          {menuList.length > 0 && (() => {
+            const MENU_PREVIEW_LIMIT = 6
+            const q = menuSearch.trim().toLowerCase()
+            const filteredMenu = q
+              ? menuList.filter(
+                  (m) =>
+                    m.name.toLowerCase().includes(q) ||
+                    (m.note?.toLowerCase().includes(q) ?? false),
+                )
+              : menuList
+            const needsMenuCollapse = !q && filteredMenu.length > MENU_PREVIEW_LIMIT
+            const isMenuCollapsed = needsMenuCollapse && !menuExpanded
+            const visibleMenu = isMenuCollapsed
+              ? filteredMenu.slice(0, MENU_PREVIEW_LIMIT + 2)
+              : filteredMenu
+            const hiddenMenuCount = Math.max(0, filteredMenu.length - MENU_PREVIEW_LIMIT)
+            return (
+              <div className="mt-3.5">
+                {menuList.length >= 10 && (
+                  <div className="relative mb-2.5">
+                    <IconSearch
+                      size={14}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400"
+                    />
+                    <input
+                      value={menuSearch}
+                      onChange={(e) => setMenuSearch(e.target.value)}
+                      placeholder={
+                        uiLang === 'en'
+                          ? `Search ${menuList.length} menu items...`
+                          : `搜尋菜單品項（共 ${menuList.length} 項）…`
+                      }
+                      className="w-full rounded-xl border border-stone-200/90 bg-stone-50/80 py-2 pl-8.5 pr-8 text-base sm:text-xs text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none"
+                    />
+                    {menuSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setMenuSearch('')}
+                        aria-label="Clear menu search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer text-stone-400 hover:text-stone-700"
                       >
-                        <button
-                          type="button"
-                          onClick={() => updateCartItemQty(m.name, -1)}
-                          aria-label="Decrease item quantity"
-                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md hover:bg-orange-700"
-                        >
-                          <IconMinus size={11} />
-                        </button>
-                        <span className="min-w-5 text-center text-[11px] font-extrabold tabular-nums">
-                          {cartMatch.qty}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => updateCartItemQty(m.name, 1)}
-                          aria-label="Increase item quantity"
-                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md hover:bg-orange-700"
-                        >
-                          <IconPlus size={11} />
-                        </button>
-                      </div>
-                    ) : canPick ? (
-                      <span className="whitespace-nowrap rounded-lg bg-orange-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                        {editingMyOrder
-                          ? uiLang === 'en'
-                            ? '+ Add'
-                            : '+ 加入'
-                          : t('postPage.menuPickBtn')}
-                      </span>
-                    ) : null}
+                        <IconX size={13} />
+                      </button>
+                    )}
                   </div>
-                </div>
-              )
-            })}
-          </div>
-          )}
+                )}
+
+                {filteredMenu.length === 0 ? (
+                  <p className="rounded-2xl border border-dashed border-stone-200 py-5 text-center text-xs text-stone-400">
+                    {uiLang === 'en' ? 'No matching menu items.' : '找不到符合的菜單品項。'}
+                  </p>
+                ) : (
+                  <div className="relative">
+                    <div
+                      className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${
+                        isMenuCollapsed ? 'max-h-[300px] sm:max-h-[260px] overflow-hidden' : ''
+                      }`}
+                    >
+                      {visibleMenu.map((m, idx) => {
+                        const clickableBuyer = !isAuthor && ((isOffer && isOpen && !joined) || editingMyOrder)
+                        const clickableHost = isAuthor && canAuthorEdit && isOffer
+                        const canPick = clickableBuyer || clickableHost
+                        const usesCart = (!isAuthor && isOffer && isOpen && !joined) || clickableHost
+                        const cartMatch = usesCart
+                          ? cartItems.find((ci) => ci.name.trim() === m.name.trim())
+                          : undefined
+                        const selected =
+                          Boolean(cartMatch) ||
+                          (!isAuthor && !joined && itemText.trim() === m.name.trim()) ||
+                          (editingMyOrder && editOrderItem.includes(m.name.trim()))
+                        const canTapCard = canPick && (!cartMatch || cartMatch.qty === 1)
+                        return (
+                          <div
+                            key={`${m.name}-${idx}`}
+                            onClick={
+                              canTapCard
+                                ? () => pickMenuItem(m.name, m.price, m.note)
+                                : undefined
+                            }
+                            className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs transition ${
+                              selected
+                                ? `${canTapCard ? 'cursor-pointer ' : ''}border-orange-500 bg-orange-50 ring-1 ring-orange-400/40`
+                                : canPick
+                                  ? 'cursor-pointer border-stone-200/80 bg-stone-50/70 hover:border-orange-300 hover:bg-orange-50/50'
+                                  : 'border-stone-200/70 bg-stone-50/60'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="break-words font-bold text-stone-900">
+                                <InlineTranslate
+                                  text={m.name}
+                                  targetLang={uiLang}
+                                  active={fieldsTranslated}
+                                  showOriginalSubtle
+                                  linkify={false}
+                                />
+                              </div>
+                              {m.note && (
+                                <div className="break-words text-[11px] text-stone-500">
+                                  <InlineTranslate
+                                    text={m.note}
+                                    targetLang={uiLang}
+                                    active={fieldsTranslated}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {m.price != null && (
+                                <span className="whitespace-nowrap font-extrabold text-orange-700 tabular-nums">
+                                  NT${m.price}
+                                </span>
+                              )}
+                              {canPick && cartMatch ? (
+                                <div
+                                  className="inline-flex items-center gap-0.5 rounded-lg bg-orange-600 p-0.5 text-white shadow-2xs"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => updateCartItemQty(m.name, -1)}
+                                    aria-label="Decrease item quantity"
+                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md hover:bg-orange-700"
+                                  >
+                                    <IconMinus size={11} />
+                                  </button>
+                                  <span className="min-w-5 text-center text-[11px] font-extrabold tabular-nums">
+                                    {cartMatch.qty}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateCartItemQty(m.name, 1)}
+                                    aria-label="Increase item quantity"
+                                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md hover:bg-orange-700"
+                                  >
+                                    <IconPlus size={11} />
+                                  </button>
+                                </div>
+                              ) : canPick ? (
+                                <span className="whitespace-nowrap rounded-lg bg-orange-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                                  {editingMyOrder
+                                    ? uiLang === 'en'
+                                      ? '+ Add'
+                                      : '+ 加入'
+                                    : t('postPage.menuPickBtn')}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    {/* Progressive blur + gradient fade when collapsed */}
+                    {isMenuCollapsed && (
+                      <>
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-24 backdrop-blur-[2.5px] [mask-image:linear-gradient(to_bottom,transparent_0%,black_75%)] [-webkit-mask-image:linear-gradient(to_bottom,transparent_0%,black_75%)]"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-white via-white/85 to-transparent dark:from-[#1c1917] dark:via-[#1c1917]/85 dark:to-transparent"
+                        />
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {needsMenuCollapse && (
+                  <button
+                    type="button"
+                    onClick={() => setMenuExpanded((v) => !v)}
+                    className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-stone-200/90 bg-stone-50/90 px-4 py-2 text-xs font-bold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50/60 hover:text-orange-700"
+                  >
+                    <span>
+                      {menuExpanded
+                        ? uiLang === 'en'
+                          ? 'Collapse menu'
+                          : '收合菜單'
+                        : uiLang === 'en'
+                          ? `Show full menu (+${hiddenMenuCount} more)`
+                          : `展開完整菜單（還有 ${hiddenMenuCount} 項）`}
+                    </span>
+                    <IconChevronDown
+                      size={14}
+                      className={`transition-transform duration-200 ${menuExpanded ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                )}
+              </div>
+            )
+          })()}
 
           {/* Host unified multi-select confirmation card right below the menu */}
           {isAuthor && canAuthorEdit && isOffer && cartItems.length > 0 && (
@@ -2543,166 +2644,222 @@ export function PostPage() {
           ) : sheet.lines.length === 0 && !sheet.others ? (
             <p className="mt-3 text-xs text-stone-400">{t('postPage.noOrdersYet')}</p>
           ) : (
-            <div className="mt-3 space-y-2.5">
-              {sheet.lines.map((l, idx) => {
-                const canQuickOrderPopular =
-                  sheet.visibility === 'signed_in' &&
-                  isOffer &&
-                  isOpen &&
-                  !isAuthor &&
-                  !joined &&
-                  Boolean(l.item)
-                const popularCartMatch =
-                  canQuickOrderPopular && l.item
-                    ? cartItems.find((ci) => ci.name.trim() === l.item!.trim())
-                    : undefined
-                const matchedMenu =
-                  l.item
-                    ? menuList.find(
-                        (m) => m.name.trim().toLowerCase() === l.item!.trim().toLowerCase(),
-                      )
-                    : undefined
-                return (
-                <div
-                  key={`${l.item ?? 'none'}-${idx}`}
-                  className={`rounded-2xl border p-3 transition ${
-                    popularCartMatch
-                      ? 'border-orange-300 bg-orange-50/50'
-                      : 'border-stone-100 bg-stone-50/70'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-sm font-bold text-stone-900">
-                    <span className="min-w-0 break-words">
-                      {l.item ? (
-                        <InlineTranslate
-                          text={l.item}
-                          targetLang={uiLang}
-                          active={fieldsTranslated}
-                          showOriginalSubtle
-                          linkify={false}
-                        />
-                      ) : (
-                        t('unspecifiedItem')
-                      )}{' '}
-                      <span className="whitespace-nowrap text-orange-600 tabular-nums">×{l.qty}</span>
-                    </span>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {l.subtotal != null && (
-                        <span className="whitespace-nowrap text-xs font-semibold text-stone-600 tabular-nums">
-                          NT${l.subtotal}
-                        </span>
-                      )}
-                      {canQuickOrderPopular && l.item && (
-                        popularCartMatch ? (
-                          <button
-                            type="button"
-                            onClick={() => pickMenuItem(l.item!, matchedMenu?.price ?? null, matchedMenu?.note ?? null)}
-                            className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-orange-700"
-                          >
-                            <IconCheck size={11} />
-                            {uiLang === 'en'
-                              ? `Added ×${popularCartMatch.qty}`
-                              : `已選 ×${popularCartMatch.qty}`}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              pickMenuItem(l.item!, matchedMenu?.price ?? null, matchedMenu?.note ?? null)
-                              toast(
-                                uiLang === 'en'
-                                  ? `Added "${l.item}"`
-                                  : `已將「${l.item}」加入待選清單`,
+            (() => {
+              const SHEET_PREVIEW_LIMIT = 4
+              const needsSheetCollapse = sheet.lines.length > SHEET_PREVIEW_LIMIT
+              const isSheetCollapsed = needsSheetCollapse && !sheetExpanded
+              const visibleSheetLines = isSheetCollapsed
+                ? sheet.lines.slice(0, SHEET_PREVIEW_LIMIT + 1)
+                : sheet.lines
+              const hiddenSheetCount = Math.max(0, sheet.lines.length - SHEET_PREVIEW_LIMIT)
+              return (
+                <div className="mt-3 space-y-2.5">
+                  <div className="relative">
+                    <div
+                      className={`space-y-2.5 ${
+                        isSheetCollapsed ? 'max-h-[300px] overflow-hidden' : ''
+                      }`}
+                    >
+                      {visibleSheetLines.map((l, idx) => {
+                        const canQuickOrderPopular =
+                          sheet.visibility === 'signed_in' &&
+                          isOffer &&
+                          isOpen &&
+                          !isAuthor &&
+                          !joined &&
+                          Boolean(l.item)
+                        const popularCartMatch =
+                          canQuickOrderPopular && l.item
+                            ? cartItems.find((ci) => ci.name.trim() === l.item!.trim())
+                            : undefined
+                        const matchedMenu =
+                          l.item
+                            ? menuList.find(
+                                (m) => m.name.trim().toLowerCase() === l.item!.trim().toLowerCase(),
                               )
-                            }}
-                            className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-orange-200 bg-white px-2.5 py-1 text-[11px] font-bold text-orange-700 transition hover:bg-orange-50"
-                          >
-                            <IconPlus size={11} />
-                            {uiLang === 'en' ? '+1 this' : '也點這道'}
-                          </button>
+                            : undefined
+                        return (
+                        <div
+                          key={`${l.item ?? 'none'}-${idx}`}
+                          className={`rounded-2xl border p-3 transition ${
+                            popularCartMatch
+                              ? 'border-orange-300 bg-orange-50/50'
+                              : 'border-stone-100 bg-stone-50/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-sm font-bold text-stone-900">
+                            <span className="min-w-0 break-words">
+                              {l.item ? (
+                                <InlineTranslate
+                                  text={l.item}
+                                  targetLang={uiLang}
+                                  active={fieldsTranslated}
+                                  showOriginalSubtle
+                                  linkify={false}
+                                />
+                              ) : (
+                                t('unspecifiedItem')
+                              )}{' '}
+                              <span className="whitespace-nowrap text-orange-600 tabular-nums">×{l.qty}</span>
+                            </span>
+                            <div className="flex shrink-0 items-center gap-2">
+                              {l.subtotal != null && (
+                                <span className="whitespace-nowrap text-xs font-semibold text-stone-600 tabular-nums">
+                                  NT${l.subtotal}
+                                </span>
+                              )}
+                              {canQuickOrderPopular && l.item && (
+                                popularCartMatch ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => pickMenuItem(l.item!, matchedMenu?.price ?? null, matchedMenu?.note ?? null)}
+                                    className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-orange-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-orange-700"
+                                  >
+                                    <IconCheck size={11} />
+                                    {uiLang === 'en'
+                                      ? `Added ×${popularCartMatch.qty}`
+                                      : `已選 ×${popularCartMatch.qty}`}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      pickMenuItem(l.item!, matchedMenu?.price ?? null, matchedMenu?.note ?? null)
+                                      toast(
+                                        uiLang === 'en'
+                                          ? `Added "${l.item}"`
+                                          : `已將「${l.item}」加入待選清單`,
+                                      )
+                                    }}
+                                    className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-orange-200 bg-white px-2.5 py-1 text-[11px] font-bold text-orange-700 transition hover:bg-orange-50"
+                                  >
+                                    <IconPlus size={11} />
+                                    {uiLang === 'en' ? '+1 this' : '也點這道'}
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </div>
+                          {l.buyers.length > 0 && (
+                            <ul className="mt-1.5 space-y-1 text-xs text-stone-600">
+                              {l.buyers.map((b, j) => (
+                                <li key={`${b.user_name}-${j}`} className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-medium text-stone-800">{b.user_name}</span>
+                                  {b.is_me && (
+                                    <span className="rounded bg-orange-100 px-1.5 py-0.2 text-[10px] font-bold text-orange-800">
+                                      {uiLang === 'en' ? 'Me' : '我'}
+                                    </span>
+                                  )}
+                                  <span className="whitespace-nowrap text-stone-400 tabular-nums">×{b.qty}</span>
+                                  {b.offline && (
+                                    <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/70">
+                                      {uiLang === 'en' ? 'In-person' : '面對面'}
+                                    </span>
+                                  )}
+                                  {b.paid && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 ring-1 ring-emerald-200/70">
+                                      <IconDollar size={10} />
+                                      {uiLang === 'en' ? 'Prepaid' : '已付清'}
+                                    </span>
+                                  )}
+                                  {b.note && (
+                                    <span className="max-w-full break-words rounded bg-white px-1.5 py-0.5 text-[11px] text-stone-600 ring-1 ring-stone-200/70">
+                                      <InlineTranslate
+                                        text={b.note}
+                                        targetLang={uiLang}
+                                        active={fieldsTranslated}
+                                      />
+                                    </span>
+                                  )}
+                                  {b.price_est != null && (
+                                    <span className="ml-auto shrink-0 whitespace-nowrap text-stone-500 tabular-nums">
+                                      NT${b.price_est}
+                                    </span>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
                         )
-                      )}
+                      })}
                     </div>
+
+                    {/* Progressive blur + gradient fade when collapsed */}
+                    {isSheetCollapsed && (
+                      <>
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-24 backdrop-blur-[2.5px] [mask-image:linear-gradient(to_bottom,transparent_0%,black_75%)] [-webkit-mask-image:linear-gradient(to_bottom,transparent_0%,black_75%)]"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-white via-white/85 to-transparent dark:from-[#1c1917] dark:via-[#1c1917]/85 dark:to-transparent"
+                        />
+                      </>
+                    )}
                   </div>
-                  {l.buyers.length > 0 && (
-                    <ul className="mt-1.5 space-y-1 text-xs text-stone-600">
-                      {l.buyers.map((b, j) => (
-                        <li key={`${b.user_name}-${j}`} className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-stone-800">{b.user_name}</span>
-                          {b.is_me && (
-                            <span className="rounded bg-orange-100 px-1.5 py-0.2 text-[10px] font-bold text-orange-800">
-                              {uiLang === 'en' ? 'Me' : '我'}
-                            </span>
-                          )}
-                          <span className="whitespace-nowrap text-stone-400 tabular-nums">×{b.qty}</span>
-                          {b.offline && (
-                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/70">
-                              {uiLang === 'en' ? 'In-person' : '面對面'}
-                            </span>
-                          )}
-                          {b.paid && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-700 ring-1 ring-emerald-200/70">
-                              <IconDollar size={10} />
-                              {uiLang === 'en' ? 'Prepaid' : '已付清'}
-                            </span>
-                          )}
-                          {b.note && (
-                            <span className="max-w-full break-words rounded bg-white px-1.5 py-0.5 text-[11px] text-stone-600 ring-1 ring-stone-200/70">
-                              <InlineTranslate
-                                text={b.note}
-                                targetLang={uiLang}
-                                active={fieldsTranslated}
-                              />
-                            </span>
-                          )}
-                          {b.price_est != null && (
-                            <span className="ml-auto shrink-0 whitespace-nowrap text-stone-500 tabular-nums">
-                              NT${b.price_est}
-                            </span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
+
+                  {needsSheetCollapse && (
+                    <button
+                      type="button"
+                      onClick={() => setSheetExpanded((v) => !v)}
+                      className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-stone-200/90 bg-stone-50/90 px-4 py-2 text-xs font-bold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50/60 hover:text-orange-700"
+                    >
+                      <span>
+                        {sheetExpanded
+                          ? uiLang === 'en'
+                            ? 'Collapse order sheet'
+                            : '收合清單'
+                          : uiLang === 'en'
+                            ? `Show all items (+${hiddenSheetCount} more)`
+                            : `展開完整清單（還有 ${hiddenSheetCount} 項）`}
+                      </span>
+                      <IconChevronDown
+                        size={14}
+                        className={`transition-transform duration-200 ${sheetExpanded ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                  )}
+
+                  {sheet.visibility === 'signed_in' && (
+                    <p className="flex items-center gap-1.5 rounded-xl bg-stone-50 px-3 py-2 text-[11px] text-stone-500">
+                      <IconShield size={12} className="shrink-0 text-stone-400" />
+                      <span>
+                        {uiLang === 'en'
+                          ? 'Join this run to see who ordered each item. Notes, prices & payment status remain private to you and the host.'
+                          : '跟團後可查看同團成員的點餐名單；個人備註、金額與付款狀態僅開團者與本人可見。'}
+                      </span>
+                    </p>
+                  )}
+                  {sheet.visibility === 'participant' && (
+                    <p className="flex items-center gap-1.5 rounded-xl bg-stone-50 px-3 py-2 text-[11px] text-stone-500">
+                      <IconShield size={12} className="shrink-0 text-emerald-600" />
+                      <span>
+                        {uiLang === 'en'
+                          ? 'Only you and the host can see your note, price, and payment status.'
+                          : '個人備註、金額與已付清狀態僅開團者與本人可見。'}
+                      </span>
+                    </p>
+                  )}
+                  {sheet.total != null && (
+                    <div className="flex items-center justify-between border-t border-stone-100 pt-3 text-sm font-bold text-stone-900">
+                      <span>
+                        {t('totalLabel')}
+                        {sheet.partial && (
+                          <span className="ml-1 text-xs font-normal text-stone-400">
+                            {t('totalPartial')}
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-base text-orange-700 tabular-nums">
+                        {sheet.partial ? '≈ ' : ''}NT${sheet.total}
+                      </span>
+                    </div>
                   )}
                 </div>
-                )
-              })}
-              {sheet.visibility === 'signed_in' && (
-                <p className="flex items-center gap-1.5 rounded-xl bg-stone-50 px-3 py-2 text-[11px] text-stone-500">
-                  <IconShield size={12} className="shrink-0 text-stone-400" />
-                  <span>
-                    {uiLang === 'en'
-                      ? 'Join this run to see who ordered each item. Notes, prices & payment status remain private to you and the host.'
-                      : '跟團後可查看同團成員的點餐名單；個人備註、金額與付款狀態僅開團者與本人可見。'}
-                  </span>
-                </p>
-              )}
-              {sheet.visibility === 'participant' && (
-                <p className="flex items-center gap-1.5 rounded-xl bg-stone-50 px-3 py-2 text-[11px] text-stone-500">
-                  <IconShield size={12} className="shrink-0 text-emerald-600" />
-                  <span>
-                    {uiLang === 'en'
-                      ? 'Only you and the host can see your note, price, and payment status.'
-                      : '個人備註、金額與已付清狀態僅開團者與本人可見。'}
-                  </span>
-                </p>
-              )}
-              {sheet.total != null && (
-                <div className="flex items-center justify-between border-t border-stone-100 pt-3 text-sm font-bold text-stone-900">
-                  <span>
-                    {t('totalLabel')}
-                    {sheet.partial && (
-                      <span className="ml-1 text-xs font-normal text-stone-400">
-                        {t('totalPartial')}
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-base text-orange-700 tabular-nums">
-                    {sheet.partial ? '≈ ' : ''}NT${sheet.total}
-                  </span>
-                </div>
-              )}
-            </div>
+              )
+            })()
           )}
         </section>
       )}
