@@ -5,10 +5,11 @@ import { useTranslation } from 'react-i18next'
 import { api, ApiError } from '../lib/api.ts'
 import type { PostComment, PostKind, ReactionCounts, ReactionEmoji } from '../lib/feed-types.ts'
 import { tgHapticImpact } from '../lib/telegram.ts'
-import { avatarInitial, avatarTone, formatRelative } from '../lib/time.ts'
+import { formatRelative } from '../lib/time.ts'
 import { useToast } from '../lib/toast-context.ts'
 import { ReportModal } from './ReportModal.tsx'
 import { TranslateText } from './TranslateText.tsx'
+import { UserAvatar } from './UserAvatar.tsx'
 import type { TranslateApiResponse } from '../lib/translate.ts'
 import { IconFlag, IconSchool, IconSend, IconX } from './Icons.tsx'
 
@@ -248,11 +249,12 @@ export function CommentsThread({
         <ul className="space-y-2.5">
           {comments.map((c) => (
             <li key={c.id} className="flex items-start gap-2.5 text-xs">
-              <span
-                className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${avatarTone(c.author_name)}`}
-              >
-                {avatarInitial(c.author_name)}
-              </span>
+              <UserAvatar
+                name={c.author_name}
+                avatarUrl={c.author_avatar_url}
+                size="xs"
+                className="mt-0.5"
+              />
               <div className="min-w-0 flex-1 rounded-2xl bg-stone-50/90 px-3 py-2 ring-1 ring-stone-100">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="break-words font-bold text-stone-900">{c.author_name}</span>

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.12.1-beta'
+export const APP_VERSION = '0.13.1-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,40 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.13.0-beta',
+    stage: 'Beta',
+    date: '2026-12-10',
+    title: '自訂個人頭像與簡介、聊天室傳送圖片與 R2 7 天自動清理',
+    summary: '個人檔案支援上傳專屬大頭貼與自我介紹，訂單聊天室新增圖片傳送與燈箱放大檢視，並建立 R2 暫存媒體 7 天自動清理機制。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '自訂個人頭像（支援手機裁切與 HEIC）＋ 自我介紹',
+            detail:
+              '在「我的」頁面可上傳、置換或移除大頭貼（自動方形裁切與 512px 壓縮），並編輯 160 字以內自我介紹；頭像會同步顯示於首頁、貼文、留言、訂單、信譽卡與聊天室。',
+          },
+          {
+            title: '訂單聊天室傳送圖片與燈箱預覽',
+            detail:
+              '對話中可附上餐點實拍、菜單或取餐位置照片，送出前支援縮圖預覽與移除，訊息氣泡點擊可放大檢視，過期圖片會顯示友善佔位提示。',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'R2 媒體生命週期管理（最多保留 7 天）',
+            detail:
+              '聊天室暫存圖片設定 7 天自動過期並由排程自動清除；更換或移除個人頭像時立即刪除舊檔，避免耗盡本地或雲端儲存額度。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.12.1-beta',
     stage: 'Beta',
@@ -552,6 +586,40 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.13.0-beta',
+    stage: 'Beta',
+    date: '2026-12-10',
+    title: 'Custom Profile Avatars & Bio, Chat Image Sharing & 7-Day R2 Retention',
+    summary: 'Upload custom cropped profile avatars and a short bio, share photos in 1-on-1 order chats with lightbox zoom, and automatically purge chat media after 7 days.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Custom profile avatars (square crop & HEIC support) + Bio',
+            detail:
+              'Upload, replace, or remove your profile avatar in Profile (auto-cropped and resized to 512px) and add a 160-character bio. Avatars appear across the feed, post pages, comments, orders, reputation cards, and chats.',
+          },
+          {
+            title: 'Order chat image sharing & lightbox viewer',
+            detail:
+              'Send compressed photos in 1-on-1 order chats with a staged preview before sending, tap-to-zoom lightbox viewing, and clear expired placeholders.',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'R2 storage lifecycle & 7-day retention',
+            detail:
+              'Chat photos automatically expire and purge from R2 and D1 after 7 days, while replaced or removed avatars are deleted immediately.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.12.1-beta',
     stage: 'Beta',

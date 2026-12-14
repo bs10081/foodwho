@@ -137,6 +137,7 @@ export type OrderRow = {
     runner_name: string
     buyer_name: string
     counterparty_id?: string
+    counterparty_avatar_url?: string | null
     pickup_point_name: string | null
   }
   next_actions: string[]
@@ -150,6 +151,8 @@ export type OrderRow = {
 export type UserReputation = {
   userId?: string
   userName: string | null
+  avatarUrl?: string | null
+  bio?: string | null
   schoolName: string | null
   reviewCount: number
   avgScore: number | null
@@ -181,6 +184,7 @@ export type ProfilePatch = {
   notifyEmail?: boolean
   defaultArea?: string | null
   autoTranslate?: boolean
+  bio?: string | null
 }
 
 export type SmtpSettings = {

@@ -253,6 +253,8 @@ export type MeData = {
     labId?: string | null
     lang?: string
     notifyEmail?: boolean
+    avatarUrl?: string | null
+    bio?: string | null
   }
   isAdmin: boolean
   prefs: {
@@ -261,6 +263,8 @@ export type MeData = {
     termsAccepted: boolean
     autoTranslate?: boolean
     onboardingSeenAt?: number | null
+    avatarUrl?: string | null
+    bio?: string | null
   }
   schools: { id: string; name: string; source: string; verifiedAt: number }[]
   telegram?: {

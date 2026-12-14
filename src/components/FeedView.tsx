@@ -6,8 +6,9 @@ import { PostCard } from './PostCard.tsx'
 import { openFeedbackModal } from './FeedbackModal.tsx'
 import type { FeedPost, PostKind } from '../lib/feed-types.ts'
 import type { FeedStats } from '../lib/use-feed.ts'
-import { avatarInitial, avatarTone, formatRelative } from '../lib/time.ts'
+import { formatRelative } from '../lib/time.ts'
 import { tgHapticSelection } from '../lib/telegram.ts'
+import { UserAvatar } from './UserAvatar.tsx'
 import {
   IconCheck,
   IconChevronDown,
@@ -423,11 +424,11 @@ function MatchedMiniRow({
         to={`/p/${post.id}`}
         className="flex min-w-0 flex-1 items-center gap-2.5"
       >
-        <span
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${avatarTone(post.author_name)}`}
-        >
-          {avatarInitial(post.author_name)}
-        </span>
+        <UserAvatar
+          name={post.author_name}
+          avatarUrl={post.author_avatar_url}
+          size="sm"
+        />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 truncate text-xs">
             <span className="shrink-0 font-bold text-stone-800 dark:text-stone-100">

@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import { api, type PublicReviewItem, type UserReputation } from '../lib/api.ts'
-import { avatarInitial, avatarTone, formatRelative } from '../lib/time.ts'
+import { formatRelative } from '../lib/time.ts'
 import type { TranslateApiResponse } from '../lib/translate.ts'
 import { TranslateText } from './TranslateText.tsx'
+import { UserAvatar } from './UserAvatar.tsx'
 import { IconSchool, IconStar, IconX } from './Icons.tsx'
 
 export function ReputationBadge({
@@ -298,11 +299,13 @@ export function ReputationModal({
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-stone-200 sm:hidden" />
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-sm font-extrabold ${avatarTone(displayName || 'U')}`}
-              >
-                {avatarInitial(displayName || 'U')}
-              </span>
+              <UserAvatar
+                name={displayName || 'U'}
+                avatarUrl={data?.rep.avatarUrl}
+                size="md"
+                shape="squircle"
+                className="h-9 w-9 text-sm"
+              />
               <div className="min-w-0">
                 <h2 className="truncate text-base font-bold text-stone-900">
                   {displayName || t('reputation.modalTitle')}
@@ -312,6 +315,11 @@ export function ReputationModal({
                     <IconSchool size={11} />
                     {data.rep.schoolName}
                   </span>
+                )}
+                {data?.rep.bio && (
+                  <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-stone-500">
+                    {data.rep.bio}
+                  </p>
                 )}
               </div>
             </div>

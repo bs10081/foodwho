@@ -32,6 +32,7 @@ export type PostComment = {
   post_id: string
   author_id: string | null
   author_name: string
+  author_avatar_url?: string | null
   reply_to_id: string | null
   reply_to_author_name: string | null
   body: string
@@ -47,6 +48,7 @@ export type FeedPost = {
   lab_id: string | null
   author_id: string | null
   author_name: string
+  author_avatar_url?: string | null
   body: string
   lang: AppLang
   meet_at: number | null
@@ -105,6 +107,7 @@ export type PostResponseRow = {
   fee_amount?: number
   created_at: number
   user_name: string
+  user_avatar_url?: string | null
   can_chat?: boolean
   unread_messages?: number
 }

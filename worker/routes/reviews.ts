@@ -39,8 +39,13 @@ function parseTags(raw: string | null): string[] {
 }
 
 async function loadReputationForUser(db: D1Database, userId: string, includeUserId: boolean) {
-  const [userRow, schoolRow, revRows, runnerRow, buyerRow] = await Promise.all([
+  const [userRow, prefsRow, schoolRow, revRows, runnerRow, buyerRow] = await Promise.all([
     db.prepare('SELECT name FROM user WHERE id = ?').bind(userId).first<{ name: string }>(),
+    db
+      .prepare('SELECT avatar_r2_key, bio FROM user_prefs WHERE user_id = ?')
+      .bind(userId)
+      .first<{ avatar_r2_key: string | null; bio: string | null }>()
+      .catch(() => null),
     db
       .prepare(
         `SELECT s.name FROM school_members sm JOIN schools s ON s.id = sm.school_id
@@ -92,6 +97,8 @@ async function loadReputationForUser(db: D1Database, userId: string, includeUser
   return {
     ...(includeUserId ? { userId } : {}),
     userName: userRow?.name ?? null,
+    avatarUrl: prefsRow?.avatar_r2_key ? `/api/media/${prefsRow.avatar_r2_key}` : null,
+    bio: prefsRow?.bio ?? null,
     schoolName: schoolRow?.name ?? null,
     reviewCount: count,
     avgScore: count > 0 ? Math.round((sum / count) * 10) / 10 : null,

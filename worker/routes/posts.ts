@@ -240,7 +240,7 @@ const editPostSchema = z.object({
 })
 
 const joinSchema = z.object({
-  itemText: z.string().trim().max(200).nullable().optional(),
+  itemText: z.string().trim().max(400).nullable().optional(),
   qty: z.number().int().min(1).max(10).default(1),
   note: z.string().trim().max(200).nullable().optional(),
   priceEst: z.number().int().min(0).max(MEAL_PRICE_MAX).nullable().optional(),
@@ -491,6 +491,7 @@ posts.get('/feed', async (c) => {
   const [res, stats] = await Promise.all([
     c.env.DB.prepare(
       `SELECT p.*, u.name AS author_name,
+         (CASE WHEN aup.avatar_r2_key IS NOT NULL THEN '/api/media/' || aup.avatar_r2_key ELSE NULL END) AS author_avatar_url,
          s.canonical_name AS store_name,
          s.place_id AS store_place_id,
          s.maps_url AS store_maps_url,
@@ -505,6 +506,7 @@ posts.get('/feed', async (c) => {
          (SELECT c.responder_id FROM claims c WHERE c.post_id = p.id) AS claim_responder_id,
          (SELECT u2.name FROM claims c JOIN user u2 ON u2.id = c.responder_id WHERE c.post_id = p.id) AS claim_name
        FROM posts p JOIN user u ON u.id = p.author_id
+       LEFT JOIN user_prefs aup ON aup.user_id = p.author_id
        LEFT JOIN stores s ON s.id = p.store_id
        LEFT JOIN pickup_points pp ON pp.id = p.pickup_point_id
        LEFT JOIN schools sch ON sch.id = p.school_id
@@ -895,6 +897,7 @@ posts.get('/:id', async (c) => {
     : (viewer?.lang ?? 'zh-TW')
   const post = await c.env.DB.prepare(
     `SELECT p.*, u.name AS author_name,
+        (CASE WHEN aup.avatar_r2_key IS NOT NULL THEN '/api/media/' || aup.avatar_r2_key ELSE NULL END) AS author_avatar_url,
         s.canonical_name AS store_name,
         s.place_id AS store_place_id,
         s.maps_url AS store_maps_url,
@@ -907,6 +910,7 @@ posts.get('/:id', async (c) => {
         (SELECT COUNT(*) FROM responses r WHERE r.post_id = p.id AND r.kind = 'help') AS help_count,
         (SELECT COUNT(*) FROM orders o WHERE o.post_id = p.id AND o.buyer_id = ?2 AND o.status NOT IN ('cancelled','expired')) AS mine
        FROM posts p JOIN user u ON u.id = p.author_id
+       LEFT JOIN user_prefs aup ON aup.user_id = p.author_id
        LEFT JOIN stores s ON s.id = p.store_id
        LEFT JOIN pickup_points pp ON pp.id = p.pickup_point_id
        LEFT JOIN schools sch ON sch.id = p.school_id
@@ -933,15 +937,20 @@ posts.get('/:id', async (c) => {
       c.env.DB.prepare(
         `SELECT o.id, o.buyer_id AS user_id, 'join' AS kind, o.item_text, o.qty, o.note,
                 COALESCE(o.meal_price_actual, o.meal_price_est) AS price_est,
-                o.status AS order_status, o.fee_amount, o.created_at, u.name AS user_name
+                o.status AS order_status, o.fee_amount, o.created_at, u.name AS user_name,
+                (CASE WHEN up.avatar_r2_key IS NOT NULL THEN '/api/media/' || up.avatar_r2_key ELSE NULL END) AS user_avatar_url
          FROM orders o JOIN user u ON u.id = o.buyer_id
+         LEFT JOIN user_prefs up ON up.user_id = o.buyer_id
          WHERE o.post_id = ?1 AND o.status NOT IN ('cancelled','expired') ORDER BY o.created_at`,
       )
         .bind(postId)
         .all<Record<string, unknown>>(),
       c.env.DB.prepare(
-        `SELECT r.id, r.user_id, r.kind, r.item_text, r.qty, r.note, r.price_est, r.created_at, u.name AS user_name
-         FROM responses r JOIN user u ON u.id = r.user_id WHERE r.post_id = ?1 AND r.kind = 'help' ORDER BY r.created_at`,
+        `SELECT r.id, r.user_id, r.kind, r.item_text, r.qty, r.note, r.price_est, r.created_at, u.name AS user_name,
+                (CASE WHEN up.avatar_r2_key IS NOT NULL THEN '/api/media/' || up.avatar_r2_key ELSE NULL END) AS user_avatar_url
+         FROM responses r JOIN user u ON u.id = r.user_id
+         LEFT JOIN user_prefs up ON up.user_id = r.user_id
+         WHERE r.post_id = ?1 AND r.kind = 'help' ORDER BY r.created_at`,
       )
         .bind(postId)
         .all<Record<string, unknown>>(),
@@ -2579,10 +2588,12 @@ posts.get('/:id/comments', async (c) => {
     .prepare(
       `SELECT c.id, c.post_id, c.author_id, c.reply_to_id, c.body, c.created_at,
               u.name AS author_name,
+              (CASE WHEN up.avatar_r2_key IS NOT NULL THEN '/api/media/' || up.avatar_r2_key ELSE NULL END) AS author_avatar_url,
               (SELECT u2.name FROM post_comments p2 JOIN user u2 ON u2.id = p2.author_id WHERE p2.id = c.reply_to_id) AS reply_to_author_name,
               EXISTS (SELECT 1 FROM school_members sm WHERE sm.user_id = c.author_id) AS author_verified
          FROM post_comments c
          JOIN user u ON u.id = c.author_id
+         LEFT JOIN user_prefs up ON up.user_id = c.author_id
         WHERE c.post_id = ?1
           AND c.deleted_at IS NULL
           AND NOT EXISTS (
@@ -2601,6 +2612,7 @@ posts.get('/:id/comments', async (c) => {
       body: string
       created_at: number
       author_name: string
+      author_avatar_url: string | null
       reply_to_author_name: string | null
       author_verified: number
     }>()
@@ -2610,6 +2622,7 @@ posts.get('/:id/comments', async (c) => {
     post_id: r.post_id,
     author_id: viewer ? r.author_id : null,
     author_name: r.author_name,
+    author_avatar_url: r.author_avatar_url ?? null,
     reply_to_id: r.reply_to_id,
     reply_to_author_name: r.reply_to_author_name,
     body: r.body,

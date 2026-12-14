@@ -9,8 +9,6 @@ import { storeMapsHref, type FeedPost, type OrderSheet, type PostDetail } from '
 import { isTelegramMiniApp, tgOpenExternalLink } from '../lib/telegram.ts'
 import { buildShareInviteText, copyToClipboard, postShareUrl } from '../lib/share.ts'
 import {
-  avatarInitial,
-  avatarTone,
   formatClock,
   formatCountdown,
   formatRelative,
@@ -24,6 +22,7 @@ import { PostEditPanel } from '../components/PostEditPanel.tsx'
 import { CutoffControlBar } from '../components/CutoffControlBar.tsx'
 import { ReputationBadge, ReputationModal } from '../components/ReputationCard.tsx'
 import { ReportModal } from '../components/ReportModal.tsx'
+import { UserAvatar } from '../components/UserAvatar.tsx'
 import { ShareSheet } from '../components/ShareSheet.tsx'
 import { TranslateText } from '../components/TranslateText.tsx'
 import {
@@ -280,6 +279,18 @@ export function PostPage() {
       return ''
     }
   })
+  type JoinCartItem = { name: string; qty: number; price: number | null }
+  const [cartItems, setCartItems] = useState<JoinCartItem[]>(() => {
+    try {
+      const saved = id ? sessionStorage.getItem(DRAFT_KEY(id)) : null
+      const parsed = saved ? (JSON.parse(saved) as { cartItems?: JoinCartItem[] }).cartItems : null
+      return Array.isArray(parsed)
+        ? parsed.filter((x) => x && typeof x.name === 'string' && x.name.trim())
+        : []
+    } catch {
+      return []
+    }
+  })
 
   const [shareOpen, setShareOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
@@ -463,27 +474,134 @@ export function PostPage() {
     if (sheetKey) await sheetQuery.refresh()
   }
 
+  function syncCartPrice(nextCart: JoinCartItem[]) {
+    if (nextCart.length === 0) {
+      setPriceEst('')
+      return
+    }
+    if (nextCart.length === 1) {
+      // Single item: keep unit price (multiplied by qty in order-sheet)
+      setPriceEst(nextCart[0].price != null ? String(nextCart[0].price) : '')
+      return
+    }
+    // Multiple items: sum all known prices so qty=1 * priceEst equals exact total
+    const hasAnyPrice = nextCart.some((it) => it.price != null)
+    if (!hasAnyPrice) {
+      setPriceEst('')
+      return
+    }
+    const total = nextCart.reduce((acc, it) => acc + (it.price ?? 0) * it.qty, 0)
+    setPriceEst(total > 0 ? String(total) : '')
+  }
+
+  function updateCartItemQty(name: string, delta: number) {
+    setCartItems((prev) => {
+      const key = name.trim()
+      const next = prev
+        .map((it) =>
+          it.name.trim() === key
+            ? { ...it, qty: Math.min(10, Math.max(0, it.qty + delta)) }
+            : it,
+        )
+        .filter((it) => it.qty > 0)
+      syncCartPrice(next)
+      return next
+    })
+  }
+
+  function removeCartItem(name: string) {
+    setCartItems((prev) => {
+      const key = name.trim()
+      const next = prev.filter((it) => it.name.trim() !== key)
+      syncCartPrice(next)
+      return next
+    })
+  }
+
+  function addCustomInputToCart() {
+    const clean = itemText.trim()
+    if (!clean) return
+    const parsedPrice =
+      priceEst.trim() !== '' && Number(priceEst) > 0 && cartItems.length === 0
+        ? Math.floor(Number(priceEst))
+        : null
+    setCartItems((prev) => {
+      const idx = prev.findIndex((it) => it.name.trim() === clean)
+      const next =
+        idx >= 0
+          ? prev.map((it, i) =>
+              i === idx ? { ...it, qty: Math.min(10, it.qty + Math.max(1, qty)) } : it,
+            )
+          : [...prev, { name: clean, qty: Math.min(10, Math.max(1, qty)), price: parsedPrice }]
+      syncCartPrice(next)
+      return next
+    })
+    setItemText('')
+    setQty(1)
+  }
+
   async function handleJoin() {
     if (!post) return
     if (!signedIn) {
       try {
-        sessionStorage.setItem(DRAFT_KEY(post.id), JSON.stringify({ itemText, qty, priceEst, note }))
+        sessionStorage.setItem(
+          DRAFT_KEY(post.id),
+          JSON.stringify({ itemText, qty, priceEst, note, cartItems }),
+        )
       } catch {
         /* ignore */
       }
       navigate(`/login?next=${encodeURIComponent(`/p/${post.id}`)}`)
       return
     }
+    // Combine multi-selected cart items with any extra free-text item typed in the input
+    const extraClean = itemText.trim()
+    const combined: JoinCartItem[] = [...cartItems]
+    if (extraClean) {
+      const idx = combined.findIndex((it) => it.name.trim() === extraClean)
+      if (idx >= 0) {
+        combined[idx] = {
+          ...combined[idx],
+          qty: Math.min(10, combined[idx].qty + Math.max(1, qty)),
+        }
+      } else {
+        combined.push({ name: extraClean, qty: Math.min(10, Math.max(1, qty)), price: null })
+      }
+    }
+
+    let finalItemText: string | null = null
+    let finalQty = Math.min(10, Math.max(1, qty))
+    let finalPriceEst: number | null =
+      priceEst && Number(priceEst) > 0 ? Math.floor(Number(priceEst)) : null
+
+    if (combined.length === 1) {
+      finalItemText = combined[0].name
+      finalQty = Math.min(10, Math.max(1, combined[0].qty))
+      if (finalPriceEst == null && combined[0].price != null) {
+        finalPriceEst = combined[0].price
+      }
+    } else if (combined.length > 1) {
+      finalItemText = combined
+        .map((it) => (it.qty > 1 ? `${it.name}×${it.qty}` : it.name))
+        .join(' + ')
+        .slice(0, 400)
+      finalQty = 1
+      if (finalPriceEst == null) {
+        const sum = combined.reduce((acc, it) => acc + (it.price ?? 0) * it.qty, 0)
+        if (sum > 0) finalPriceEst = sum
+      }
+    }
+
     setBusy(true)
     setActionError(null)
     try {
       await api(`/api/posts/${post.id}/join`, {
         method: 'POST',
         body: {
-          itemText: itemText.trim() || null,
-          qty: Math.min(10, Math.max(1, qty)),
+          itemText: finalItemText,
+          qty: finalQty,
           note: note.trim() || null,
-          priceEst: priceEst && Number(priceEst) > 0 ? Math.floor(Number(priceEst)) : null,
+          priceEst: finalPriceEst,
         },
       })
       try {
@@ -491,6 +609,7 @@ export function PostPage() {
       } catch {
         /* ignore */
       }
+      setCartItems([])
       setItemText('')
       setQty(1)
       setPriceEst('')
@@ -570,24 +689,37 @@ export function PostPage() {
   }
 
   function pickMenuItem(name: string, price?: number | null, itemNote?: string | null) {
+    let resolvedPrice: number | null = price != null ? price : null
+    if (resolvedPrice == null && itemNote) {
+      const m = itemNote.match(/(\d{2,4})/)
+      if (m) resolvedPrice = Number(m[1])
+    }
     if (editingMyOrder) {
-      setEditOrderItem(name)
-      if (price != null) {
-        setEditOrderPrice(String(price))
-      } else if (itemNote) {
-        const m = itemNote.match(/(\d{2,4})/)
-        if (m) setEditOrderPrice(m[1])
+      const clean = name.trim()
+      setEditOrderItem((prev) => {
+        const cur = prev.trim()
+        if (!cur) return clean
+        return `${cur} + ${clean}`.slice(0, 400)
+      })
+      if (resolvedPrice != null) {
+        setEditOrderPrice((prev) => {
+          const curNum = prev.trim() !== '' && Number(prev) > 0 ? Math.floor(Number(prev)) : 0
+          return String(curNum + resolvedPrice!)
+        })
       }
       return
     }
-    setItemText(name)
-    if (price != null) {
-      setPriceEst(String(price))
-    } else if (itemNote) {
-      const m = itemNote.match(/(\d{2,4})/)
-      if (m) setPriceEst(m[1])
-    }
-    joinFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    // Multi-select cart: toggle/increment item right on the menu without losing scroll position
+    const clean = name.trim()
+    setCartItems((prev) => {
+      const idx = prev.findIndex((it) => it.name.trim() === clean)
+      const next =
+        idx >= 0
+          ? prev.map((it, i) => (i === idx ? { ...it, qty: Math.min(10, it.qty + 1) } : it))
+          : [...prev, { name: clean, qty: 1, price: resolvedPrice }]
+      syncCartPrice(next)
+      return next
+    })
   }
 
   function pickMenuItemForHost(name: string, price?: number | null) {
@@ -1006,11 +1138,7 @@ export function PostPage() {
 
           {/* Author row */}
           <div className="mt-3 flex flex-wrap items-center gap-2.5">
-            <span
-              className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${avatarTone(post.author_name)}`}
-            >
-              {avatarInitial(post.author_name)}
-            </span>
+            <UserAvatar name={post.author_name} avatarUrl={post.author_avatar_url} size="md" />
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <button
                 type="button"
@@ -1358,14 +1486,22 @@ export function PostPage() {
           {menuList.length > 0 && (
           <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {menuList.map((m, idx) => {
+              const cartMatch = !isAuthor && !joined
+                ? cartItems.find((ci) => ci.name.trim() === m.name.trim())
+                : undefined
               const selected =
+                Boolean(cartMatch) ||
                 (!isAuthor && !joined && itemText.trim() === m.name.trim()) ||
-                (editingMyOrder && editOrderItem.trim() === m.name.trim())
+                (editingMyOrder && editOrderItem.includes(m.name.trim()))
               const clickableBuyer = !isAuthor && ((isOffer && isOpen && !joined) || editingMyOrder)
               return (
                 <div
                   key={`${m.name}-${idx}`}
-                  onClick={clickableBuyer ? () => pickMenuItem(m.name, m.price, m.note) : undefined}
+                  onClick={
+                    clickableBuyer && !cartMatch
+                      ? () => pickMenuItem(m.name, m.price, m.note)
+                      : undefined
+                  }
                   className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs transition ${
                     selected
                       ? 'border-orange-500 bg-orange-50 ring-1 ring-orange-400/40'
@@ -1400,11 +1536,40 @@ export function PostPage() {
                         NT${m.price}
                       </span>
                     )}
-                    {clickableBuyer && (
+                    {clickableBuyer && cartMatch ? (
+                      <div
+                        className="inline-flex items-center gap-0.5 rounded-lg bg-orange-600 p-0.5 text-white shadow-2xs"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => updateCartItemQty(m.name, -1)}
+                          aria-label="Decrease item quantity"
+                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md hover:bg-orange-700"
+                        >
+                          <IconMinus size={11} />
+                        </button>
+                        <span className="min-w-5 text-center text-[11px] font-extrabold tabular-nums">
+                          {cartMatch.qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateCartItemQty(m.name, 1)}
+                          aria-label="Increase item quantity"
+                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md hover:bg-orange-700"
+                        >
+                          <IconPlus size={11} />
+                        </button>
+                      </div>
+                    ) : clickableBuyer ? (
                       <span className="whitespace-nowrap rounded-lg bg-orange-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                        {t('postPage.menuPickBtn')}
+                        {editingMyOrder
+                          ? uiLang === 'en'
+                            ? '+ Add'
+                            : '+ 加入'
+                          : t('postPage.menuPickBtn')}
                       </span>
-                    )}
+                    ) : null}
                     {isAuthor && canAuthorEdit && isOffer && (
                       <button
                         type="button"
@@ -1420,6 +1585,31 @@ export function PostPage() {
               )
             })}
           </div>
+          )}
+
+          {/* Multi-select quick jump bar right below the menu */}
+          {!isAuthor && isOffer && isOpen && !joined && cartItems.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-orange-200 bg-orange-50/80 px-3.5 py-2.5 text-xs">
+              <span className="font-bold text-orange-900">
+                {uiLang === 'en'
+                  ? `Selected ${cartItems.reduce((s, it) => s + it.qty, 0)} item(s)`
+                  : `已選 ${cartItems.length} 種共 ${cartItems.reduce((s, it) => s + it.qty, 0)} 份`}
+                {cartItems.some((it) => it.price != null) && (
+                  <span className="ml-1.5 text-orange-700 tabular-nums">
+                    · ≈ NT${cartItems.reduce((s, it) => s + (it.price ?? 0) * it.qty, 0)}
+                  </span>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  joinFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                }
+                className="cursor-pointer rounded-xl bg-orange-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-2xs hover:bg-orange-700"
+              >
+                {uiLang === 'en' ? 'Review & join ↓' : '去填備註並送出 ↓'}
+              </button>
+            </div>
           )}
         </section>
       )}
@@ -1442,7 +1632,9 @@ export function PostPage() {
               <p className="text-xs font-medium text-stone-500">{t('postPage.quickPickMenu')}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {detail.structured.map((it, idx) => {
-                  const active = itemText.trim() === it.name.trim()
+                  const active =
+                    cartItems.some((ci) => ci.name.trim() === it.name.trim()) ||
+                    itemText.trim() === it.name.trim()
                   return (
                     <button
                       key={`${it.name}-${idx}`}
@@ -1479,34 +1671,121 @@ export function PostPage() {
           )}
 
           <div className="mt-4 space-y-3">
+            {/* Multi-selected items cart */}
+            {cartItems.length > 0 && (
+              <div className="rounded-2xl border border-orange-200/80 bg-orange-50/50 p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-orange-950">
+                    {uiLang === 'en'
+                      ? `Selected items (${cartItems.length})`
+                      : `已選品項（${cartItems.length} 種）`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCartItems([])
+                      setPriceEst('')
+                    }}
+                    className="cursor-pointer text-[11px] font-semibold text-stone-500 hover:text-red-600"
+                  >
+                    {uiLang === 'en' ? 'Clear all' : '全部清空'}
+                  </button>
+                </div>
+                <ul className="space-y-1.5">
+                  {cartItems.map((ci) => (
+                    <li
+                      key={ci.name}
+                      className="flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs shadow-2xs ring-1 ring-orange-200/60"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="break-words font-bold text-stone-900">{ci.name}</span>
+                        {ci.price != null && (
+                          <span className="ml-1.5 text-[11px] font-semibold text-orange-700 tabular-nums">
+                            NT${ci.price * ci.qty}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => updateCartItemQty(ci.name, -1)}
+                          aria-label="Decrease quantity"
+                          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                        >
+                          <IconMinus size={11} />
+                        </button>
+                        <span className="min-w-6 text-center font-bold text-stone-900 tabular-nums">
+                          ×{ci.qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateCartItemQty(ci.name, 1)}
+                          aria-label="Increase quantity"
+                          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                        >
+                          <IconPlus size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeCartItem(ci.name)}
+                          aria-label="Remove item"
+                          className="ml-0.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-stone-400 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <IconX size={12} />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_auto]">
               <input
                 value={itemText}
                 onChange={(e) => setItemText(e.target.value)}
                 maxLength={200}
-                placeholder={t('postPage.itemInputPlaceholder')}
+                placeholder={
+                  cartItems.length > 0
+                    ? uiLang === 'en'
+                      ? 'Add another custom item (optional)...'
+                      : '還要加點其他品項嗎？（可自填或直接點上方菜單）'
+                    : t('postPage.itemInputPlaceholder')
+                }
                 className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base sm:text-sm text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
               />
-              {/* Qty stepper */}
-              <div className="flex items-center justify-between rounded-xl border border-stone-300 bg-stone-50 px-2 py-1 sm:w-32">
+              {cartItems.length > 0 ? (
                 <button
                   type="button"
-                  onClick={() => setQty((q) => Math.max(1, q - 1))}
-                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
-                  aria-label="Decrease quantity"
+                  disabled={!itemText.trim()}
+                  onClick={addCustomInputToCart}
+                  className="inline-flex h-11 cursor-pointer items-center justify-center gap-1 rounded-xl border border-orange-300 bg-orange-50 px-3.5 text-xs font-bold text-orange-700 hover:bg-orange-100 disabled:opacity-40"
                 >
-                  <IconMinus size={14} />
+                  <IconPlus size={13} />
+                  {uiLang === 'en' ? 'Add item' : '加入品項'}
                 </button>
-                <span className="text-sm font-bold text-stone-900 tabular-nums">×{qty}</span>
-                <button
-                  type="button"
-                  onClick={() => setQty((q) => Math.min(10, q + 1))}
-                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
-                  aria-label="Increase quantity"
-                >
-                  <IconPlus size={14} />
-                </button>
-              </div>
+              ) : (
+                /* Qty stepper */
+                <div className="flex items-center justify-between rounded-xl border border-stone-300 bg-stone-50 px-2 py-1 sm:w-32">
+                  <button
+                    type="button"
+                    onClick={() => setQty((q) => Math.max(1, q - 1))}
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
+                    aria-label="Decrease quantity"
+                  >
+                    <IconMinus size={14} />
+                  </button>
+                  <span className="text-sm font-bold text-stone-900 tabular-nums">×{qty}</span>
+                  <button
+                    type="button"
+                    onClick={() => setQty((q) => Math.min(10, q + 1))}
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-stone-600 hover:bg-white hover:shadow-xs"
+                    aria-label="Increase quantity"
+                  >
+                    <IconPlus size={14} />
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1782,11 +2061,7 @@ export function PostPage() {
                     className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200/80 bg-white/95 px-3.5 py-2.5 shadow-2xs dark:border-sky-500/30 dark:bg-stone-900/90"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${avatarTone(h.user_name)}`}
-                      >
-                        {avatarInitial(h.user_name)}
-                      </span>
+                      <UserAvatar name={h.user_name} avatarUrl={h.user_avatar_url} size="sm" />
                       <span className="truncate text-sm font-bold text-stone-900 dark:text-stone-100">
                         {h.user_name}
                       </span>
@@ -2255,11 +2530,12 @@ export function PostPage() {
                 >
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                     <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <span
-                        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${avatarTone(r.user_name)}`}
-                      >
-                        {avatarInitial(r.user_name)}
-                      </span>
+                      <UserAvatar
+                        name={r.user_name}
+                        avatarUrl={r.user_avatar_url}
+                        size="sm"
+                        className="mt-0.5"
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5 text-sm">
                           <span className="font-semibold text-stone-900">{r.user_name}</span>

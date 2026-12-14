@@ -9,6 +9,7 @@ import { useToast } from '../lib/toast-context.ts'
 export function ProfileForm(props: {
   initial: {
     name: string
+    bio?: string | null
     lang: string
     notifyEmail: boolean
     defaultArea?: string | null
@@ -19,6 +20,7 @@ export function ProfileForm(props: {
   const { t, i18n } = useTranslation('settings')
   const { toast } = useToast()
   const [name, setName] = useState(props.initial.name)
+  const [bio, setBio] = useState(props.initial.bio ?? '')
   const [defaultArea, setDefaultArea] = useState(props.initial.defaultArea ?? '')
   const [lang, setLang] = useState(props.initial.lang)
   const [notifyEmail, setNotifyEmail] = useState(props.initial.notifyEmail)
@@ -30,6 +32,7 @@ export function ProfileForm(props: {
     try {
       const body: ProfilePatch = {
         name,
+        bio: bio.trim() || null,
         lang: (SUPPORTED_LANGS as readonly string[]).includes(lang)
           ? (lang as AppLang)
           : 'zh-TW',
@@ -38,6 +41,7 @@ export function ProfileForm(props: {
       }
       await api('/api/me', { method: 'PATCH', body })
       invalidateCache('/api/me')
+      invalidateCache('/api/users/')
       if (body.lang && body.lang !== i18n.language) {
         void i18n.changeLanguage(body.lang)
       }
@@ -59,7 +63,22 @@ export function ProfileForm(props: {
           required
           maxLength={40}
           onChange={(e) => setName(e.target.value)}
-          className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+          className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-base sm:text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+        />
+      </label>
+
+      <label className="block">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-stone-700">{t('profile.bio')}</span>
+          <span className="text-[11px] tabular-nums text-stone-400">{bio.length}/160</span>
+        </div>
+        <textarea
+          value={bio}
+          maxLength={160}
+          rows={2}
+          onChange={(e) => setBio(e.target.value)}
+          placeholder={t('profile.bioPlaceholder')}
+          className="mt-1.5 w-full resize-none rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-base sm:text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
         />
       </label>
 
@@ -71,7 +90,7 @@ export function ProfileForm(props: {
           maxLength={40}
           onChange={(e) => setDefaultArea(e.target.value)}
           placeholder={t('profile.defaultAreaPlaceholder')}
-          className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
+          className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-base sm:text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
         />
         <datalist id="profile-areas">
           {(props.suggestedAreas ?? []).map((a) => (
@@ -85,7 +104,7 @@ export function ProfileForm(props: {
         <select
           value={lang}
           onChange={(e) => setLang(e.target.value)}
-          className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm focus:border-orange-500 focus:outline-none"
+          className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-base sm:text-sm focus:border-orange-500 focus:outline-none"
         >
           {SUPPORTED_LANGS.map((code) => (
             <option key={code} value={code}>

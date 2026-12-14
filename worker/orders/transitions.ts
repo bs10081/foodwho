@@ -345,13 +345,22 @@ export async function executeOrderTransition(
 export async function sendOrderChatMessage(
   env: Env,
   ctx: ExecCtxLike,
-  input: { orderId: string; senderId: string; senderName: string; body: string },
+  input: {
+    orderId: string
+    senderId: string
+    senderName: string
+    body: string
+    imageR2Key?: string | null
+    imageWidth?: number | null
+    imageHeight?: number | null
+  },
 ): Promise<
   | { ok: true; id: string; created_at: number }
   | { ok: false; status: 400 | 404 | 409; error: string }
 > {
   const trimmed = input.body.trim()
-  if (!trimmed || trimmed.length > 1000) {
+  const imageR2Key = input.imageR2Key?.trim() || null
+  if ((!trimmed && !imageR2Key) || trimmed.length > 1000) {
     return { ok: false, status: 400, error: 'invalid_body' }
   }
   const order = await env.DB.prepare(
@@ -373,6 +382,21 @@ export async function sendOrderChatMessage(
     return { ok: false, status: 409, error: 'read_only' }
   }
 
+  let imageExpiresAt: number | null = null
+  if (imageR2Key) {
+    const tracked = await env.DB.prepare(
+      `SELECT r2_key, expires_at
+         FROM r2_media_objects
+        WHERE r2_key = ? AND kind = 'chat' AND owner_id = ? AND order_id = ?`,
+    )
+      .bind(imageR2Key, input.senderId, order.id)
+      .first<{ r2_key: string; expires_at: number | null }>()
+    if (!tracked) {
+      return { ok: false, status: 400, error: 'invalid_image' }
+    }
+    imageExpiresAt = tracked.expires_at ?? Date.now() + 7 * 24 * 3600_000
+  }
+
   let conv = await env.DB.prepare('SELECT id FROM conversations WHERE order_id = ?')
     .bind(order.id)
     .first<{ id: string }>()
@@ -387,20 +411,33 @@ export async function sendOrderChatMessage(
   const id = crypto.randomUUID()
   const now = Date.now()
   await env.DB.prepare(
-    'INSERT INTO messages (id, conversation_id, sender_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
+    `INSERT INTO messages
+       (id, conversation_id, sender_id, body, created_at, image_r2_key, image_width, image_height, image_expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, conv.id, input.senderId, trimmed, now)
+    .bind(
+      id,
+      conv.id,
+      input.senderId,
+      trimmed,
+      now,
+      imageR2Key,
+      input.imageWidth ?? null,
+      input.imageHeight ?? null,
+      imageExpiresAt,
+    )
     .run()
 
   const counterpartyId = order.buyer_id === input.senderId ? order.runner_id : order.buyer_id
   broadcastRealtime(env, ctx, { scope: 'message', id: order.id, reason: 'new' })
 
+  const notifyBody = imageR2Key ? (trimmed ? `${trimmed} [圖片]` : '[傳送了一張圖片]') : trimmed
   ctx.waitUntil(
     notifyTelegramChatMessage(env, {
       orderId: order.id,
       recipientId: counterpartyId,
       senderName: input.senderName,
-      body: trimmed,
+      body: notifyBody,
     }),
   )
 

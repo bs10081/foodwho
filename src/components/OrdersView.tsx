@@ -6,7 +6,7 @@ import { api, ApiError, type OrderRow, type OrdersMine } from '../lib/api.ts'
 import { invalidateCache, mutateCache, useCachedQuery } from '../lib/cache.ts'
 import { tgHapticNotify, tgHapticSelection } from '../lib/telegram.ts'
 import { useRealtime } from '../lib/use-realtime.ts'
-import { avatarInitial, avatarTone, formatClock, formatRelative } from '../lib/time.ts'
+import { formatClock, formatRelative } from '../lib/time.ts'
 import { InlineTranslate } from './InlineTranslate.tsx'
 import { APP_VERSION_LABEL } from '../lib/changelog.ts'
 import { OrderExtras } from './OrderExtras.tsx'
@@ -14,6 +14,7 @@ import { OrderShareInfoCard } from './OrderShareInfoCard.tsx'
 import { CutoffControlBar } from './CutoffControlBar.tsx'
 import { ReputationModal } from './ReputationCard.tsx'
 import { TranslateText } from './TranslateText.tsx'
+import { UserAvatar } from './UserAvatar.tsx'
 import {
   normalizeTargetLang,
   requestBatchTextTranslations,
@@ -438,11 +439,11 @@ function OrderCard({
               className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full pr-2 transition hover:bg-stone-100"
               title={t('reputation.viewProfile')}
             >
-              <span
-                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${avatarTone(counterparty)}`}
-              >
-                {avatarInitial(counterparty)}
-              </span>
+              <UserAvatar
+                name={counterparty}
+                avatarUrl={row.post.counterparty_avatar_url}
+                size="xs"
+              />
               <span className="truncate">
                 {row.role === 'buyer' ? t('orders.runnerLabel') : t('orders.buyerLabel')}：
                 <span className="font-semibold text-stone-800 underline-offset-2 hover:underline">
@@ -1903,11 +1904,11 @@ export function OrdersView({ empty }: { empty: string }) {
                         }}
                         className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left transition hover:bg-stone-50/90 dark:hover:bg-stone-800/50"
                       >
-                        <span
-                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${avatarTone(counterparty || 'U')}`}
-                        >
-                          {avatarInitial(counterparty || 'U')}
-                        </span>
+                        <UserAvatar
+                          name={counterparty || 'U'}
+                          avatarUrl={row.post.counterparty_avatar_url}
+                          size="sm"
+                        />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 truncate text-xs">
                             <span className="truncate font-bold text-stone-800 dark:text-stone-100">

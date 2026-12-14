@@ -6,11 +6,12 @@ import { useTranslation } from 'react-i18next'
 import { useSession } from '../lib/auth-client.ts'
 import { api } from '../lib/api.ts'
 import { invalidateCache, mutateCache, prefetchOrders, useCachedQuery, useMe } from '../lib/cache.ts'
-import { avatarInitial, avatarTone, formatRelative } from '../lib/time.ts'
+import { formatRelative } from '../lib/time.ts'
 import { tgHapticSelection } from '../lib/telegram.ts'
 import { useTheme, type ThemePreference } from '../lib/theme.ts'
 import { useRealtime } from '../lib/use-realtime.ts'
 import { TelegramBridge } from './TelegramBridge.tsx'
+import { UserAvatar } from './UserAvatar.tsx'
 import {
   hydrateAutoTranslate,
   setAutoTranslate,
@@ -208,11 +209,11 @@ export function Shell({ children }: { children: ReactNode }) {
                     to="/me"
                     className="hidden h-10 shrink-0 items-center gap-2 rounded-full border border-stone-200/90 bg-white pl-1.5 pr-3 text-xs font-semibold text-stone-700 transition hover:border-stone-300 hover:bg-stone-50 sm:inline-flex dark:border-stone-700 dark:bg-stone-800/90 dark:text-stone-200 dark:hover:bg-stone-800"
                   >
-                    <span
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${avatarTone(session.user.name ?? 'U')}`}
-                    >
-                      {avatarInitial(session.user.name ?? 'U')}
-                    </span>
+                    <UserAvatar
+                      name={session.user.name ?? 'U'}
+                      avatarUrl={me.data?.user?.avatarUrl}
+                      size="xs"
+                    />
                     <span className="max-w-28 truncate">{session.user.name}</span>
                   </Link>
                 </>

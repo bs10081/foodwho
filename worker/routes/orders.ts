@@ -73,7 +73,7 @@ const batchProgressSchema = z.object({
 })
 
 const editOrderSchema = z.object({
-  itemText: z.string().trim().max(200).nullable().optional(),
+  itemText: z.string().trim().max(400).nullable().optional(),
   qty: z.number().int().min(1).max(10).optional(),
   note: z.string().trim().max(200).nullable().optional(),
   mealPriceEst: z.number().int().min(0).max(MEAL_PRICE_MAX).nullable().optional(),
@@ -160,6 +160,8 @@ orders.get('/mine', async (c) => {
                 COALESCE(p.status, 'open') AS post_status, p.cutoff_at, p.pickup_at,
                 COALESCE(p.body, pr.body) AS post_body, s.canonical_name AS store_name,
                 COALESCE(au.name, sender.name) AS author_name, ru.name AS runner_name, bu.name AS buyer_name,
+                (CASE WHEN rup.avatar_r2_key IS NOT NULL THEN '/api/media/' || rup.avatar_r2_key ELSE NULL END) AS runner_avatar_url,
+                (CASE WHEN bup.avatar_r2_key IS NOT NULL THEN '/api/media/' || bup.avatar_r2_key ELSE NULL END) AS buyer_avatar_url,
                 pp.name AS pickup_point_name
          FROM orders o
          LEFT JOIN posts p ON p.id = o.post_id
@@ -168,6 +170,8 @@ orders.get('/mine', async (c) => {
          LEFT JOIN user sender ON sender.id = pr.from_user_id
          JOIN user ru ON ru.id = o.runner_id
          JOIN user bu ON bu.id = o.buyer_id
+         LEFT JOIN user_prefs rup ON rup.user_id = o.runner_id
+         LEFT JOIN user_prefs bup ON bup.user_id = o.buyer_id
          LEFT JOIN stores s ON s.id = p.store_id
          LEFT JOIN pickup_points pp ON pp.id = p.pickup_point_id
          WHERE o.${column} = ?
@@ -329,6 +333,8 @@ orders.get('/mine', async (c) => {
           runner_name: r.runner_name,
           buyer_name: r.buyer_name,
           counterparty_id: role === 'buyer' ? String(r.runner_id) : String(r.buyer_id),
+          counterparty_avatar_url:
+            role === 'buyer' ? (r.runner_avatar_url ?? null) : (r.buyer_avatar_url ?? null),
           // participants of an ACTIVE order can always see the pickup
           // point (an accepted buyer must be able to find where to
           // collect). Terminal orders no longer expose it (P0: R2

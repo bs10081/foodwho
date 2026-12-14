@@ -8,8 +8,6 @@ import { isTelegramMiniApp, tgOpenExternalLink } from '../lib/telegram.ts'
 import { storeMapsHref, type FeedPost, type OrderSheet, type PostDetail } from '../lib/feed-types.ts'
 import { copyToClipboard } from '../lib/share.ts'
 import {
-  avatarInitial,
-  avatarTone,
   formatClock,
   formatCountdown,
   formatRelative,
@@ -21,6 +19,7 @@ import { ReputationBadge, ReputationModal } from './ReputationCard.tsx'
 import { ReportModal } from './ReportModal.tsx'
 import { ShareSheet } from './ShareSheet.tsx'
 import { TranslateText } from './TranslateText.tsx'
+import { UserAvatar } from './UserAvatar.tsx'
 import {
   normalizeTargetLang,
   requestPostFieldsTranslation,
@@ -366,11 +365,11 @@ export const PostCard = memo(function PostCard({
           {/* Zone 1: Card Header */}
           <header className="flex items-start justify-between gap-2 text-xs">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <span
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${avatarTone(post.author_name)}`}
-              >
-                {avatarInitial(post.author_name)}
-              </span>
+              <UserAvatar
+                name={post.author_name}
+                avatarUrl={post.author_avatar_url}
+                size="md"
+              />
 
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                 <button

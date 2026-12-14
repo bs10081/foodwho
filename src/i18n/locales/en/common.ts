@@ -177,6 +177,7 @@ export default {
     openStandalone: 'Full screen',
     backInbox: 'Back',
     mePrefix: 'You: ',
+    imagePreview: '[Photo]',
     roleBuyer: 'Buyer',
     roleRunner: 'Runner',
   },

@@ -177,6 +177,7 @@ export default {
     openStandalone: '獨立聊天室',
     backInbox: '返回列表',
     mePrefix: '你：',
+    imagePreview: '[圖片]',
     roleBuyer: '買家',
     roleRunner: '跑腿',
   },

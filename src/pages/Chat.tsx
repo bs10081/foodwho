@@ -6,11 +6,12 @@ import { api } from '../lib/api.ts'
 import { useSession } from '../lib/auth-client.ts'
 import { invalidateCache, useCachedQuery } from '../lib/cache.ts'
 import { tgHapticSelection } from '../lib/telegram.ts'
-import { avatarInitial, avatarTone, formatRelative } from '../lib/time.ts'
+import { formatRelative } from '../lib/time.ts'
 import { setAutoTranslate, useAutoTranslate } from '../lib/translate.ts'
 import { useRealtime } from '../lib/use-realtime.ts'
 import { OrderChatPanel } from '../components/OrderChatPanel.tsx'
 import { OrderShareInfoCard } from '../components/OrderShareInfoCard.tsx'
+import { UserAvatar } from '../components/UserAvatar.tsx'
 import {
   IconArrowLeft,
   IconLanguages,
@@ -25,6 +26,7 @@ export type ChatInboxThread = {
   myRole: 'buyer' | 'runner'
   counterpartyId: string
   counterpartyName: string
+  counterpartyAvatarUrl?: string | null
   storeName: string | null
   itemText: string | null
   qty: number
@@ -33,6 +35,7 @@ export type ChatInboxThread = {
   orderStatus: string
   readOnly: boolean
   lastMessage: string | null
+  lastMessageHasImage?: boolean
   lastMessageSenderId: string | null
   lastMessageAt: number | null
   unreadCount: number
@@ -213,11 +216,11 @@ export function ChatPage() {
                     }`}
                   >
                     <div className="relative shrink-0">
-                      <span
-                        className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-extrabold ${avatarTone(th.counterpartyName)}`}
-                      >
-                        {avatarInitial(th.counterpartyName)}
-                      </span>
+                      <UserAvatar
+                        name={th.counterpartyName}
+                        avatarUrl={th.counterpartyAvatarUrl}
+                        size="lg"
+                      />
                       <span
                         className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-white dark:ring-stone-900 ${
                           STATUS_DOT[th.orderStatus] ?? 'bg-stone-400'
@@ -251,8 +254,12 @@ export function ChatPage() {
                               : 'text-stone-500 dark:text-stone-400'
                           }`}
                         >
-                          {th.lastMessage
-                            ? `${th.lastMessageSenderId === currentUserId ? t('common:chatPage.mePrefix') : ''}${th.lastMessage}`
+                          {th.lastMessage || th.lastMessageHasImage
+                            ? `${th.lastMessageSenderId === currentUserId ? t('common:chatPage.mePrefix') : ''}${
+                                th.lastMessageHasImage
+                                  ? `${t('common:chatPage.imagePreview')}${th.lastMessage ? ` ${th.lastMessage}` : ''}`
+                                  : th.lastMessage
+                              }`
                             : t('common:chatPage.noMessagesYet')}
                         </p>
                         {th.unreadCount > 0 && (
@@ -286,11 +293,12 @@ export function ChatPage() {
                 >
                   <IconArrowLeft size={17} />
                 </Link>
-                <span
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${avatarTone(selectedThread.counterpartyName)}`}
-                >
-                  {avatarInitial(selectedThread.counterpartyName)}
-                </span>
+                <UserAvatar
+                  name={selectedThread.counterpartyName}
+                  avatarUrl={selectedThread.counterpartyAvatarUrl}
+                  size="md"
+                  className="h-9 w-9"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <h2 className="truncate text-sm font-extrabold text-stone-900 dark:text-stone-50">

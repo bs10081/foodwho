@@ -16,9 +16,16 @@ import { getOrderSmartReplies, loadOrderSmartReplyContext } from '../ai/smart-re
  * post-bound; chat is best-effort in-app, same discipline as order_update).
  */
 
-const messageSchema = z.object({
-  body: z.string().trim().min(1).max(1000),
-})
+const messageSchema = z
+  .object({
+    body: z.string().trim().max(1000).optional().default(''),
+    imageR2Key: z.string().min(1).max(200).optional(),
+    imageWidth: z.number().int().min(1).max(10_000).nullable().optional(),
+    imageHeight: z.number().int().min(1).max(10_000).nullable().optional(),
+  })
+  .refine((d) => d.body.trim().length > 0 || Boolean(d.imageR2Key), {
+    message: 'empty_message',
+  })
 
 export const chat = new Hono<AppEnv>()
 
@@ -34,6 +41,8 @@ type InboxOrderRow = {
   runner_id: string
   buyer_name: string
   runner_name: string
+  buyer_avatar_key: string | null
+  runner_avatar_key: string | null
   item_text: string | null
   qty: number
   order_status: string
@@ -41,6 +50,7 @@ type InboxOrderRow = {
   store_name: string | null
   post_body: string | null
   last_message: string | null
+  last_message_has_image: number | null
   last_message_sender_id: string | null
   last_message_at: number | null
   unread_count: number
@@ -61,6 +71,8 @@ chat.get('/inbox', async (c) => {
             o.runner_id,
             bu.name AS buyer_name,
             ru.name AS runner_name,
+            bup.avatar_r2_key AS buyer_avatar_key,
+            rup.avatar_r2_key AS runner_avatar_key,
             o.item_text,
             o.qty,
             o.status AS order_status,
@@ -68,12 +80,15 @@ chat.get('/inbox', async (c) => {
             s.canonical_name AS store_name,
             COALESCE(p.body, pr.body, '') AS post_body,
             (SELECT m.body FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
+            (SELECT CASE WHEN m.image_r2_key IS NOT NULL OR m.image_expires_at IS NOT NULL THEN 1 ELSE 0 END FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_has_image,
             (SELECT m.sender_id FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_sender_id,
             (SELECT m.created_at FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_at,
             (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = cv.id AND m.sender_id != ?1 AND m.read_at IS NULL) AS unread_count
        FROM orders o
        JOIN user bu ON bu.id = o.buyer_id
        JOIN user ru ON ru.id = o.runner_id
+       LEFT JOIN user_prefs bup ON bup.user_id = o.buyer_id
+       LEFT JOIN user_prefs rup ON rup.user_id = o.runner_id
        LEFT JOIN conversations cv ON cv.order_id = o.id
        LEFT JOIN posts p ON p.id = o.post_id
        LEFT JOIN stores s ON s.id = p.store_id
@@ -94,6 +109,7 @@ chat.get('/inbox', async (c) => {
       const myRole = r.buyer_id === user.id ? ('buyer' as const) : ('runner' as const)
       const counterpartyId = myRole === 'buyer' ? r.runner_id : r.buyer_id
       const counterpartyName = myRole === 'buyer' ? r.runner_name : r.buyer_name
+      const counterpartyAvatarKey = myRole === 'buyer' ? r.runner_avatar_key : r.buyer_avatar_key
       const readOnly =
         r.order_status === 'settled' ||
         r.order_status === 'cancelled' ||
@@ -105,6 +121,7 @@ chat.get('/inbox', async (c) => {
         myRole,
         counterpartyId,
         counterpartyName,
+        counterpartyAvatarUrl: counterpartyAvatarKey ? `/api/media/${counterpartyAvatarKey}` : null,
         storeName: r.store_name ?? null,
         itemText: r.item_text ?? null,
         qty: Number(r.qty ?? 1),
@@ -113,6 +130,7 @@ chat.get('/inbox', async (c) => {
         orderStatus: r.order_status,
         readOnly,
         lastMessage: r.last_message ?? null,
+        lastMessageHasImage: Boolean(r.last_message_has_image),
         lastMessageSenderId: r.last_message_sender_id ?? null,
         lastMessageAt: r.last_message_at != null ? Number(r.last_message_at) : null,
         unreadCount,
@@ -181,8 +199,13 @@ chat.get('/orders/:orderId', async (c) => {
 
   const msgs = await c.env.DB
     .prepare(
-      `SELECT m.id, m.sender_id, m.body, m.created_at, m.read_at, u.name AS sender_name
-         FROM messages m JOIN user u ON u.id = m.sender_id
+      `SELECT m.id, m.sender_id, m.body, m.created_at, m.read_at,
+              m.image_r2_key, m.image_width, m.image_height, m.image_expires_at,
+              u.name AS sender_name,
+              up.avatar_r2_key AS sender_avatar_key
+         FROM messages m
+         JOIN user u ON u.id = m.sender_id
+         LEFT JOIN user_prefs up ON up.user_id = m.sender_id
         WHERE m.conversation_id = ?
         ORDER BY m.created_at ASC LIMIT 200`,
     )
@@ -193,7 +216,12 @@ chat.get('/orders/:orderId', async (c) => {
       body: string
       created_at: number
       read_at: number | null
+      image_r2_key: string | null
+      image_width: number | null
+      image_height: number | null
+      image_expires_at: number | null
       sender_name: string
+      sender_avatar_key: string | null
     }>()
 
   // Mark the counterparty's messages read (viewer just looked).
@@ -204,16 +232,26 @@ chat.get('/orders/:orderId', async (c) => {
     .bind(Date.now(), conv.id, user.id)
     .run()
 
+  const now = Date.now()
   return c.json({
     conversationId: conv.id,
     readOnly: order.status === 'settled' || order.status === 'cancelled',
-    messages: (msgs.results ?? []).map((m) => ({
-      id: m.id,
-      sender_id: m.sender_id,
-      sender_name: m.sender_name,
-      body: m.body,
-      created_at: m.created_at,
-    })),
+    messages: (msgs.results ?? []).map((m) => {
+      const expired = m.image_expires_at != null && (m.image_r2_key == null || m.image_expires_at <= now)
+      return {
+        id: m.id,
+        sender_id: m.sender_id,
+        sender_name: m.sender_name,
+        sender_avatar_url: m.sender_avatar_key ? `/api/media/${m.sender_avatar_key}` : null,
+        body: m.body,
+        created_at: m.created_at,
+        image_url: !expired && m.image_r2_key ? `/api/media/${m.image_r2_key}` : null,
+        image_width: m.image_width,
+        image_height: m.image_height,
+        image_expires_at: m.image_expires_at,
+        image_expired: expired,
+      }
+    }),
   })
 })
 
@@ -228,6 +266,9 @@ chat.post('/orders/:orderId/messages', async (c) => {
     senderId: user.id,
     senderName: user.name,
     body: parsed.data.body,
+    imageR2Key: parsed.data.imageR2Key,
+    imageWidth: parsed.data.imageWidth,
+    imageHeight: parsed.data.imageHeight,
   })
   if (!res.ok) return c.json({ error: res.error }, res.status)
   return c.json({ id: res.id, created_at: res.created_at }, 201)

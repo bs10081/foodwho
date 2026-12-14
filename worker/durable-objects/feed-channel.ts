@@ -7,6 +7,7 @@ import {
   type NotificationJob,
 } from '../notify/outbox.ts'
 import { conditionalEventStmt, orderNotifyJob } from '../orders/core.ts'
+import { purgeExpiredR2Media } from '../lib/r2-retention.ts'
 
 /**
  * One FeedChannel instance per lab channel.
@@ -228,6 +229,12 @@ export class FeedChannel extends DurableObject<Env> {
         .run()
     } catch (err) {
       console.error('[feed-channel] rate bucket prune failed', String(err))
+    }
+
+    try {
+      await purgeExpiredR2Media(this.env, 100)
+    } catch (err) {
+      console.error('[feed-channel] R2 retention prune failed', String(err))
     }
 
     // Retry anything due (never-enqueued rows, or rows whose queue cycle

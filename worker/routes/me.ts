@@ -31,6 +31,8 @@ const profilePatch = z.object({
   defaultArea: z.string().trim().min(1).max(40).nullable().optional(),
   // R4: opt-in X-style automatic translation for foreign-language posts & chats.
   autoTranslate: z.boolean().optional(),
+  // v0.13: optional short bio
+  bio: z.string().trim().max(160).nullable().optional(),
 })
 
 export const me = new Hono<AppEnv>()
@@ -43,9 +45,11 @@ me.get('/', requireUser, async (c) => {
     let termsAcceptedAt: number | null = null
     let autoTranslate = false
     let onboardingSeenAt: number | null = null
+    let avatarR2Key: string | null = null
+    let bio: string | null = null
     try {
       const prefs = await c.env.DB.prepare(
-        'SELECT default_area, terms_accepted_at, auto_translate, onboarding_seen_at FROM user_prefs WHERE user_id = ?',
+        'SELECT default_area, terms_accepted_at, auto_translate, onboarding_seen_at, avatar_r2_key, bio FROM user_prefs WHERE user_id = ?',
       )
         .bind(user.id)
         .first<{
@@ -53,25 +57,31 @@ me.get('/', requireUser, async (c) => {
           terms_accepted_at: number | null
           auto_translate: number | null
           onboarding_seen_at: number | null
+          avatar_r2_key: string | null
+          bio: string | null
         }>()
       defaultArea = prefs?.default_area ?? null
       termsAcceptedAt = prefs?.terms_accepted_at ?? null
       autoTranslate = Boolean(prefs?.auto_translate)
       onboardingSeenAt = prefs?.onboarding_seen_at ?? null
+      avatarR2Key = prefs?.avatar_r2_key ?? null
+      bio = prefs?.bio ?? null
     } catch {
       try {
         const prefs = await c.env.DB.prepare(
-          'SELECT default_area, terms_accepted_at, auto_translate FROM user_prefs WHERE user_id = ?',
+          'SELECT default_area, terms_accepted_at, auto_translate, onboarding_seen_at FROM user_prefs WHERE user_id = ?',
         )
           .bind(user.id)
           .first<{
             default_area: string | null
             terms_accepted_at: number | null
             auto_translate: number | null
+            onboarding_seen_at: number | null
           }>()
         defaultArea = prefs?.default_area ?? null
         termsAcceptedAt = prefs?.terms_accepted_at ?? null
         autoTranslate = Boolean(prefs?.auto_translate)
+        onboardingSeenAt = prefs?.onboarding_seen_at ?? null
       } catch {
         try {
           const prefs = await c.env.DB.prepare(
@@ -86,12 +96,15 @@ me.get('/', requireUser, async (c) => {
         }
       }
     }
+    const avatarUrl = avatarR2Key ? `/api/media/${avatarR2Key}` : null
     return {
       defaultArea,
       termsAcceptedAt,
       termsAccepted: termsAcceptedAt != null,
       autoTranslate,
       onboardingSeenAt,
+      avatarUrl,
+      bio,
     }
   }
 
@@ -130,7 +143,7 @@ me.get('/', requireUser, async (c) => {
   const [prefs, schools, telegram] = await Promise.all([loadPrefs(), loadSchools(), loadTelegram()])
 
   return c.json({
-    user: c.get('user'),
+    user: { ...c.get('user'), avatarUrl: prefs.avatarUrl, bio: prefs.bio },
     isAdmin: isAdminEmail(c.env, user.email),
     prefs,
     schools,
@@ -214,6 +227,16 @@ me.patch('/', requireUser, async (c) => {
        ON CONFLICT (user_id) DO UPDATE SET auto_translate = excluded.auto_translate, updated_at = excluded.updated_at`,
     )
       .bind(user.id, val, Date.now())
+      .run()
+  }
+
+  if (parsed.data.bio !== undefined) {
+    const bioVal = parsed.data.bio?.trim() || null
+    await c.env.DB.prepare(
+      `INSERT INTO user_prefs (user_id, bio, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET bio = excluded.bio, updated_at = excluded.updated_at`,
+    )
+      .bind(user.id, bioVal, Date.now())
       .run()
   }
 

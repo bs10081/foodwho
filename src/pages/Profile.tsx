@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
@@ -7,19 +8,29 @@ import { PickupPointsPanel } from '../components/PickupPointsPanel.tsx'
 import { ProfileForm } from '../components/ProfileForm.tsx'
 import { MyReputationSection } from '../components/ReputationCard.tsx'
 import { StudentVerifyPanel } from '../components/StudentVerify.tsx'
+import { UserAvatar } from '../components/UserAvatar.tsx'
 import { signOut, useSession } from '../lib/auth-client.ts'
-import { clearUserCache, useAreaList, useMe } from '../lib/cache.ts'
+import { clearUserCache, invalidateCache, useAreaList, useMe } from '../lib/cache.ts'
 import { APP_STAGE, APP_VERSION_LABEL, useHasUnseenChangelog } from '../lib/changelog.ts'
-import { avatarInitial, avatarTone } from '../lib/time.ts'
 import {
+  deleteAvatarPhoto,
+  MENU_IMAGE_ACCEPT,
+  uploadAvatarPhoto,
+} from '../lib/image-upload.ts'
+import { tgHapticImpact } from '../lib/telegram.ts'
+import { useToast } from '../lib/toast-context.ts'
+import {
+  IconCamera,
   IconChevronRight,
   IconHelpCircle,
+  IconLoader,
   IconLogOut,
   IconSchool,
   IconSend,
   IconSettings,
   IconSparkles,
   IconTelegram,
+  IconTrash,
 } from '../components/Icons.tsx'
 
 /** R1「我的」: profile + default area + pickup points + verification + settings entry. */
@@ -30,23 +41,123 @@ export function ProfilePage() {
   const areas = useAreaList()
   const navigate = useNavigate()
   const hasUnseenChangelog = useHasUnseenChangelog()
+  const { toast } = useToast()
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [avatarBusy, setAvatarBusy] = useState(false)
 
   if (!session?.user) return null
 
   const primarySchool = me.data?.schools?.[0] ?? null
   const name = session.user.name ?? ''
+  const avatarUrl = me.data?.user?.avatarUrl ?? null
+  const bio = me.data?.user?.bio ?? null
+
+  function refreshAvatarCaches() {
+    invalidateCache('/api/me')
+    invalidateCache('/api/posts/feed')
+    invalidateCache('/api/orders/mine')
+    invalidateCache('/api/chat/inbox')
+    invalidateCache('/api/users/')
+  }
+
+  async function handleAvatarSelect(file: File | undefined) {
+    if (!file || avatarBusy) return
+    setAvatarBusy(true)
+    tgHapticImpact('light')
+    try {
+      await uploadAvatarPhoto(file)
+      refreshAvatarCaches()
+      toast(t('settings:profile.avatarUpdated'))
+    } catch {
+      toast(t('settings:profile.avatarError'))
+    } finally {
+      setAvatarBusy(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  async function handleAvatarRemove() {
+    if (!avatarUrl || avatarBusy) return
+    setAvatarBusy(true)
+    tgHapticImpact('light')
+    try {
+      await deleteAvatarPhoto()
+      refreshAvatarCaches()
+      toast(t('settings:profile.avatarRemoved'))
+    } catch {
+      toast(t('settings:profile.avatarError'))
+    } finally {
+      setAvatarBusy(false)
+    }
+  }
 
   return (
     <div className="mx-auto max-w-2xl space-y-5 animate-fw-fade-up">
       {/* Identity Header Card */}
-      <section className="flex items-center gap-4 rounded-3xl border border-stone-200/80 bg-white p-5 shadow-xs">
-        <span
-          className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-xl font-extrabold ${avatarTone(name || 'U')}`}
-        >
-          {avatarInitial(name || 'U')}
-        </span>
+      <section className="flex items-start gap-4 rounded-3xl border border-stone-200/80 bg-white p-5 shadow-xs">
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            disabled={avatarBusy}
+            onClick={() => fileInputRef.current?.click()}
+            aria-label={t('settings:profile.avatarUpload')}
+            className="group relative block cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 disabled:cursor-wait"
+          >
+            <UserAvatar
+              name={name || 'U'}
+              avatarUrl={avatarUrl}
+              size="xl"
+              shape="squircle"
+            />
+            <span
+              className={`absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-stone-900 text-white shadow-xs transition group-hover:bg-orange-600 dark:border-stone-900 ${
+                avatarBusy ? 'opacity-100' : ''
+              }`}
+            >
+              {avatarBusy ? (
+                <IconLoader size={12} className="animate-spin" />
+              ) : (
+                <IconCamera size={12} />
+              )}
+            </span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={MENU_IMAGE_ACCEPT}
+            className="hidden"
+            onChange={(e) => void handleAvatarSelect(e.target.files?.[0])}
+          />
+        </div>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-lg font-extrabold text-stone-900">{name}</h1>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="truncate text-lg font-extrabold text-stone-900">{name}</h1>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={avatarBusy}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:border-orange-300 hover:bg-orange-50 hover:text-orange-700 disabled:opacity-50"
+              >
+                <IconCamera size={12} />
+                {avatarBusy
+                  ? t('settings:profile.avatarUploading')
+                  : t('settings:profile.avatarUpload')}
+              </button>
+              {avatarUrl && (
+                <button
+                  type="button"
+                  disabled={avatarBusy}
+                  onClick={() => void handleAvatarRemove()}
+                  aria-label={t('settings:profile.avatarRemove')}
+                  className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                >
+                  <IconTrash size={11} />
+                  {t('settings:profile.avatarRemove')}
+                </button>
+              )}
+            </div>
+          </div>
           {session.user.email.endsWith('@telegram.foodwho.invalid') ? (
             <p className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 dark:text-sky-400">
               <IconTelegram size={12} />
@@ -55,7 +166,12 @@ export function ProfilePage() {
           ) : (
             <p className="truncate text-xs text-stone-500">{session.user.email}</p>
           )}
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {bio && (
+            <p className="mt-1.5 text-xs leading-relaxed text-stone-600 dark:text-stone-300">
+              {bio}
+            </p>
+          )}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {primarySchool && (
               <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
                 <IconSchool size={12} className="shrink-0" />
@@ -78,8 +194,10 @@ export function ProfilePage() {
         <h2 className="mb-4 text-sm font-bold text-stone-900">{t('feed:profile.title')}</h2>
         <div className="max-w-md">
           <ProfileForm
+            key={me.data ? `loaded:${me.data.user.bio ?? ''}:${me.data.prefs.defaultArea ?? ''}` : 'loading'}
             initial={{
               name,
+              bio,
               lang: session.user.lang ?? 'zh-TW',
               notifyEmail: session.user.notifyEmail ?? true,
               defaultArea: me.data?.prefs?.defaultArea ?? null,

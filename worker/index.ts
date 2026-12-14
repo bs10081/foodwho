@@ -13,6 +13,7 @@ import {
 } from './notify/outbox.ts'
 import { ClaimBusyError, processNotification } from './notify/service.ts'
 import { recordLog } from './observability/logger.ts'
+import { purgeExpiredR2Media } from './lib/r2-retention.ts'
 
 export { FeedChannel, RealtimeHub }
 
@@ -176,5 +177,9 @@ export default {
         }
       }
     }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(purgeExpiredR2Media(env, 500))
   },
 } satisfies ExportedHandler<Env>

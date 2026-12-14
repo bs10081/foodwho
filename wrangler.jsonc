@@ -121,6 +121,9 @@
 		"ADMIN_EMAILS": "i@regchien.info",
 		"TELEGRAM_BOT_USERNAME": "foodwho_bot",
 		"TELEGRAM_WIDGET_MODE": "auto"
+	},
+	"triggers": {
+		"crons": ["0 4 * * *"]
 	}
 	/**
 	 * Service Bindings (communicate between multiple Workers)

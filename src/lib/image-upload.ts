@@ -21,6 +21,22 @@ export type UploadedMenuResponse = {
   ocrFailed?: boolean
 }
 
+export type UploadedAvatarResponse = {
+  avatarKey: string
+  avatarUrl: string
+}
+
+export type UploadedChatImageResponse = {
+  image: {
+    r2Key: string
+    url: string
+    mimeType: string
+    width: number | null
+    height: number | null
+    expiresAt: number
+  }
+}
+
 const HEIF_BRANDS = new Set([
   'heic',
   'heix',
@@ -37,8 +53,6 @@ const HEIF_BRANDS = new Set([
 async function isHeifFile(file: File): Promise<boolean> {
   if (/^image\/(heic|heif)(-sequence)?$/i.test(file.type)) return true
   if (/\.(heic|heif)$/i.test(file.name)) return true
-  // Inspect ISO Base Media File Format header (`....ftyp<brand>`) in case iOS
-  // strips both MIME type and filename extension.
   try {
     const header = new Uint8Array(await file.slice(0, 32).arrayBuffer())
     if (header.byteLength >= 12) {
@@ -122,8 +136,6 @@ async function decodeDrawable(
 }
 
 async function convertHeifToJpegBlob(file: File): Promise<Blob> {
-  // Modern libheif WASM decoder (supports iOS 17/18+ 10-bit HEIC/HEIF).
-  // Dynamically imported so it adds 0 KB to the initial bundle.
   const { heicTo } = await import('heic-to')
   return heicTo({
     blob: file,
@@ -133,13 +145,13 @@ async function convertHeifToJpegBlob(file: File): Promise<Blob> {
 }
 
 /**
- * Resize & compress a user-selected menu photo (JPEG/PNG/WebP/iOS HEIC/HEIF)
- * on an offscreen canvas (max edge 2000px so fine Taiwanese menu prices stay
- * sharp while shrinking multi-MB phone photos down to ~250–600 KB) and return
- * standard JPEG base64 + natural dimensions so all browsers and Vision OCR
- * models can read it reliably.
+ * Resize & compress a user-selected photo (JPEG/PNG/WebP/iOS HEIC/HEIF)
+ * on an offscreen canvas and return standard JPEG base64 + natural dimensions.
  */
-export async function compressMenuPhoto(file: File): Promise<{
+export async function compressImageFile(
+  file: File,
+  opts: { maxEdge?: number; quality?: number; squareCrop?: boolean } = {},
+): Promise<{
   imageBase64: string
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
   width: number
@@ -147,42 +159,58 @@ export async function compressMenuPhoto(file: File): Promise<{
 }> {
   let decoded: { source: CanvasImageSource; width: number; height: number; close?: () => void }
   try {
-    // Fast native path: JPEG/PNG/WebP and Safari-decoded HEIF.
     decoded = await decodeDrawable(file)
   } catch (err) {
     if (!(await isHeifFile(file))) throw err
-    // Fallback for iOS WKWebView / Chrome / Firefox / Android / Windows:
-    // decode HEIC/HEIF via modern libheif WASM (`heic-to`).
     const jpegBlob = await convertHeifToJpegBlob(file)
     decoded = await decodeDrawable(jpegBlob)
   }
 
   try {
-    const maxEdge = 2000
-    let w = decoded.width
-    let h = decoded.height
-    if (w > maxEdge || h > maxEdge) {
-      const scale = maxEdge / Math.max(w, h)
-      w = Math.max(1, Math.round(w * scale))
-      h = Math.max(1, Math.round(h * scale))
+    const maxEdge = opts.maxEdge ?? 2000
+    const quality = opts.quality ?? 0.86
+
+    let sx = 0
+    let sy = 0
+    let sw = decoded.width
+    let sh = decoded.height
+
+    if (opts.squareCrop && sw > 0 && sh > 0) {
+      const side = Math.min(sw, sh)
+      sx = Math.floor((sw - side) / 2)
+      sy = Math.floor((sh - side) / 2)
+      sw = side
+      sh = side
+    }
+
+    let dw = sw
+    let dh = sh
+    if (dw > maxEdge || dh > maxEdge) {
+      const scale = maxEdge / Math.max(dw, dh)
+      dw = Math.max(1, Math.round(dw * scale))
+      dh = Math.max(1, Math.round(dh * scale))
     }
 
     const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
+    canvas.width = dw
+    canvas.height = dh
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('canvas_unavailable')
     ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, w, h)
-    ctx.drawImage(decoded.source, 0, 0, w, h)
+    ctx.fillRect(0, 0, dw, dh)
+    ctx.drawImage(decoded.source, sx, sy, sw, sh, 0, 0, dw, dh)
 
-    const outDataUrl = canvas.toDataURL('image/jpeg', 0.86)
+    const outDataUrl = canvas.toDataURL('image/jpeg', quality)
     const imageBase64 = outDataUrl.split(',')[1] ?? ''
     if (!imageBase64) throw new Error('image_encode_failed')
-    return { imageBase64, mimeType: 'image/jpeg', width: w, height: h }
+    return { imageBase64, mimeType: 'image/jpeg', width: dw, height: dh }
   } finally {
     decoded.close?.()
   }
+}
+
+export async function compressMenuPhoto(file: File) {
+  return compressImageFile(file, { maxEdge: 2000, quality: 0.86 })
 }
 
 /** Upload original menu photo to R2 (+ optional same-roundtrip local-AI OCR). */
@@ -190,7 +218,7 @@ export async function uploadMenuPhoto(
   file: File,
   opts: { runOcr?: boolean } = {},
 ): Promise<UploadedMenuResponse> {
-  const compressed = await compressMenuPhoto(file)
+  const compressed = await compressImageFile(file, { maxEdge: 2000, quality: 0.86 })
   return api<UploadedMenuResponse>('/api/media/menu', {
     method: 'POST',
     body: {
@@ -199,6 +227,44 @@ export async function uploadMenuPhoto(
       width: compressed.width,
       height: compressed.height,
       runOcr: opts.runOcr ?? false,
+    },
+  })
+}
+
+/** Center-crop to 512×512 square and upload user avatar to R2 (replaces previous). */
+export async function uploadAvatarPhoto(file: File): Promise<UploadedAvatarResponse> {
+  const compressed = await compressImageFile(file, {
+    maxEdge: 512,
+    quality: 0.85,
+    squareCrop: true,
+  })
+  return api<UploadedAvatarResponse>('/api/media/avatar', {
+    method: 'POST',
+    body: {
+      imageBase64: compressed.imageBase64,
+      mimeType: compressed.mimeType,
+    },
+  })
+}
+
+export async function deleteAvatarPhoto(): Promise<{ ok: true }> {
+  return api<{ ok: true }>('/api/media/avatar', { method: 'DELETE' })
+}
+
+/** Compress & upload an order chat photo to R2 (7-day retention). */
+export async function uploadChatPhoto(
+  orderId: string,
+  file: File,
+): Promise<UploadedChatImageResponse> {
+  const compressed = await compressImageFile(file, { maxEdge: 1600, quality: 0.84 })
+  return api<UploadedChatImageResponse>('/api/media/chat', {
+    method: 'POST',
+    body: {
+      orderId,
+      imageBase64: compressed.imageBase64,
+      mimeType: compressed.mimeType,
+      width: compressed.width,
+      height: compressed.height,
     },
   })
 }
