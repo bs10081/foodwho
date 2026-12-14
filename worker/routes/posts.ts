@@ -1757,6 +1757,7 @@ posts.get('/:id/order-sheet', async (c) => {
       author_id: string
       cutoff_at: number | null
       author_name: string
+      store_id: string | null
       store_name: string | null
       store_place_id: string | null
       store_maps_url: string | null
@@ -1795,7 +1796,7 @@ posts.get('/:id/order-sheet', async (c) => {
   }
 
   // The author's own confirmed item list (from compose / AI extraction / "+ 新增自己的餐點").
-  const [structured, postMenuRow] = await Promise.all([
+  const [structured, postMenuRow, storeMenuRow] = await Promise.all([
     c.env.DB.prepare('SELECT items FROM structured WHERE post_id = ?')
       .bind(post.id)
       .first<{ items: string }>(),
@@ -1803,8 +1804,17 @@ posts.get('/:id/order-sheet', async (c) => {
       .bind(post.id)
       .first<{ items: string }>()
       .catch(() => null),
+    post.store_id
+      ? c.env.DB.prepare('SELECT items FROM store_menu WHERE store_id = ?')
+          .bind(post.store_id)
+          .first<{ items: string }>()
+          .catch(() => null)
+      : Promise.resolve(null),
   ])
   const menuPriceByName = new Map<string, number>()
+  for (const m of parseMenuItemsJson(storeMenuRow?.items)) {
+    if (m.price != null) menuPriceByName.set(m.name.trim().toLowerCase(), m.price)
+  }
   for (const m of parseMenuItemsJson(postMenuRow?.items)) {
     if (m.price != null) menuPriceByName.set(m.name.trim().toLowerCase(), m.price)
   }
@@ -1894,15 +1904,71 @@ posts.get('/:id/order-sheet', async (c) => {
       price_est: number | null
       user_name: string
     }>()
+  const splitMultiOrder = (r: {
+    item_text: string | null
+    qty: number
+    price_est: number | null
+  }): { name: string; qty: number; price_est: number | null }[] => {
+    const raw = (r.item_text ?? '').trim()
+    if (!raw || !raw.includes('+')) {
+      return [{ name: raw, qty: r.qty, price_est: r.price_est }]
+    }
+    const rawParts = raw
+      .split(/\s*\+\s*/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (rawParts.length < 2) {
+      return [{ name: raw, qty: r.qty, price_est: r.price_est }]
+    }
+    const parts = rawParts.map((p) => {
+      const m = p.match(/^(.+?)\s*[×xX*]\s*(\d{1,2})$/)
+      const name = m ? m[1].trim() : p
+      const partQty = m ? Math.min(20, Math.max(1, Number(m[2]))) * r.qty : r.qty
+      const menuPrice = menuPriceByName.get(name.toLowerCase()) ?? null
+      return { name, qty: partQty, price_est: menuPrice }
+    })
+    const orderTotal = r.price_est != null ? r.qty * r.price_est : null
+    if (orderTotal != null) {
+      const unknownIdx = parts
+        .map((p, idx) => (p.price_est == null ? idx : -1))
+        .filter((idx) => idx >= 0)
+      if (unknownIdx.length === 1) {
+        const idx = unknownIdx[0]
+        const knownSum = parts.reduce(
+          (acc, p, i) => (i === idx ? acc : acc + (p.price_est ?? 0) * p.qty),
+          0,
+        )
+        const rem = orderTotal - knownSum
+        if (rem >= 0 && rem % parts[idx].qty === 0) {
+          parts[idx].price_est = rem / parts[idx].qty
+        }
+      } else if (unknownIdx.length === 0) {
+        const knownSum = parts.reduce((acc, p) => acc + (p.price_est ?? 0) * p.qty, 0)
+        if (knownSum !== orderTotal) {
+          const last = parts[parts.length - 1]
+          const othersSum = knownSum - (last.price_est ?? 0) * last.qty
+          const rem = orderTotal - othersSum
+          if (rem >= 0 && rem % last.qty === 0) {
+            last.price_est = rem / last.qty
+          }
+        }
+      }
+    }
+    return parts
+  }
+
   const joinList = joins.results ?? []
   for (const r of joinList) {
-    addLine(lines, r.item_text, {
-      user_name: r.user_name,
-      qty: r.qty,
-      note: r.note,
-      price_est: r.price_est,
-      paid: Boolean(r.paid_at || r.status === 'settled'),
-    })
+    const paid = Boolean(r.paid_at || r.status === 'settled')
+    for (const part of splitMultiOrder(r)) {
+      addLine(lines, part.name, {
+        user_name: r.user_name,
+        qty: part.qty,
+        note: r.note,
+        price_est: part.price_est,
+        paid,
+      })
+    }
   }
 
   const publicSheet = {
@@ -1943,12 +2009,20 @@ posts.get('/:id/order-sheet', async (c) => {
         })
       }
     }
+    const myKeys = new Set<string>()
     for (const r of mine) {
       // the person's OWN row keeps their own note/price (PM: 回應者本人
       // 那一筆 always visible to its owner)
-      addLine(ownLines, r.item_text, { user_name: r.user_name, qty: r.qty, note: r.note, price_est: r.price_est })
+      for (const part of splitMultiOrder(r)) {
+        myKeys.add(part.name)
+        addLine(ownLines, part.name, {
+          user_name: r.user_name,
+          qty: part.qty,
+          note: r.note,
+          price_est: part.price_est,
+        })
+      }
     }
-    const myKeys = new Set(mine.map((r) => (r.item_text ?? '').trim()))
     const ordered = [...ownLines.entries()].map(([item, l]) => ({
       item: item === '' ? null : item,
       qty: l.qty,

@@ -709,31 +709,67 @@ export function PostPage() {
       }
       return
     }
-    // Multi-select cart: toggle/increment item right on the menu without losing scroll position
+    // Multi-select cart: tap unselected item to add (qty 1); tap again when qty === 1
+    // to toggle off; when qty >= 2 keep using +/- stepper so users don't accidentally drop it.
     const clean = name.trim()
     setCartItems((prev) => {
       const idx = prev.findIndex((it) => it.name.trim() === clean)
-      const next =
-        idx >= 0
-          ? prev.map((it, i) => (i === idx ? { ...it, qty: Math.min(10, it.qty + 1) } : it))
-          : [...prev, { name: clean, qty: 1, price: resolvedPrice }]
+      let next: JoinCartItem[]
+      if (idx >= 0) {
+        if (prev[idx].qty === 1) {
+          next = prev.filter((_, i) => i !== idx)
+        } else {
+          return prev
+        }
+      } else {
+        next = [...prev, { name: clean, qty: 1, price: resolvedPrice }]
+      }
       syncCartPrice(next)
       return next
     })
   }
 
-  function pickMenuItemForHost(name: string, price?: number | null) {
-    setHostItemName(name)
-    setHostItemQty(1)
-    setHostItemPrice(price != null ? String(price) : '')
-    setHostItemNote('')
-    setHostItemForName('')
-    setHostItemPaid(false)
-    setHostAddOpen(true)
-    setTimeout(() => {
-      hostNoteInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      hostNoteInputRef.current?.focus()
-    }, 60)
+  async function submitHostCart(e: React.FormEvent) {
+    e.preventDefault()
+    if (!post || !detail || cartItems.length === 0) return
+    setBusy(true)
+    try {
+      const extraNote = hostItemNote.trim() || null
+      const forName = hostItemForName.trim() || null
+      const cur = (detail.structured ?? []).map((it) => ({
+        name: it.name,
+        qty: Math.max(1, it.qty ?? 1),
+        price: it.price ?? null,
+        note: it.note ?? null,
+        forName: it.forName ?? null,
+        paid: Boolean(it.paid),
+      }))
+      const added = cartItems.map((ci) => ({
+        name: ci.name.trim(),
+        qty: Math.min(20, Math.max(1, ci.qty)),
+        price: ci.price != null ? Math.max(0, Math.floor(ci.price)) : null,
+        note: extraNote,
+        forName,
+        paid: hostItemPaid,
+      }))
+      await api(`/api/posts/${post.id}`, { method: 'PATCH', body: { items: [...cur, ...added] } })
+      const summaryLabel =
+        added.length === 1
+          ? added[0].name
+          : uiLang === 'en'
+            ? `${added.length} items`
+            : `${added.length} 項餐點`
+      setCartItems([])
+      setHostItemNote('')
+      setHostItemForName('')
+      setHostItemPaid(false)
+      toast(t('postPage.addedToMySheetToast', { name: summaryLabel }))
+      await refreshAll()
+    } catch {
+      toast(t('actionError.failed'), 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function addHostManualMeal(e: React.FormEvent) {
@@ -1486,26 +1522,30 @@ export function PostPage() {
           {menuList.length > 0 && (
           <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {menuList.map((m, idx) => {
-              const cartMatch = !isAuthor && !joined
+              const clickableBuyer = !isAuthor && ((isOffer && isOpen && !joined) || editingMyOrder)
+              const clickableHost = isAuthor && canAuthorEdit && isOffer
+              const canPick = clickableBuyer || clickableHost
+              const usesCart = (!isAuthor && isOffer && isOpen && !joined) || clickableHost
+              const cartMatch = usesCart
                 ? cartItems.find((ci) => ci.name.trim() === m.name.trim())
                 : undefined
               const selected =
                 Boolean(cartMatch) ||
                 (!isAuthor && !joined && itemText.trim() === m.name.trim()) ||
                 (editingMyOrder && editOrderItem.includes(m.name.trim()))
-              const clickableBuyer = !isAuthor && ((isOffer && isOpen && !joined) || editingMyOrder)
+              const canTapCard = canPick && (!cartMatch || cartMatch.qty === 1)
               return (
                 <div
                   key={`${m.name}-${idx}`}
                   onClick={
-                    clickableBuyer && !cartMatch
+                    canTapCard
                       ? () => pickMenuItem(m.name, m.price, m.note)
                       : undefined
                   }
                   className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs transition ${
                     selected
-                      ? 'border-orange-500 bg-orange-50 ring-1 ring-orange-400/40'
-                      : clickableBuyer
+                      ? `${canTapCard ? 'cursor-pointer ' : ''}border-orange-500 bg-orange-50 ring-1 ring-orange-400/40`
+                      : canPick
                         ? 'cursor-pointer border-stone-200/80 bg-stone-50/70 hover:border-orange-300 hover:bg-orange-50/50'
                         : 'border-stone-200/70 bg-stone-50/60'
                   }`}
@@ -1536,7 +1576,7 @@ export function PostPage() {
                         NT${m.price}
                       </span>
                     )}
-                    {clickableBuyer && cartMatch ? (
+                    {canPick && cartMatch ? (
                       <div
                         className="inline-flex items-center gap-0.5 rounded-lg bg-orange-600 p-0.5 text-white shadow-2xs"
                         onClick={(e) => e.stopPropagation()}
@@ -1561,7 +1601,7 @@ export function PostPage() {
                           <IconPlus size={11} />
                         </button>
                       </div>
-                    ) : clickableBuyer ? (
+                    ) : canPick ? (
                       <span className="whitespace-nowrap rounded-lg bg-orange-600 px-2 py-0.5 text-[10px] font-bold text-white">
                         {editingMyOrder
                           ? uiLang === 'en'
@@ -1570,21 +1610,103 @@ export function PostPage() {
                           : t('postPage.menuPickBtn')}
                       </span>
                     ) : null}
-                    {isAuthor && canAuthorEdit && isOffer && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => pickMenuItemForHost(m.name, m.price)}
-                        className="cursor-pointer whitespace-nowrap rounded-lg border border-orange-200 bg-white px-2 py-0.5 text-[10px] font-bold text-orange-700 hover:bg-orange-50 disabled:opacity-50"
-                      >
-                        {t('compose.pickForMyselfShort')}
-                      </button>
-                    )}
                   </div>
                 </div>
               )
             })}
           </div>
+          )}
+
+          {/* Host unified multi-select confirmation card right below the menu */}
+          {isAuthor && canAuthorEdit && isOffer && cartItems.length > 0 && (
+            <form
+              onSubmit={(e) => void submitHostCart(e)}
+              className="mt-3 space-y-2.5 rounded-2xl border border-orange-200/90 bg-orange-50/70 p-3.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-orange-950">
+                  {uiLang === 'en'
+                    ? `Selected ${cartItems.length} item(s) (${cartItems.reduce((s, it) => s + it.qty, 0)} total)`
+                    : `已選 ${cartItems.length} 種共 ${cartItems.reduce((s, it) => s + it.qty, 0)} 份`}
+                  {cartItems.some((it) => it.price != null) && (
+                    <span className="ml-1.5 text-orange-700 tabular-nums">
+                      · ≈ NT${cartItems.reduce((s, it) => s + (it.price ?? 0) * it.qty, 0)}
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCartItems([])}
+                  className="cursor-pointer text-[11px] font-semibold text-stone-500 hover:text-red-600"
+                >
+                  {uiLang === 'en' ? 'Clear all' : '全部清空'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {cartItems.map((ci) => (
+                  <span
+                    key={ci.name}
+                    className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-stone-800 ring-1 ring-orange-200/80"
+                  >
+                    <span>
+                      {ci.name} ×{ci.qty}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeCartItem(ci.name)}
+                      aria-label="Remove item"
+                      className="cursor-pointer text-stone-400 hover:text-red-600"
+                    >
+                      <IconX size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  value={hostItemNote}
+                  onChange={(e) => setHostItemNote(e.target.value)}
+                  maxLength={200}
+                  placeholder={t('postPage.notePlaceholder')}
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-base sm:text-xs focus:border-orange-500 focus:outline-none"
+                />
+                <input
+                  value={hostItemForName}
+                  onChange={(e) => setHostItemForName(e.target.value)}
+                  maxLength={40}
+                  placeholder={
+                    uiLang === 'en'
+                      ? 'For someone else? Name (optional)'
+                      : '幫別人面對面代登記？（填姓名，留空為自己）'
+                  }
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-base sm:text-xs focus:border-orange-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-emerald-800">
+                  <input
+                    type="checkbox"
+                    checked={hostItemPaid}
+                    onChange={(e) => setHostItemPaid(e.target.checked)}
+                    className="h-4 w-4 rounded accent-emerald-600"
+                  />
+                  <span>
+                    💰 {uiLang === 'en' ? 'Already paid upfront' : '已先付清'}
+                  </span>
+                </label>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-orange-700 disabled:opacity-50"
+                >
+                  <IconPlus size={13} />
+                  {uiLang === 'en' ? 'Add to order sheet' : '加入採購清單'}
+                </button>
+              </div>
+            </form>
           )}
 
           {/* Multi-select quick jump bar right below the menu */}
