@@ -1651,6 +1651,15 @@ export function OrdersView({ empty }: { empty: string }) {
 
   const runnerHostedCutoffs = useMemo(() => {
     if (role !== 'runner' || !runnerOrders) return []
+    const CLOSED_CUTOFF_GRACE_MS = 30 * 60 * 1000
+    const POST_PURCHASE_STATUSES = new Set(['bought', 'arrived', 'delivered', 'settled'])
+    const now = Date.now()
+    const postAlreadyBuying = new Set<string>()
+    for (const r of runnerOrders) {
+      if (r.post.id && POST_PURCHASE_STATUSES.has(r.order.status)) {
+        postAlreadyBuying.add(r.post.id)
+      }
+    }
     const map = new Map<
       string,
       { postId: string; label: string; status: string; cutoffAt: number | null }
@@ -1664,6 +1673,12 @@ export function OrdersView({ empty }: { empty: string }) {
         r.post.status === 'claimed'
       ) {
         continue
+      }
+      const isClosedOrExpired = r.post.status === 'closed' || r.post.status === 'expired'
+      if (isClosedOrExpired) {
+        if (postAlreadyBuying.has(r.post.id)) continue
+        const cutoffMs = r.post.cutoff_at ?? null
+        if (!cutoffMs || now - cutoffMs > CLOSED_CUTOFF_GRACE_MS) continue
       }
       if (!map.has(r.post.id)) {
         map.set(r.post.id, {

@@ -316,7 +316,7 @@ export default {
     instagramPlaceholder: '例：@your_ig',
     contactNoteLabel: '聯絡備註（選填）',
     contactNotePlaceholder: '例：到取貨點直接打手機最快',
-    autoSharePayment: '進行中訂單自動分享收款帳號給對方（預設關閉）',
+    autoSharePayment: '擔任跑腿者時，進行中訂單自動分享收款帳號給買家（預設關閉）',
     autoShareContact: '進行中訂單自動分享聯絡方式給對方（預設關閉）',
     saveBtn: '加密儲存',
     savingBtn: '儲存中……',

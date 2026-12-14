@@ -157,9 +157,19 @@ export function Shell({ children }: { children: ReactNode }) {
     <ToastProvider>
       <TelegramBridge />
       <div className="min-h-dvh overflow-x-clip bg-[#faf8f5] text-stone-900 transition-colors duration-150 dark:bg-[#11100f] dark:text-stone-100">
-        {/* Sticky glassmorphic top header */}
-        <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/88 pt-[var(--fw-safe-top)] backdrop-blur-md dark:border-stone-800/90 dark:bg-stone-900/90">
-          <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-5">
+        {/* Sticky Apple-style progressive-blur top header (mobile & desktop) */}
+        <header className="sticky top-0 z-30 pt-[var(--fw-safe-top)]">
+          {/* Multi-layer progressive blur + feathered page-tinted gradient */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 -bottom-4 -z-10"
+          >
+            <div className="absolute inset-0 backdrop-blur-[2px] [mask-image:linear-gradient(to_bottom,black_0%,black_58%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_0%,black_58%,transparent_100%)]" />
+            <div className="absolute inset-0 backdrop-blur-[6px] [mask-image:linear-gradient(to_bottom,black_0%,black_36%,transparent_84%)] [-webkit-mask-image:linear-gradient(to_bottom,black_0%,black_36%,transparent_84%)]" />
+            <div className="absolute inset-0 backdrop-blur-[14px] [mask-image:linear-gradient(to_bottom,black_0%,black_20%,transparent_64%)] [-webkit-mask-image:linear-gradient(to_bottom,black_0%,black_20%,transparent_64%)]" />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#faf8f5]/92 via-[#faf8f5]/68 to-transparent dark:from-[#11100f]/92 dark:via-[#11100f]/68 dark:to-transparent" />
+          </div>
+          <div className="relative mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:gap-3 sm:px-5">
             <div className="flex shrink-0 items-center gap-2">
               <Link to="/" className="group flex shrink-0 items-center gap-2">
                 <BrandLogo

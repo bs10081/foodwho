@@ -26,6 +26,7 @@ type ContactProfile = {
 
 export type OrderShareInfoPayload = {
   orderStatus: string
+  viewerRole: 'buyer' | 'runner'
   shareWindowExpired: boolean
   shareClosed: boolean
   mine: {
@@ -259,24 +260,26 @@ export function OrderShareInfoCard({
         </p>
       )}
 
-      {/* My 1-tap opt-in / revoke pills */}
+      {/* My 1-tap opt-in / revoke pills (payout account is runner -> buyer only; contact is bidirectional) */}
       {canToggleShare && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void toggleShare('payment')}
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition active:scale-[0.98] disabled:opacity-50 ${
-              data.mine.effectivePayment
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
-                : 'border-stone-200 bg-white text-stone-600 hover:border-emerald-300 hover:text-emerald-700 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'
-            }`}
-          >
-            {data.mine.effectivePayment ? <IconCheck size={12} /> : <IconWallet size={12} />}
-            {data.mine.effectivePayment
-              ? t('contactPayment.orderCard.sharingPaymentBtn')
-              : t('contactPayment.orderCard.sharePaymentBtn')}
-          </button>
+          {data.viewerRole === 'runner' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void toggleShare('payment')}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold transition active:scale-[0.98] disabled:opacity-50 ${
+                data.mine.effectivePayment
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                  : 'border-stone-200 bg-white text-stone-600 hover:border-emerald-300 hover:text-emerald-700 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'
+              }`}
+            >
+              {data.mine.effectivePayment ? <IconCheck size={12} /> : <IconWallet size={12} />}
+              {data.mine.effectivePayment
+                ? t('contactPayment.orderCard.sharingPaymentBtn')
+                : t('contactPayment.orderCard.sharePaymentBtn')}
+            </button>
+          )}
 
           <button
             type="button"

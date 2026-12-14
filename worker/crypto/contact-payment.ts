@@ -163,6 +163,7 @@ export async function saveUserContactPayment(
 
 export type OrderShareInfoResponse = {
   orderStatus: string
+  viewerRole: 'buyer' | 'runner'
   shareWindowExpired: boolean
   shareClosed: boolean
   mine: {
@@ -206,7 +207,9 @@ export async function getOrderShareInfo(
   if (!order) return null
   if (order.buyer_id !== viewerId && order.runner_id !== viewerId) return null
 
+  const viewerIsRunner = order.runner_id === viewerId
   const counterpartyId = order.buyer_id === viewerId ? order.runner_id : order.buyer_id
+  const counterpartyIsRunner = order.runner_id === counterpartyId
   const counterpartyName = order.buyer_id === viewerId ? order.runner_name : order.buyer_name
 
   const blocked = await env.DB.prepare(
@@ -237,19 +240,23 @@ export async function getOrderShareInfo(
   const myOverride = (shareRows.results ?? []).find((r) => r.user_id === viewerId)
   const cpOverride = (shareRows.results ?? []).find((r) => r.user_id === counterpartyId)
 
-  const myEffPay =
-    myOverride && myOverride.share_payment !== null
+  // Payment account sharing is one-way (runner -> buyer): only the runner collects payment.
+  // Contact sharing remains bidirectional when either party enables auto-share or toggles it on.
+  const myEffPay = viewerIsRunner
+    ? myOverride && myOverride.share_payment !== null
       ? Boolean(myOverride.share_payment)
       : myVault.autoSharePayment
+    : false
   const myEffContact =
     myOverride && myOverride.share_contact !== null
       ? Boolean(myOverride.share_contact)
       : myVault.autoShareContact
 
-  const cpEffPay =
-    cpOverride && cpOverride.share_payment !== null
+  const cpEffPay = counterpartyIsRunner
+    ? cpOverride && cpOverride.share_payment !== null
       ? Boolean(cpOverride.share_payment)
       : cpVault.autoSharePayment
+    : false
   const cpEffContact =
     cpOverride && cpOverride.share_contact !== null
       ? Boolean(cpOverride.share_contact)
@@ -263,6 +270,7 @@ export async function getOrderShareInfo(
 
   return {
     orderStatus: order.status,
+    viewerRole: viewerIsRunner ? 'runner' : 'buyer',
     shareWindowExpired,
     shareClosed,
     mine: {

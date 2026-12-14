@@ -316,7 +316,7 @@ export default {
     instagramPlaceholder: 'e.g. @your_ig',
     contactNoteLabel: 'Contact note (optional)',
     contactNotePlaceholder: 'e.g. Call me when you arrive at pickup',
-    autoSharePayment: 'Auto-share payout account on active orders (default OFF)',
+    autoSharePayment: 'Auto-share payout account with buyers when you are the runner (default OFF)',
     autoShareContact: 'Auto-share contact info on active orders (default OFF)',
     saveBtn: 'Save encrypted',
     savingBtn: 'Saving…',

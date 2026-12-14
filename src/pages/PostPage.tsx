@@ -1571,6 +1571,24 @@ export function PostPage() {
                   </div>
                 )}
 
+                {needsMenuCollapse && menuExpanded && (
+                  <div className="sticky top-[calc(var(--fw-safe-top)+3.75rem)] z-20 mb-2.5 flex items-center justify-between gap-2 rounded-2xl border border-stone-200/80 bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur-md dark:border-stone-700/80 dark:bg-stone-900/90">
+                    <span className="text-[11px] font-bold text-stone-600 dark:text-stone-300">
+                      {uiLang === 'en'
+                        ? `Menu · ${filteredMenu.length} items`
+                        : `參考菜單 · 共 ${filteredMenu.length} 項`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMenuExpanded(false)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-stone-100 px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:bg-orange-50 hover:text-orange-700 dark:bg-stone-800 dark:text-stone-200 dark:hover:bg-orange-500/20 dark:hover:text-orange-300"
+                    >
+                      <span>{uiLang === 'en' ? 'Collapse' : '收合菜單'}</span>
+                      <IconChevronDown size={13} className="rotate-180" />
+                    </button>
+                  </div>
+                )}
+
                 {filteredMenu.length === 0 ? (
                   <p className="rounded-2xl border border-dashed border-stone-200 py-5 text-center text-xs text-stone-400">
                     {uiLang === 'en' ? 'No matching menu items.' : '找不到符合的菜單品項。'}
@@ -2654,6 +2672,23 @@ export function PostPage() {
               const hiddenSheetCount = Math.max(0, sheet.lines.length - SHEET_PREVIEW_LIMIT)
               return (
                 <div className="mt-3 space-y-2.5">
+                  {needsSheetCollapse && sheetExpanded && (
+                    <div className="sticky top-[calc(var(--fw-safe-top)+3.75rem)] z-20 flex items-center justify-between gap-2 rounded-2xl border border-stone-200/80 bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur-md dark:border-stone-700/80 dark:bg-stone-900/90">
+                      <span className="text-[11px] font-bold text-stone-600 dark:text-stone-300">
+                        {uiLang === 'en'
+                          ? `Order list · ${sheet.lines.length} items`
+                          : `採購清單 · 共 ${sheet.lines.length} 項`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSheetExpanded(false)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-stone-100 px-2.5 py-1 text-[11px] font-bold text-stone-700 transition hover:bg-orange-50 hover:text-orange-700 dark:bg-stone-800 dark:text-stone-200 dark:hover:bg-orange-500/20 dark:hover:text-orange-300"
+                      >
+                        <span>{uiLang === 'en' ? 'Collapse' : '收合清單'}</span>
+                        <IconChevronDown size={13} className="rotate-180" />
+                      </button>
+                    </div>
+                  )}
                   <div className="relative">
                     <div
                       className={`space-y-2.5 ${
