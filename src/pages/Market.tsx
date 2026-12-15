@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { FeedList, FilterBar } from '../components/FeedView.tsx'
 import { Compose } from '../components/Compose.tsx'
+import { ContextualTip } from '../components/ContextualTip.tsx'
 import { OrdersView } from '../components/OrdersView.tsx'
 import {
   invalidateCache,
@@ -18,11 +19,14 @@ import { useSession } from '../lib/auth-client.ts'
 import { useFeed } from '../lib/use-feed.ts'
 import { useOnlineCount, useRealtime } from '../lib/use-realtime.ts'
 import {
+  IconChevronRight,
   IconFlame,
   IconGlobe,
   IconHand,
   IconRefresh,
   IconSchool,
+  IconSparkles,
+  IconX,
 } from '../components/Icons.tsx'
 import { tgHapticSelection } from '../lib/telegram.ts'
 
@@ -42,6 +46,22 @@ export function HomePage() {
   const [kindFilter, setKindFilter] = useState<PostKind | null>(null)
   const [tab, setTab] = useState<'all' | 'school' | 'open'>('all')
   const [refreshing, setRefreshing] = useState(false)
+  const [heroDismissed, setHeroDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('foodwho:hero_dismissed_v1') === '1'
+    } catch {
+      return false
+    }
+  })
+
+  function dismissHero() {
+    setHeroDismissed(true)
+    try {
+      localStorage.setItem('foodwho:hero_dismissed_v1', '1')
+    } catch {
+      /* ignore */
+    }
+  }
 
   const featuredSchool = me.data?.schools?.[0] ?? schools[0] ?? null
   const schoolFilter =
@@ -67,6 +87,59 @@ export function HomePage() {
 
   return (
     <div className="space-y-3.5 animate-fw-fade-up">
+      {/* First-visit Hero Banner for signed-out visitors (never blocks /p/:id links, 1-tap dismissible) */}
+      {!session?.user && !heroDismissed && (
+        <section className="relative overflow-hidden rounded-3xl border border-orange-200/80 bg-gradient-to-br from-orange-50 via-amber-50/55 to-white p-4 shadow-2xs sm:p-5 dark:border-orange-500/30 dark:from-orange-500/14 dark:via-amber-500/5 dark:to-stone-900">
+          <button
+            type="button"
+            onClick={dismissHero}
+            aria-label={uiLang === 'en' ? 'Dismiss intro' : '收起介紹'}
+            className="absolute right-3 top-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-stone-400 transition hover:bg-stone-200/60 hover:text-stone-700 dark:hover:bg-stone-800 dark:hover:text-stone-200"
+          >
+            <IconX size={14} />
+          </button>
+          <div className="pr-8">
+            <span className="inline-flex items-center gap-1 rounded-full bg-orange-100/90 px-2.5 py-0.5 text-[10.5px] font-extrabold text-orange-800 dark:bg-orange-500/20 dark:text-orange-300">
+              <IconSparkles size={11} />
+              {uiLang === 'en' ? 'Campus Group-Buy · AI Ready' : '校園順路代買 · 支援 Muse AI 點餐'}
+            </span>
+            <h1 className="mt-2 text-base font-extrabold tracking-tight text-stone-900 sm:text-lg dark:text-stone-50">
+              {uiLang === 'en'
+                ? 'Someone is heading out — grab a meal together, no delivery minimums.'
+                : '有人正要去買飯，順手幫你帶一份，免湊外送門檻。'}
+            </h1>
+            <p className="mt-1 text-xs leading-relaxed text-stone-600 dark:text-stone-300">
+              {uiLang === 'en'
+                ? 'Browse live runs below, tap items to join, or connect your Muse agent via MCP + Tokenbar.'
+                : '直接逛下方正在揪的順路團，5 秒跟團點餐；登入後也能拍菜單開團，或接上你的 Muse 自動盯團。'}
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Link
+                to="/login"
+                className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-orange-600 to-orange-500 px-3.5 py-1.5 text-xs font-extrabold text-white shadow-2xs transition hover:from-orange-700 hover:to-orange-600"
+              >
+                {uiLang === 'en' ? 'Sign in (10s)' : '10 秒登入開始使用'}
+                <IconChevronRight size={13} />
+              </Link>
+              <Link
+                to="/about"
+                className="inline-flex items-center gap-1 rounded-xl border border-stone-200/90 bg-white/90 px-3 py-1.5 text-xs font-bold text-stone-700 transition hover:border-orange-300 hover:text-orange-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+              >
+                {uiLang === 'en' ? 'How it works' : '30 秒看懂怎麼玩'}
+              </Link>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('foodwho:open-guide'))}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold text-orange-700 transition hover:bg-orange-100/70 dark:text-orange-300 dark:hover:bg-orange-500/15"
+              >
+                <IconSparkles size={12} />
+                {uiLang === 'en' ? 'Interactive demo' : '玩模擬體驗'}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* All / School / Open Marketplace segmented switcher + refresh button */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {featuredSchool ? (
@@ -267,7 +340,8 @@ export function TakePage() {
 
 /** ＋發布: smart natural-language compose wizard → redirects to shareable /p/:id! */
 export function PublishPage() {
-  const { t } = useTranslation('feed')
+  const { t, i18n } = useTranslation('feed')
+  const isEn = i18n.language === 'en'
   const { data: session } = useSession()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -294,6 +368,15 @@ export function PublishPage() {
         </h1>
         <p className="mt-0.5 text-xs text-stone-500">{t('compose.pageSubtitle')}</p>
       </div>
+      <ContextualTip
+        id="publish_ocr"
+        tone="amber"
+        text={
+          isEn
+            ? 'Tip: Snap a photo of the paper menu — AI extracts items & prices automatically.'
+            : '小提示：直接拍下店內菜單照上傳，AI 會自動辨識品項、價格並幫你分類。'
+        }
+      />
       <Compose
         labs={labs}
         defaultLabId={session.user.labId ?? null}
@@ -316,13 +399,23 @@ export function PublishPage() {
 
 /** 訂單: my orders in both roles (R2 unified orders state machine). */
 export function OrdersPage() {
-  const { t } = useTranslation('feed')
+  const { t, i18n } = useTranslation('feed')
+  const isEn = i18n.language === 'en'
   return (
     <div className="space-y-4 animate-fw-fade-up">
       <div>
         <h1 className="text-xl font-extrabold tracking-tight text-stone-900">{t('orders.title')}</h1>
         <p className="mt-0.5 text-xs text-stone-500">{t('orders.subtitle')}</p>
       </div>
+      <ContextualTip
+        id="orders_batch_receipt"
+        tone="sky"
+        text={
+          isEn
+            ? 'Tip: Hosts can batch-update progress in 1 tap, or snap a receipt to auto-fill actual meal prices.'
+            : '小提示：當團主時可一鍵批次更新進度，買完也能拍收據讓 AI 自動對照回填實價餐費。'
+        }
+      />
       <OrdersView empty={t('empty.orders')} />
     </div>
   )

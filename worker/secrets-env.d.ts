@@ -26,6 +26,12 @@ declare global {
     TELEGRAM_WEBHOOK_SECRET?: string
     TELEGRAM_APP_SHORT_NAME?: string
     TELEGRAM_API_BASE?: string
+    // Tokenbar service account (official Foodwho agent hosted directly inside this Worker)
+    // Unset = Tokenbar outbound notifications are a no-op and webhook fails closed.
+    TOKENBAR_SERVICE_ADDRESS?: string
+    TOKENBAR_MASTER_TOKEN?: string
+    TOKENBAR_WEBHOOK_SECRET?: string
+    TOKENBAR_API_BASE?: string
   }
 }
 

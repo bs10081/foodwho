@@ -27,6 +27,9 @@ import { feedback } from './routes/feedback.ts'
 import { ogRoutes, sharePageRoutes } from './routes/share.ts'
 import { telegramRoutes } from './routes/telegram-auth.ts'
 import { telegramWebhook } from './routes/telegram-webhook.ts'
+import { mcpOauth, mcpTokensApi } from './mcp/oauth.ts'
+import { mcpServer } from './mcp/server.ts'
+import { tokenbarRoutes } from './routes/tokenbar.ts'
 import { adminLogs, clientLogs } from './routes/admin-logs.ts'
 import {
   detectTrafficSource,
@@ -132,8 +135,13 @@ app.route('/api/media', media)
 app.route('/api/feedback', feedback)
 app.route('/api/telegram/webhook', telegramWebhook)
 app.route('/api/telegram', telegramRoutes)
+app.route('/api/mcp/tokens', mcpTokensApi)
+app.route('/api/tokenbar', tokenbarRoutes)
 app.route('/api/og', ogRoutes)
 app.route('/p', sharePageRoutes)
+// Remote MCP Server (Streamable HTTP) + OAuth 2.1 / PKCE / DCR + dynamic /llms.txt
+app.route('/', mcpOauth)
+app.route('/', mcpServer)
 
 // R3 Phase 3 + v0.7 presence: WebSocket endpoint for realtime signals & deduplicated
 // online user count. Non-upgrade requests get 426.

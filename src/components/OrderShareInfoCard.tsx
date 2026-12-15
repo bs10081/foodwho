@@ -41,6 +41,7 @@ export type OrderShareInfoPayload = {
     name: string
     payment: PaymentProfile | null
     contact: ContactProfile | null
+    tokenbarAddress?: string | null
   }
 }
 
@@ -90,7 +91,8 @@ export function OrderShareInfoCard({
 
   const cpPay = data.counterparty.payment
   const cpContact = data.counterparty.contact
-  const hasCounterpartyInfo = Boolean(cpPay || cpContact)
+  const cpTokenbar = data.counterparty.tokenbarAddress ?? null
+  const hasCounterpartyInfo = Boolean(cpPay || cpContact || cpTokenbar)
   const canToggleShare = !data.shareClosed && !data.shareWindowExpired
 
   async function toggleShare(kind: 'payment' | 'contact') {
@@ -244,6 +246,40 @@ export function OrderShareInfoCard({
                   {cpContact.contactNote}
                 </p>
               )}
+            </div>
+          )}
+
+          {cpTokenbar && (
+            <div className="mt-2 rounded-xl border border-indigo-200/70 bg-white/95 p-2.5 dark:border-indigo-500/25 dark:bg-stone-900/90">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
+                  🤖 {data.counterparty.name} 的 Muse / Tokenbar
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void copyText(cpTokenbar)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200"
+                  >
+                    <IconCopy size={10} />
+                    複製地址
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyText(
+                        `幫我用 Tokenbar 傳招呼訊息給 ${cpTokenbar}（${data.counterparty.name} 的 AI，我們在 Foodwho 同一個順路團），介紹你是我的 Muse 並建立 contact 方便協調取餐進度。不要傳收款帳號、電話或任何秘密。`,
+                      )
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-600 px-2 py-0.5 text-[10.5px] font-bold text-white hover:bg-indigo-700"
+                  >
+                    複製給 Muse 打招呼
+                  </button>
+                </div>
+              </div>
+              <p className="mt-1 font-mono text-[11.5px] font-semibold text-stone-700 dark:text-stone-300">
+                {cpTokenbar}
+              </p>
             </div>
           )}
 

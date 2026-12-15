@@ -178,6 +178,7 @@ export type OrderShareInfoResponse = {
     name: string
     payment: PaymentProfile | null
     contact: ContactProfile | null
+    tokenbarAddress: string | null
   }
 }
 
@@ -222,7 +223,7 @@ export async function getOrderShareInfo(
     .first()
     .catch(() => null)
 
-  const [myVault, cpVault, shareRows] = await Promise.all([
+  const [myVault, cpVault, shareRows, cpTokenbar] = await Promise.all([
     loadUserContactPayment(env, viewerId),
     loadUserContactPayment(env, counterpartyId),
     env.DB.prepare(
@@ -235,6 +236,14 @@ export async function getOrderShareInfo(
       .catch(() => ({
         results: [] as { user_id: string; share_payment: number | null; share_contact: number | null }[],
       })),
+    env.DB.prepare(
+      `SELECT tokenbar_address
+         FROM user_tokenbar_bindings
+        WHERE user_id = ? AND share_with_group = 1`,
+    )
+      .bind(counterpartyId)
+      .first<{ tokenbar_address: string }>()
+      .catch(() => null),
   ])
 
   const myOverride = (shareRows.results ?? []).find((r) => r.user_id === viewerId)
@@ -285,6 +294,7 @@ export async function getOrderShareInfo(
       name: counterpartyName,
       payment: canReceive && cpEffPay && cpVault.hasPayment ? cpVault.payment : null,
       contact: canReceive && cpEffContact && cpVault.hasContact ? cpVault.contact : null,
+      tokenbarAddress: canReceive && cpTokenbar?.tokenbar_address ? cpTokenbar.tokenbar_address : null,
     },
   }
 }

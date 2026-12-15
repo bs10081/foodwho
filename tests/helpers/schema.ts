@@ -35,6 +35,8 @@ import sql0031 from '../../migrations/0031_feedback_wishlist.sql?raw'
 import sql0032 from '../../migrations/0032_store_wiki_proposals.sql?raw'
 import sql0033 from '../../migrations/0033_order_prepaid.sql?raw'
 import sql0034 from '../../migrations/0034_profile_avatar_and_chat_media.sql?raw'
+import sql0035 from '../../migrations/0035_mcp_oauth.sql?raw'
+import sql0036 from '../../migrations/0036_tokenbar_binding.sql?raw'
 
 /** Run each statement separately (fine for plain DDL/DML files). */
 export async function execSql(sql: string): Promise<void> {
@@ -113,4 +115,6 @@ export async function applyAppSchema(): Promise<void> {
   await execSql(sql0032) // shared campus store wiki proposals & weighted votes
   await execSql(sql0033) // early payment (paid_at) on orders
   await execSql(sql0034) // profile avatar/bio, chat image attachments, R2 7-day retention
+  await execSql(sql0035) // Remote MCP OAuth 2.1 + PKCE + DCR + confirm tokens
+  await execSql(sql0036) // Tokenbar agent bindings, 15m bind codes & webhook dedupe
 }

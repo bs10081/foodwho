@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.13.6-beta'
+export const APP_VERSION = '0.14.0-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,51 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.14.0-beta',
+    stage: 'Beta',
+    date: '2026-12-15',
+    title: '全新引導體驗、全流程 AI 點餐分帳，以及 Muse × Tokenbar 原生串接',
+    summary:
+      '重構首次進站介紹與情境式新手引導，加入菜單分類、自然語言點餐、唸單腳本與拍收據分帳，並正式開放讓你的 Muse 幫你查團、安全下單與聯絡同團團員。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '全新「怎麼玩」介紹頁與未登入首頁導覽卡',
+            detail:
+              '第一次打開 Foodwho 就能 5 秒看懂順路團與委託單怎麼運作，不再一進站就被強制彈窗打斷；從好友分享的揪團連結進來依然零干擾直接點餐。',
+          },
+          {
+            title: 'AI 幫我點、長菜單自動分類、電話唸單腳本與拍收據分帳',
+            detail:
+              '10 項以上長菜單自動分出鍋物、主食、小菜、飲料方便篩選；也能直接輸入「臭豆腐＋控肉飯不要香菜，預算 150 內」一鍵加入清單。團主更可一鍵複製「電話唸單版」，買完拍收據讓 AI 自動建議每個人實價餐費。',
+          },
+          {
+            title: '支援 Muse AI 助理查團點餐與 Tokenbar 即時協調',
+            detail:
+              '跟團／開團後或隨時在「設定」頁，一鍵複製安裝指令貼給你的 Muse，即可完成帳號綁定與授權。AI 下單前一律先跟你確認品項與金額（支援試玩模式），不碰金流；開啟同團分享後，還能讓同團團員的 Muse 互相打招呼確認取餐進度。',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: '全站視覺與深色模式質感大升級',
+            detail:
+              '頂部導覽列全面升級為 Apple 風格漸進式模糊，參考菜單與採購清單支援漸進模糊折疊與懸浮收合列，並補齊深色模式所有文字與輸入框對比度。',
+          },
+          {
+            title: '更貼合實務的訂單與收款隱私體驗',
+            detail:
+              '收款帳號改為僅跑腿者單向分享給買家（聯絡方式維持雙向），已截止貼文的延長提示卡片只在截止後 30 分鐘內顯示，不再卡住訂單頁頂端。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.13.0-beta',
     stage: 'Beta',
@@ -586,6 +631,51 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.14.0-beta',
+    stage: 'Beta',
+    date: '2026-12-15',
+    title: 'Smarter onboarding, end-to-end AI ordering & splitting, and Muse × Tokenbar support',
+    summary:
+      'Introduces a welcoming /about explainer and non-intrusive tips, adds menu category filters, natural-language AI ordering, phone callout scripts, receipt-photo bill splitting, and native Muse agent support via MCP and Tokenbar.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'New /about product intro & dismissible home welcome card',
+            detail:
+              'First-time visitors understand Group Runs and Errand Requests in 5 seconds without forced popups, while shared group links stay instant and distraction-free.',
+          },
+          {
+            title: 'AI natural-language ordering, menu categories, callout script & receipt splitting',
+            detail:
+              'Long menus automatically show category pills; type naturally with a budget cap to auto-fill your cart. Hosts can copy a ready-to-read phone callout script and snap a receipt photo to auto-suggest actual meal prices.',
+          },
+          {
+            title: 'Muse AI agent ordering & Tokenbar group coordination',
+            detail:
+              'Copy a 1-click setup prompt in Settings (or after your first order) to connect your Muse. Orders always require your two-step confirmation, payments stay between humans, and opted-in group members can let their agents coordinate pickup.',
+          },
+        ],
+      },
+      {
+        kind: 'improved',
+        items: [
+          {
+            title: 'Progressive blur polish & full dark-mode contrast audit',
+            detail:
+              'Upgraded the top navigation bar with Apple-style progressive blur, added collapsible menus and order sheets with sticky collapse headers, and fixed dark-mode contrast across all tints and inputs.',
+          },
+          {
+            title: 'One-way payout sharing & cleaner expired cutoff controls',
+            detail:
+              'Payout accounts now auto-share only from runner to buyer (contact sharing remains two-way), and closed group cutoff banners hide automatically 30 minutes after cutoff or once buying begins.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.13.0-beta',
     stage: 'Beta',

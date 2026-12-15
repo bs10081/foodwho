@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
 import { api, ApiError, type OrderRow, type OrdersMine } from '../lib/api.ts'
+import { compressMenuPhoto, MENU_IMAGE_ACCEPT } from '../lib/image-upload.ts'
 import { invalidateCache, mutateCache, useCachedQuery } from '../lib/cache.ts'
 import { tgHapticNotify, tgHapticSelection } from '../lib/telegram.ts'
 import { useRealtime } from '../lib/use-realtime.ts'
@@ -1149,14 +1150,17 @@ function RunnerGroupBatchBar({
   postId,
   label,
   count,
+  groupOrders,
   onDone,
 }: {
   postId: string
   label: string
   count: number
+  groupOrders: { id: string; buyerName: string; itemText: string; qty: number; priceEst: number | null }[]
   onDone: () => Promise<void>
 }) {
-  const { t } = useTranslation('feed')
+  const { t, i18n } = useTranslation('feed')
+  const isEn = i18n.language === 'en'
   const { toast } = useToast()
   const [open, setOpen] = useState(false)
   const [action, setAction] = useState<'start_buying' | 'arrived' | 'settle' | 'progress_update'>(
@@ -1166,6 +1170,75 @@ function RunnerGroupBatchBar({
   const [loc, setLoc] = useState('')
   const [detail, setDetail] = useState('')
   const [busy, setBusy] = useState(false)
+  const receiptInputRef = useRef<HTMLInputElement>(null)
+  const [receiptBusy, setReceiptBusy] = useState(false)
+  const [applyingReceipt, setApplyingReceipt] = useState(false)
+  const [receiptResult, setReceiptResult] = useState<{
+    receiptTotal: number | null
+    suggestions: { orderId: string; priceActual: number; reason: string }[]
+  } | null>(null)
+
+  async function handleReceiptFile(file: File | null) {
+    if (!file || receiptBusy) return
+    setReceiptBusy(true)
+    setReceiptResult(null)
+    try {
+      const compressed = await compressMenuPhoto(file)
+      const res = await api<{
+        receiptTotal: number | null
+        suggestions: { orderId: string; priceActual: number; reason: string }[]
+      }>('/api/ai/receipt-split', {
+        method: 'POST',
+        body: {
+          imageBase64: compressed.imageBase64,
+          mimeType: compressed.mimeType,
+          orders: groupOrders,
+        },
+      })
+      if (res.suggestions.length === 0) {
+        toast(
+          isEn
+            ? 'Could not match prices from this receipt photo.'
+            : '這張收據照片無法對照到訂單品項，請改用手動填寫。',
+          'error',
+        )
+      } else {
+        setReceiptResult(res)
+      }
+    } catch {
+      toast(
+        isEn ? 'Receipt AI split failed.' : '收據 AI 辨識失敗，請稍後再試。',
+        'error',
+      )
+    } finally {
+      setReceiptBusy(false)
+      if (receiptInputRef.current) receiptInputRef.current.value = ''
+    }
+  }
+
+  async function applyReceiptSuggestions() {
+    if (!receiptResult || applyingReceipt) return
+    setApplyingReceipt(true)
+    try {
+      for (const s of receiptResult.suggestions) {
+        await api(`/api/orders/${s.orderId}/progress`, {
+          method: 'POST',
+          body: { priceActual: s.priceActual },
+        })
+      }
+      toast(
+        isEn
+          ? `Applied actual prices to ${receiptResult.suggestions.length} order(s)!`
+          : `已自動回填 ${receiptResult.suggestions.length} 筆訂單的實價餐費！`,
+      )
+      setReceiptResult(null)
+      await onDone()
+    } catch {
+      toast(t('orders.actionFailed'), 'error')
+    } finally {
+      setApplyingReceipt(false)
+    }
+  }
 
   const stageLabelMap: Record<'start_buying' | 'arrived' | 'settle', string> = {
     start_buying: t('orders.batchStep1'),
@@ -1205,23 +1278,105 @@ function RunnerGroupBatchBar({
 
   return (
     <div className="rounded-2xl border border-orange-200/80 bg-orange-50/55 p-3.5 text-xs dark:border-orange-500/30 dark:bg-orange-950/20">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2 font-bold text-orange-950 dark:text-orange-100">
           <IconUsers size={15} className="shrink-0 text-orange-600 dark:text-orange-400" />
           <span className="min-w-0 truncate">{t('orders.batchTitle', { label, count })}</span>
         </div>
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          className={
-            open
-              ? 'shrink-0 cursor-pointer whitespace-nowrap rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-600 transition hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'
-              : 'shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-orange-600 px-3 py-1.5 font-bold text-white shadow-2xs transition hover:bg-orange-700 active:scale-[0.98]'
-          }
-        >
-          {open ? t('orders.batchCollapse') : t('orders.batchBtn')}
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <input
+            ref={receiptInputRef}
+            type="file"
+            accept={MENU_IMAGE_ACCEPT}
+            className="hidden"
+            onChange={(e) => void handleReceiptFile(e.target.files?.[0] ?? null)}
+          />
+          <button
+            type="button"
+            disabled={receiptBusy}
+            onClick={() => receiptInputRef.current?.click()}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl border border-orange-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-orange-800 transition hover:bg-orange-100 disabled:opacity-50 dark:border-orange-500/40 dark:bg-stone-900 dark:text-orange-300"
+          >
+            <IconSparkles size={12} />
+            {receiptBusy
+              ? isEn
+                ? 'Reading receipt...'
+                : '辨識收據中…'
+              : isEn
+                ? 'Snap receipt'
+                : '拍收據分帳'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className={
+              open
+                ? 'shrink-0 cursor-pointer whitespace-nowrap rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-600 transition hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300'
+                : 'shrink-0 cursor-pointer whitespace-nowrap rounded-xl bg-orange-600 px-3 py-1.5 font-bold text-white shadow-2xs transition hover:bg-orange-700 active:scale-[0.98]'
+            }
+          >
+            {open ? t('orders.batchCollapse') : t('orders.batchBtn')}
+          </button>
+        </div>
       </div>
+
+      {receiptResult && (
+        <div className="mt-3 space-y-2 rounded-xl border border-emerald-200/80 bg-white p-3 dark:border-emerald-500/30 dark:bg-stone-900">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-emerald-900 dark:text-emerald-200">
+              {isEn ? 'AI Receipt Split Suggestions' : 'AI 收據實價建議'}
+              {receiptResult.receiptTotal != null && (
+                <span className="ml-1.5 font-normal text-stone-500 tabular-nums">
+                  ({isEn ? 'Receipt total' : '收據總計'} NT${receiptResult.receiptTotal})
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => setReceiptResult(null)}
+              className="cursor-pointer text-[11px] text-stone-400 hover:text-stone-700"
+            >
+              {isEn ? 'Dismiss' : '取消'}
+            </button>
+          </div>
+          <ul className="space-y-1">
+            {receiptResult.suggestions.map((s) => {
+              const ord = groupOrders.find((o) => o.id === s.orderId)
+              return (
+                <li
+                  key={s.orderId}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-stone-50/80 px-2.5 py-1.5 dark:bg-stone-800/70"
+                >
+                  <div className="min-w-0 flex-1">
+                    <span className="font-bold text-stone-900 dark:text-stone-100">
+                      {ord?.buyerName ?? s.orderId}
+                    </span>
+                    <span className="ml-1.5 text-stone-500">{ord?.itemText}</span>
+                    {s.reason && <p className="text-[10.5px] text-stone-400">{s.reason}</p>}
+                  </div>
+                  <span className="shrink-0 font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
+                    NT${s.priceActual}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+          <button
+            type="button"
+            disabled={applyingReceipt}
+            onClick={() => void applyReceiptSuggestions()}
+            className="w-full cursor-pointer rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+          >
+            {applyingReceipt
+              ? isEn
+                ? 'Applying...'
+                : '套用中…'
+              : isEn
+                ? `Apply actual prices (${receiptResult.suggestions.length})`
+                : `一鍵套用 ${receiptResult.suggestions.length} 筆實價餐費`}
+          </button>
+        </div>
+      )}
       {open && (
         <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-3 border-t border-orange-200/60 pt-3 dark:border-orange-500/20">
           {/* Logical step-by-step stage selector */}
@@ -1632,17 +1787,34 @@ export function OrdersView({ empty }: { empty: string }) {
   const runnerOrders = data?.runner
   const runnerGroups = useMemo(() => {
     if (role !== 'runner' || !runnerOrders) return []
-    const map = new Map<string, { postId: string; label: string; count: number }>()
+    const map = new Map<
+      string,
+      {
+        postId: string
+        label: string
+        count: number
+        orders: { id: string; buyerName: string; itemText: string; qty: number; priceEst: number | null }[]
+      }
+    >()
     for (const r of runnerOrders) {
       if (!r.post.id || !ACTIVE_SET.has(r.order.status)) continue
+      const ordEntry = {
+        id: r.order.id,
+        buyerName: r.post.buyer_name,
+        itemText: r.order.item_text || r.post.body || '',
+        qty: r.order.qty,
+        priceEst: r.order.meal_price_est,
+      }
       const cur = map.get(r.post.id)
       if (cur) {
         cur.count += 1
+        cur.orders.push(ordEntry)
       } else {
         map.set(r.post.id, {
           postId: r.post.id,
           label: r.post.store_name || r.post.body || r.post.id,
           count: 1,
+          orders: [ordEntry],
         })
       }
     }
@@ -1759,6 +1931,7 @@ export function OrdersView({ empty }: { empty: string }) {
               postId={g.postId}
               label={g.label}
               count={g.count}
+              groupOrders={g.orders}
               onDone={q.refresh}
             />
           ))}

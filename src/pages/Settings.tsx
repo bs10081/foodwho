@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
+import { AgentConnectCard } from '../components/AgentConnectCard.tsx'
 import { ContactPaymentSettings } from '../components/ContactPaymentSettings.tsx'
 import { ProfileForm } from '../components/ProfileForm.tsx'
 import { api, ApiError, type SmtpSettings } from '../lib/api.ts'
@@ -80,6 +81,8 @@ export function SettingsPage() {
       <ContactPaymentSettings />
 
       <TelegramPanel />
+
+      <AgentConnectCard mode="full" />
 
       <TranslationPanel />
 

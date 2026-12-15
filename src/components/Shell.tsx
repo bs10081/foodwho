@@ -21,7 +21,7 @@ import { rememberLang } from '../i18n/index.ts'
 import { ToastProvider } from './Toast.tsx'
 import { FeedbackModal, openFeedbackModal } from './FeedbackModal.tsx'
 import { OnboardingGuide } from './OnboardingGuide.tsx'
-import { hasSeenOnboardingLocal, markOnboardingSeenLocal } from '../lib/onboarding.ts'
+import { markOnboardingSeenLocal } from '../lib/onboarding.ts'
 import { APP_STAGE, APP_VERSION_LABEL, useHasUnseenChangelog } from '../lib/changelog.ts'
 import {
   BrandLogo,
@@ -110,28 +110,18 @@ export function Shell({ children }: { children: ReactNode }) {
     }
   }, [serverAutoTranslate])
 
-  // Interactive 5-step onboarding guide: auto-show once on home '/' for new
-  // users (never blocks shared /p/:id links, /login, /verify-school, /welcome).
+  // Interactive sandbox onboarding guide: opened on demand (from the Hero card,
+  // /about, /welcome intent picker, or QuickPrefsMenu) so first-time visitors
+  // are never interrupted by a forced modal upon landing.
   const [guideOpen, setGuideOpen] = useState(false)
-  const autoPromptedGuide = useRef(false)
   const serverOnboardingSeen = me.data?.prefs?.onboardingSeenAt
   useEffect(() => {
     if (serverOnboardingSeen) {
       markOnboardingSeenLocal()
-      return
     }
-    if (autoPromptedGuide.current) return
-    if (pathname !== '/') return
-    if (hasSeenOnboardingLocal()) return
-    // Wait until /api/me resolves if signed in so returning users never see a flash.
-    if (session?.user && me.status !== 'ready') return
-    if (session?.user && me.data?.prefs?.termsAccepted === false) return
-    autoPromptedGuide.current = true
-    const timer = setTimeout(() => setGuideOpen(true), 450)
-    return () => clearTimeout(timer)
-  }, [pathname, session?.user, me.status, me.data?.prefs?.termsAccepted, serverOnboardingSeen])
+  }, [serverOnboardingSeen])
 
-  // Allow any page (e.g. Profile) to reopen the onboarding walkthrough via custom event.
+  // Allow any page (e.g. Hero, /about, /welcome, Profile) to open the onboarding sandbox.
   useEffect(() => {
     const onOpen = () => setGuideOpen(true)
     window.addEventListener('foodwho:open-guide', onOpen)
@@ -352,12 +342,20 @@ export function Shell({ children }: { children: ReactNode }) {
                   />
                 )}
               </Link>
-              <Link
-                to="/terms"
-                className="font-medium text-stone-400 transition hover:text-stone-700 hover:underline dark:hover:text-stone-200"
-              >
-                {t('termsLink')}
-              </Link>
+              <div className="flex items-center gap-2.5">
+                <Link
+                  to="/about"
+                  className="font-medium text-stone-400 transition hover:text-stone-700 hover:underline dark:hover:text-stone-200"
+                >
+                  {i18n.language === 'en' ? 'About' : '介紹'}
+                </Link>
+                <Link
+                  to="/terms"
+                  className="font-medium text-stone-400 transition hover:text-stone-700 hover:underline dark:hover:text-stone-200"
+                >
+                  {t('termsLink')}
+                </Link>
+              </div>
             </div>
           </aside>
 

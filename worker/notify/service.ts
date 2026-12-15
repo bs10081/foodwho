@@ -7,6 +7,7 @@ import {
   type MailInput,
 } from '../email/send.ts'
 import { sendPush } from '../push/send.ts'
+import { sendTokenbarNotificationToUser } from './tokenbar.ts'
 import { sendTelegramSimpleNotice } from '../telegram/sync.ts'
 
 /**
@@ -182,6 +183,14 @@ export async function processNotification(
           body,
           url: notifUrl,
         })
+        // Best-effort Tokenbar agent notification (no PII/bank info; email remains reliable backbone)
+        const baseOrigin = (env.APP_URL || 'https://foodwho.shareby.cc').replace(/\/+$/, '')
+        await sendTokenbarNotificationToUser(
+          env,
+          r.userId,
+          `[Foodwho 通知] ${subject}\n${body}\n連結：${baseOrigin}${notifUrl}`,
+          `tb:${event.kind}:${post.id}:${r.userId}:${event.dedupeSuffix ?? '0'}`,
+        ).catch(() => {})
         // Telegram acceleration for post-level events.
         // Skip order_update (uses live Order Cards) and also skip join_notify/claim_notify
         // if a live Order Card was already pushed to this user for the same post so the

@@ -1,0 +1,354 @@
+import { env } from 'cloudflare:workers'
+import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
+import { beforeAll, describe, expect, it } from 'vitest'
+
+import worker from '../worker/index.ts'
+import { applyAppSchema } from './helpers/schema.ts'
+import { seedSmtpTestConfig } from './helpers/auth.ts'
+
+const BASE = 'http://foodwho.local'
+const IncomingRequest = Request<unknown, IncomingRequestCfProperties>
+
+let hostCookie = ''
+let buyerCookie = ''
+let strangerCookie = ''
+let hostId = ''
+
+async function call(
+  cookie: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  extraHeaders?: Record<string, string>,
+  overrideEnv?: Partial<Env>,
+) {
+  const isRawString = typeof body === 'string'
+  const request = new IncomingRequest(`${BASE}${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined && !isRawString ? { 'content-type': 'application/json' } : {}),
+      ...(cookie ? { cookie } : {}),
+      ...(extraHeaders ?? {}),
+    },
+    body: body === undefined ? undefined : isRawString ? body : JSON.stringify(body),
+  })
+  const ctx = createExecutionContext()
+  const runEnv = overrideEnv ? ({ ...env, ...overrideEnv } as Env) : env
+  const response = await worker.fetch(request, runEnv, ctx)
+  await waitOnExecutionContext(ctx)
+  return response
+}
+
+async function login(email: string): Promise<{ cookie: string; userId: string }> {
+  const start = await call('', 'POST', '/api/auth/sign-in/magic-link', {
+    email,
+    callbackURL: '/',
+    newUserCallbackURL: '/welcome',
+  })
+  if (start.status !== 200) throw new Error(`sign-in failed: ${start.status}`)
+  const row = await env.DB.prepare(
+    `SELECT identifier FROM verification WHERE identifier LIKE 'magic-link:%' ORDER BY createdAt DESC LIMIT 1`,
+  ).first<{ identifier: string }>()
+  const token = row!.identifier.slice('magic-link:'.length)
+  const verify = await call('', 'GET', `/api/auth/magic-link/verify?token=${token}`)
+  const cookies = verify.headers.getSetCookie()
+  const cookie = cookies.map((c) => c.split(';')[0]).join('; ')
+  const u = await env.DB.prepare('SELECT id FROM user WHERE email = ?')
+    .bind(email)
+    .first<{ id: string }>()
+  return { cookie, userId: u!.id }
+}
+
+async function pkceChallenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+  let bin = ''
+  for (const b of new Uint8Array(digest)) bin += String.fromCharCode(b)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+async function hmacHex(secret: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body))
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function issueMcpTokenFor(userCookie: string, scope = 'read order'): Promise<string> {
+  const reg = await call('', 'POST', '/oauth/register', {
+    client_name: 'Muse Test Agent',
+    redirect_uris: ['https://muse.local/callback'],
+  })
+  expect(reg.status).toBe(201)
+  const { client_id } = (await reg.json()) as { client_id: string }
+
+  const verifier = 'test-verifier-1234567890-abcdefghijklmnopqrstuvwxyz'
+  const challenge = await pkceChallenge(verifier)
+  const form = new URLSearchParams({
+    client_id,
+    redirect_uri: 'https://muse.local/callback',
+    code_challenge: challenge,
+    scope,
+    state: 'xyz',
+    decision: 'approve',
+  })
+  const authRes = await call(userCookie, 'POST', '/oauth/authorize', form.toString(), {
+    'content-type': 'application/x-www-form-urlencoded',
+  })
+  expect(authRes.status).toBe(302)
+  const loc = new URL(authRes.headers.get('location')!)
+  const code = loc.searchParams.get('code')!
+  expect(code).toBeTruthy()
+
+  const tokRes = await call('', 'POST', '/oauth/token', {
+    grant_type: 'authorization_code',
+    code,
+    client_id,
+    redirect_uri: 'https://muse.local/callback',
+    code_verifier: verifier,
+  })
+  expect(tokRes.status).toBe(200)
+  const tokData = (await tokRes.json()) as { access_token: string }
+  expect(tokData.access_token).toMatch(/^fwm_/)
+  return tokData.access_token
+}
+
+beforeAll(async () => {
+  await applyAppSchema()
+  await seedSmtpTestConfig(env)
+  const h = await login('host-mcp@example.com')
+  const b = await login('buyer-mcp@example.com')
+  const s = await login('stranger-mcp@example.com')
+  hostCookie = h.cookie
+  hostId = h.userId
+  buyerCookie = b.cookie
+  strangerCookie = s.cookie
+})
+
+describe('v0.14.0-beta Remote MCP, Tokenbar & Smart Order', () => {
+  it('exposes OAuth 2.1 metadata, dynamic /llms.txt with migration exception, and 401 WWW-Authenticate on /mcp', async () => {
+    const pr = await call('', 'GET', '/.well-known/oauth-protected-resource')
+    expect(pr.status).toBe(200)
+    const prJson = (await pr.json()) as { resource: string; scopes_supported: string[] }
+    expect(prJson.resource).toContain('/mcp')
+    expect(prJson.scopes_supported).toContain('order')
+
+    const asMeta = await call('', 'GET', '/.well-known/oauth-authorization-server')
+    expect(asMeta.status).toBe(200)
+    const asJson = (await asMeta.json()) as { registration_endpoint: string }
+    expect(asJson.registration_endpoint).toContain('/oauth/register')
+
+    const llms = await call('', 'GET', '/llms.txt', undefined, undefined, {
+      TOKENBAR_SERVICE_ADDRESS: 'warm-bowl-77@id.tokenbar.me',
+    })
+    expect(llms.status).toBe(200)
+    const llmsText = await llms.text()
+    expect(llmsText).toContain('warm-bowl-77@id.tokenbar.me')
+    expect(llmsText).toContain('Official Address Migration Exception')
+
+    const unauthMcp = await call('', 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'ping' })
+    expect(unauthMcp.status).toBe(401)
+    expect(unauthMcp.headers.get('www-authenticate')).toContain('oauth-protected-resource')
+  })
+
+  it('completes OAuth 2.1 + PKCE, two-phase MCP ordering (test_order, budget guard, confirm_order + idempotency, cancel_my_order)', async () => {
+    // Seed an open group run with reference menu
+    const postRes = await call(hostCookie, 'POST', '/api/posts', {
+      kind: 'offer',
+      body: '去佩容小吃買晚餐',
+      area: '桃米',
+      feeOffered: 10,
+      capacity: 5,
+      cutoffAt: Date.now() + 60 * 60 * 1000,
+    })
+    expect(postRes.status).toBe(201)
+    const { id: postId } = (await postRes.json()) as { id: string }
+
+    await env.DB.prepare(
+      `INSERT INTO post_menu (post_id, items, updated_at) VALUES (?, ?, ?)`,
+    )
+      .bind(
+        postId,
+        JSON.stringify([
+          { name: '臭豆腐', price: 60 },
+          { name: '控肉飯', price: 90 },
+        ]),
+        Date.now(),
+      )
+      .run()
+
+    const buyerToken = await issueMcpTokenFor(buyerCookie, 'read order')
+    const mcpCall = (method: string, params?: Record<string, unknown>) =>
+      call(
+        '',
+        'POST',
+        '/mcp',
+        { jsonrpc: '2.0', id: 1, method, params },
+        { authorization: `Bearer ${buyerToken}` },
+      )
+
+    // 1. list_open_groups
+    const listRes = await mcpCall('tools/call', { name: 'list_open_groups', arguments: {} })
+    expect(listRes.status).toBe(200)
+    const listJson = (await listRes.json()) as { result: { content: { text: string }[] } }
+    expect(listJson.result.content[0]!.text).toContain(postId)
+
+    // 2. preview_order with test_order=true (zero DB writes)
+    const testRes = await mcpCall('tools/call', {
+      name: 'preview_order',
+      arguments: {
+        post_id: postId,
+        items: [{ name: '臭豆腐', qty: 1 }],
+        test_order: true,
+      },
+    })
+    const testText = ((await testRes.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text
+    expect(testText).toContain('"test_order": true')
+
+    // 3. preview_order exceeding budget_max -> rejected
+    const budgetRes = await mcpCall('tools/call', {
+      name: 'preview_order',
+      arguments: {
+        post_id: postId,
+        items: [{ name: '控肉飯', qty: 2 }],
+        budget_max: 100,
+      },
+    })
+    const budgetOut = (await budgetRes.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+    expect(budgetOut.result.isError).toBe(true)
+    expect(budgetOut.result.content[0]!.text).toContain('budget_exceeded')
+
+    // 4. preview_order -> confirmation_token -> confirm_order + idempotent replay
+    const prevRes = await mcpCall('tools/call', {
+      name: 'preview_order',
+      arguments: {
+        post_id: postId,
+        items: [{ name: '臭豆腐', qty: 1 }],
+        note: '不要香菜',
+        budget_max: 120,
+      },
+    })
+    const prevPayload = JSON.parse(
+      ((await prevRes.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text,
+    ) as { confirmation_token: string }
+    expect(prevPayload.confirmation_token).toMatch(/^fwc_/)
+
+    const conf1 = await mcpCall('tools/call', {
+      name: 'confirm_order',
+      arguments: { confirmation_token: prevPayload.confirmation_token, idempotency_key: 'idem-001' },
+    })
+    const conf1Data = JSON.parse(
+      ((await conf1.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text,
+    ) as { ok: boolean; order_id: string }
+    expect(conf1Data.ok).toBe(true)
+    expect(conf1Data.order_id).toBeTruthy()
+
+    // Idempotent replay returns same order_id
+    const conf2 = await mcpCall('tools/call', {
+      name: 'confirm_order',
+      arguments: { confirmation_token: prevPayload.confirmation_token, idempotency_key: 'idem-001' },
+    })
+    const conf2Data = JSON.parse(
+      ((await conf2.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text,
+    ) as { idempotent_replay: boolean; order_id: string }
+    expect(conf2Data.idempotent_replay).toBe(true)
+    expect(conf2Data.order_id).toBe(conf1Data.order_id)
+
+    // 5. Bind host Tokenbar with share_with_group=1 via Signed Webhook, then verify get_group_agent_contacts
+    const bindReq = await call(hostCookie, 'POST', '/api/tokenbar/bind-code', { shareWithGroup: true })
+    expect(bindReq.status).toBe(200)
+    const { code } = (await bindReq.json()) as { code: string }
+    expect(code).toMatch(/^FW-[A-Z0-9]{6}$/)
+
+    const webhookBody = JSON.stringify({
+      message: {
+        id: 'msg_test_001',
+        from: 'host-muse@id.tokenbar.me',
+        body: `Bind me please: ${code}`,
+        kind: 'message',
+      },
+    })
+
+    // Unsigned webhook fails closed (401)
+    const badWh = await call('', 'POST', '/api/tokenbar/webhook', webhookBody, {
+      'content-type': 'application/json',
+      'x-tokenbar-signature': 'deadbeef',
+    }, { TOKENBAR_WEBHOOK_SECRET: 'tb-secret-xyz' })
+    expect(badWh.status).toBe(401)
+
+    // Valid HMAC-SHA256 signature binds host's Tokenbar address
+    const validSig = await hmacHex('tb-secret-xyz', webhookBody)
+    const okWh = await call('', 'POST', '/api/tokenbar/webhook', webhookBody, {
+      'content-type': 'application/json',
+      'x-tokenbar-signature': `sha256=${validSig}`,
+    }, { TOKENBAR_WEBHOOK_SECRET: 'tb-secret-xyz' })
+    expect(okWh.status).toBe(200)
+    const okWhJson = (await okWh.json()) as { bound: boolean }
+    expect(okWhJson.bound).toBe(true)
+
+    // Buyer (participant) CAN see host's opted-in Tokenbar address
+    const contactsRes = await mcpCall('tools/call', {
+      name: 'get_group_agent_contacts',
+      arguments: { post_id: postId },
+    })
+    const contactsJson = JSON.parse(
+      ((await contactsRes.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text,
+    ) as { contacts: { tokenbar_address: string; role: string }[] }
+    expect(contactsJson.contacts.some((c) => c.tokenbar_address === 'host-muse@id.tokenbar.me' && c.role === 'host')).toBe(true)
+
+    // Stranger (not in group) CANNOT see group agent contacts
+    const strangerToken = await issueMcpTokenFor(strangerCookie, 'read')
+    const strangerContacts = await call(
+      '',
+      'POST',
+      '/mcp',
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_group_agent_contacts', arguments: { post_id: postId } } },
+      { authorization: `Bearer ${strangerToken}` },
+    )
+    const strangerOut = (await strangerContacts.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+    expect(strangerOut.result.isError).toBe(true)
+    expect(strangerOut.result.content[0]!.text).toContain('not_a_group_participant')
+
+    // 6. Buyer can cancel before cutoff
+    const cancelRes = await mcpCall('tools/call', {
+      name: 'cancel_my_order',
+      arguments: { order_id: conf1Data.order_id },
+    })
+    const cancelJson = JSON.parse(
+      ((await cancelRes.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text,
+    ) as { ok: boolean; status: string }
+    expect(cancelJson.ok).toBe(true)
+    expect(cancelJson.status).toBe('cancelled')
+    expect(hostId).toBeTruthy()
+  })
+
+  it('parses natural-language smart-order with budget guardrail locally in 0ms', async () => {
+    const res = await call(buyerCookie, 'POST', '/api/ai/smart-order', {
+      query: '我要臭豆腐＋控肉飯不要香菜，預算 120 內',
+      menu: [
+        { name: '臭豆腐', price: 60 },
+        { name: '控肉飯', price: 90 },
+        { name: '荷包蛋', price: 15 },
+      ],
+    })
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as {
+      source: string
+      items: { name: string; qty: number; price: number | null }[]
+      note: string | null
+      budgetMax: number | null
+      estimatedTotal: number | null
+      budgetExceeded: boolean
+    }
+    expect(data.source).toBe('local')
+    expect(data.items.map((i) => i.name).sort()).toEqual(['臭豆腐', '控肉飯'].sort())
+    expect(data.note).toContain('不要香菜')
+    expect(data.budgetMax).toBe(120)
+    expect(data.estimatedTotal).toBe(150)
+    expect(data.budgetExceeded).toBe(true)
+  })
+})

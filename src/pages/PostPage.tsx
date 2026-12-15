@@ -18,7 +18,9 @@ import { CommentsThread, ReactionBar } from '../components/CommentsSection.tsx'
 import { ImageLightbox } from '../components/ImageLightbox.tsx'
 import { InlineTranslate } from '../components/InlineTranslate.tsx'
 import { OrderChatPanel } from '../components/OrderChatPanel.tsx'
+import { AgentConnectCard } from '../components/AgentConnectCard.tsx'
 import { PostEditPanel } from '../components/PostEditPanel.tsx'
+import { ContextualTip } from '../components/ContextualTip.tsx'
 import { CutoffControlBar } from '../components/CutoffControlBar.tsx'
 import { ReputationBadge, ReputationModal } from '../components/ReputationCard.tsx'
 import { ReportModal } from '../components/ReportModal.tsx'
@@ -149,6 +151,48 @@ function sheetToText(sheet: OrderSheet, t: (k: string) => string): string {
     out.push(`${t('totalLabel')}${sheet.partial ? ' ~' : ':'} $${sheet.total}`)
   }
   return out.join('\n')
+}
+
+function sheetToCalloutText(sheet: OrderSheet, isEn: boolean): string {
+  const totalQty = sheet.lines.reduce((s, l) => s + l.qty, 0)
+  const parts = sheet.lines.map((l) => {
+    const name = l.item || (isEn ? 'unspecified item' : '未指定品項')
+    const notesMap = new Map<string, number>()
+    for (const b of l.buyers) {
+      const n = (b.note ?? '').trim()
+      if (n) notesMap.set(n, (notesMap.get(n) ?? 0) + b.qty)
+    }
+    const noteSummary = [...notesMap.entries()]
+      .map(([n, q]) => (isEn ? `${q}x ${n}` : `${q} 份${n}`))
+      .join('、')
+    if (isEn) {
+      return `${name} x${l.qty}${noteSummary ? ` (${noteSummary})` : ''}`
+    }
+    return `${name} ${l.qty} 份${noteSummary ? `（${noteSummary}）` : ''}`
+  })
+  if (isEn) {
+    const totalStr = sheet.total != null ? `, est. NT$${sheet.total}` : ''
+    return `Hi, I'd like to order for takeout (${totalQty} items${totalStr}): ${parts.join(', ')}. Thank you!`
+  }
+  const totalStr = sheet.total != null ? `，預估約 NT$${sheet.total}` : ''
+  return `老闆你好，我要外帶（共 ${totalQty} 份${totalStr}）：\n${parts.join('、\n')}，謝謝！`
+}
+
+function inferMenuCategory(name: string): string {
+  const s = name.toLowerCase()
+  if (/鍋|煲/.test(s)) return '鍋物'
+  if (/飯|麵|冬粉|粄條|米粉|意麵|粥|便當|丼|吐司|漢堡|三明治|蛋餅|炒|燴|河粉|烏龍|拉麵|義大利麵|水餃|鍋貼|抓餅/.test(s)) {
+    return '主食'
+  }
+  if (/湯|羹|味噌/.test(s)) return '湯品'
+  if (/茶|奶|拿鐵|咖啡|汁|飲|可樂|雪碧|汽水|冬瓜|青茶|烏龍|多多|冰沙|豆漿|鮮乳|歐蕾/.test(s)) {
+    return '飲料'
+  }
+  if (/豆花|布丁|蛋糕|冰|仙草|愛玉|鬆餅|甜/.test(s)) return '甜點'
+  if (/蛋|豆腐|燙|炸|滷|青菜|小菜|薯條|雞塊|甜不辣|米血|豬血|魷魚|嘴邊肉|肝連|海帶|豆干|毛豆|泡菜|皮蛋/.test(s)) {
+    return '小菜'
+  }
+  return '其他'
 }
 
 const DRAFT_KEY = (id: string) => `foodwho.joinDraft.${id}`
@@ -312,6 +356,9 @@ export function PostPage() {
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
   const [menuExpanded, setMenuExpanded] = useState(false)
   const [menuSearch, setMenuSearch] = useState('')
+  const [menuCategory, setMenuCategory] = useState<string>('ALL')
+  const [smartOrderBusy, setSmartOrderBusy] = useState(false)
+  const [copiedCallout, setCopiedCallout] = useState(false)
   const [sheetExpanded, setSheetExpanded] = useState(false)
   const focusChatParam = searchParams.get('chat')
   const [manualChatOrderId, setManualChatOrderId] = useState<string | null | undefined>(undefined)
@@ -1021,6 +1068,7 @@ export function PostPage() {
       </div>
 
       {/* Post-publish instant share celebration banner */}
+      {justCreated && session?.user && <AgentConnectCard mode="compact" />}
       {justCreated && (
         <div className="rounded-2xl border border-orange-200 bg-gradient-to-br from-orange-50 via-amber-50/70 to-white p-4 shadow-xs dark:border-orange-500/30 dark:from-orange-500/15 dark:via-amber-500/5 dark:to-stone-900">
           <div className="flex items-start justify-between gap-3">
@@ -1527,45 +1575,201 @@ export function PostPage() {
           {menuList.length > 0 && (() => {
             const MENU_PREVIEW_LIMIT = 6
             const q = menuSearch.trim().toLowerCase()
-            const filteredMenu = q
-              ? menuList.filter(
-                  (m) =>
-                    m.name.toLowerCase().includes(q) ||
-                    (m.note?.toLowerCase().includes(q) ?? false),
-                )
-              : menuList
-            const needsMenuCollapse = !q && filteredMenu.length > MENU_PREVIEW_LIMIT
+            const canSmartOrder =
+              Boolean(session?.user) &&
+              isOffer &&
+              isOpen &&
+              ((!isAuthor && !joined) || (isAuthor && canAuthorEdit))
+            const categorized = menuList.map((m) => ({
+              item: m,
+              category: inferMenuCategory(m.name),
+            }))
+            const distinctCats = Array.from(new Set(categorized.map((c) => c.category)))
+            const showCategoryBar = menuList.length >= 10 && distinctCats.length >= 2
+            const activeCat =
+              menuCategory !== 'ALL' && distinctCats.includes(menuCategory) ? menuCategory : 'ALL'
+            const filteredMenu = categorized
+              .filter((c) => (activeCat === 'ALL' ? true : c.category === activeCat))
+              .map((c) => c.item)
+              .filter((m) =>
+                q
+                  ? m.name.toLowerCase().includes(q) || (m.note?.toLowerCase().includes(q) ?? false)
+                  : true,
+              )
+            const needsMenuCollapse = !q && activeCat === 'ALL' && filteredMenu.length > MENU_PREVIEW_LIMIT
             const isMenuCollapsed = needsMenuCollapse && !menuExpanded
             const visibleMenu = isMenuCollapsed
               ? filteredMenu.slice(0, MENU_PREVIEW_LIMIT + 2)
               : filteredMenu
             const hiddenMenuCount = Math.max(0, filteredMenu.length - MENU_PREVIEW_LIMIT)
+
+            async function handleSmartOrder() {
+              if (!menuSearch.trim() || smartOrderBusy) return
+              setSmartOrderBusy(true)
+              try {
+                const res = await api<{
+                  items: { name: string; qty: number; price: number | null }[]
+                  note: string | null
+                  budgetMax: number | null
+                  estimatedTotal: number | null
+                  budgetExceeded: boolean
+                }>('/api/ai/smart-order', {
+                  method: 'POST',
+                  body: {
+                    query: menuSearch.trim(),
+                    menu: menuList.map((m) => ({ name: m.name, price: m.price, note: m.note })),
+                  },
+                })
+                if (res.items.length === 0) {
+                  toast(
+                    uiLang === 'en'
+                      ? 'Could not match items from this menu — try picking directly.'
+                      : '菜單上找不到對應品項，建議直接點選或調整說法。',
+                    'error',
+                  )
+                  return
+                }
+                setCartItems((prev) => {
+                  const next = [...prev]
+                  for (const hit of res.items) {
+                    const idx = next.findIndex((c) => c.name.trim() === hit.name.trim())
+                    if (idx >= 0) {
+                      next[idx] = { ...next[idx], qty: Math.min(20, next[idx].qty + hit.qty) }
+                    } else {
+                      next.push({ name: hit.name, qty: hit.qty, price: hit.price })
+                    }
+                  }
+                  return next
+                })
+                if (res.note && !isAuthor) {
+                  setNote((prev) => (prev ? `${prev}、${res.note}` : res.note!))
+                }
+                setMenuSearch('')
+                if (res.budgetExceeded && res.budgetMax != null && res.estimatedTotal != null) {
+                  toast(
+                    uiLang === 'en'
+                      ? `Added ${res.items.length} item(s), but est. NT$${res.estimatedTotal} exceeds your NT$${res.budgetMax} budget.`
+                      : `已加入 ${res.items.length} 項，但預估 NT$${res.estimatedTotal} 超過你的 NT$${res.budgetMax} 預算！`,
+                    'error',
+                  )
+                } else {
+                  toast(
+                    uiLang === 'en'
+                      ? `Added ${res.items.length} item(s) to your order!`
+                      : `已幫你把 ${res.items.length} 個品項加入點餐清單！`,
+                  )
+                }
+              } catch {
+                toast(
+                  uiLang === 'en' ? 'Smart order failed, please pick manually.' : 'AI 解析失敗，請直接點選品項。',
+                  'error',
+                )
+              } finally {
+                setSmartOrderBusy(false)
+              }
+            }
+
             return (
-              <div className="mt-3.5">
-                {menuList.length >= 10 && (
-                  <div className="relative mb-2.5">
-                    <IconSearch
-                      size={14}
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400"
-                    />
-                    <input
-                      value={menuSearch}
-                      onChange={(e) => setMenuSearch(e.target.value)}
-                      placeholder={
-                        uiLang === 'en'
-                          ? `Search ${menuList.length} menu items...`
-                          : `搜尋菜單品項（共 ${menuList.length} 項）…`
-                      }
-                      className="w-full rounded-xl border border-stone-200/90 bg-stone-50/80 py-2 pl-8.5 pr-8 text-base sm:text-xs text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none"
-                    />
-                    {menuSearch && (
+              <div className="mt-3.5 space-y-2.5">
+                {canSmartOrder && (
+                  <ContextualTip
+                    id="post_multiselect"
+                    tone="orange"
+                    text={
+                      uiLang === 'en'
+                        ? 'Tip: Tap items to multi-select (tap again at ×1 to remove), or type naturally and press AI Pick.'
+                        : '小提示：點菜單可複選多項（數量 1 再點一下即取消），也可直接輸入「控肉飯不要香菜加蛋」按 AI 幫我點！'
+                    }
+                  />
+                )}
+
+                {showCategoryBar && (
+                  <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setMenuCategory('ALL')}
+                      className={`shrink-0 cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                        activeCat === 'ALL'
+                          ? 'bg-orange-600 text-white shadow-2xs'
+                          : 'border border-stone-200/90 bg-stone-50 text-stone-600 hover:border-orange-300 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300'
+                      }`}
+                    >
+                      {uiLang === 'en' ? `All (${menuList.length})` : `全部 (${menuList.length})`}
+                    </button>
+                    {distinctCats.map((cat) => {
+                      const count = categorized.filter((c) => c.category === cat).length
+                      const active = activeCat === cat
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setMenuCategory(cat)}
+                          className={`shrink-0 cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                            active
+                              ? 'bg-orange-600 text-white shadow-2xs'
+                              : 'border border-stone-200/90 bg-stone-50 text-stone-600 hover:border-orange-300 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300'
+                          }`}
+                        >
+                          {cat} ({count})
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {(menuList.length >= 10 || canSmartOrder) && (
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative flex-1">
+                      <IconSearch
+                        size={14}
+                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400"
+                      />
+                      <input
+                        value={menuSearch}
+                        onChange={(e) => setMenuSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && canSmartOrder && menuSearch.trim().length >= 2) {
+                            e.preventDefault()
+                            void handleSmartOrder()
+                          }
+                        }}
+                        placeholder={
+                          canSmartOrder
+                            ? uiLang === 'en'
+                              ? 'Search menu or type "stinky tofu + braised pork rice under 150"...'
+                              : `搜尋品項，或直接說「臭豆腐＋控肉飯不要香菜，預算 150 內」…`
+                            : uiLang === 'en'
+                              ? `Search ${menuList.length} menu items...`
+                              : `搜尋菜單品項（共 ${menuList.length} 項）…`
+                        }
+                        className="w-full rounded-xl border border-stone-200/90 bg-stone-50/80 py-2 pl-8.5 pr-8 text-base sm:text-xs text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none"
+                      />
+                      {menuSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setMenuSearch('')}
+                          aria-label="Clear menu search"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer text-stone-400 hover:text-stone-700"
+                        >
+                          <IconX size={13} />
+                        </button>
+                      )}
+                    </div>
+                    {canSmartOrder && menuSearch.trim().length >= 2 && (
                       <button
                         type="button"
-                        onClick={() => setMenuSearch('')}
-                        aria-label="Clear menu search"
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer text-stone-400 hover:text-stone-700"
+                        disabled={smartOrderBusy}
+                        onClick={() => void handleSmartOrder()}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-3 py-2 text-xs font-extrabold text-white shadow-2xs transition hover:from-orange-700 hover:to-amber-600 disabled:opacity-50"
                       >
-                        <IconX size={13} />
+                        <IconSparkles size={13} />
+                        {smartOrderBusy
+                          ? uiLang === 'en'
+                            ? 'Picking...'
+                            : '解析中…'
+                          : uiLang === 'en'
+                            ? 'AI Pick'
+                            : 'AI 幫我點'}
                       </button>
                     )}
                   </div>
@@ -2063,6 +2267,8 @@ export function PostPage() {
 
       {/* Already joined state (with inline Buyer Order Editor!) */}
       {isOffer && joined && (
+        <>
+        {!justCreated && session?.user && <AgentConnectCard mode="compact" />}
         <section className="rounded-3xl border border-emerald-200 bg-emerald-50/70 p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -2241,6 +2447,7 @@ export function PostPage() {
             </div>
           )}
         </section>
+        </>
       )}
 
       {/* Request help CTA */}
@@ -2471,20 +2678,46 @@ export function PostPage() {
                 </button>
               )}
               {sheet.visibility !== 'anonymous' && sheet.lines.length > 0 && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (await copyToClipboard(sheetToText(sheet, t))) {
-                      setCopiedSheet(true)
-                      toast(t('actions.copied'))
-                      setTimeout(() => setCopiedSheet(false), 2000)
-                    }
-                  }}
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-1.5 text-xs font-semibold text-orange-800 transition hover:bg-orange-100"
-                >
-                  {copiedSheet ? <IconCheck size={13} /> : <IconCopy size={13} />}
-                  {copiedSheet ? t('actions.copied') : t('actions.copyList')}
-                </button>
+                <>
+                  {(sheet.visibility === 'author' || sheet.visibility === 'participant') && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (await copyToClipboard(sheetToCalloutText(sheet, uiLang === 'en'))) {
+                          setCopiedCallout(true)
+                          toast(
+                            uiLang === 'en'
+                              ? 'Phone callout script copied!'
+                              : '已複製電話／現場唸單腳本！',
+                          )
+                          setTimeout(() => setCopiedCallout(false), 2000)
+                        }
+                      }}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100"
+                    >
+                      {copiedCallout ? <IconCheck size={13} /> : <IconSparkles size={13} />}
+                      {copiedCallout
+                        ? t('actions.copied')
+                        : uiLang === 'en'
+                          ? 'Callout script'
+                          : '唸單腳本'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (await copyToClipboard(sheetToText(sheet, t))) {
+                        setCopiedSheet(true)
+                        toast(t('actions.copied'))
+                        setTimeout(() => setCopiedSheet(false), 2000)
+                      }
+                    }}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-1.5 text-xs font-semibold text-orange-800 transition hover:bg-orange-100"
+                  >
+                    {copiedSheet ? <IconCheck size={13} /> : <IconCopy size={13} />}
+                    {copiedSheet ? t('actions.copied') : t('actions.copyList')}
+                  </button>
+                </>
               )}
             </div>
           </div>
