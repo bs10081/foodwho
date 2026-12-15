@@ -438,4 +438,90 @@ describe('v0.14.0-beta Remote MCP, Tokenbar & Smart Order', () => {
     })
     expect(settleRes.status).toBe(200)
   })
+
+  it('supports store_name persistence, menu-less price estimate, cancel_group two-step, and errand requests', async () => {
+    const hostToken = await issueMcpTokenFor(hostCookie, 'read order host')
+    const buyerToken = await issueMcpTokenFor(buyerCookie, 'read order')
+    const callMcp = async (token: string, name: string, args: Record<string, unknown>) => {
+      const res = await call(
+        '',
+        'POST',
+        '/mcp',
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+        { authorization: `Bearer ${token}` },
+      )
+      expect(res.status).toBe(200)
+      const json = (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+      return { isError: Boolean(json.result.isError), data: JSON.parse(json.result.content[0]!.text) }
+    }
+
+    // 1. create_group with store_name only (no store_id) -> persists store_name cleanly
+    const created = await callMcp(hostToken, 'create_group', {
+      store_name: '麥當勞',
+      area: '管理學院',
+      cutoff_minutes: 40,
+      fee_twd: 0,
+      scope: 'open',
+    })
+    expect(created.isError).toBe(false)
+    expect(created.data.store_name).toBe('麥當勞')
+    expect(created.data.store_id).toBeTruthy()
+    const mcdPostId = created.data.post_id as string
+
+    // list_open_groups returns store_name = '麥當勞' (not null)
+    const listed = await callMcp(buyerToken, 'list_open_groups', { query: '麥當勞' })
+    expect(listed.data.groups.some((g: { post_id: string; store_name: string }) => g.post_id === mcdPostId && g.store_name === '麥當勞')).toBe(true)
+
+    // preview_order on menu-less group: store_name is '麥當勞' (never body), and estimated_price populates meal_price_est
+    const prev = await callMcp(buyerToken, 'preview_order', {
+      post_id: mcdPostId,
+      items: [{ name: '大麥克套餐', qty: 1, estimated_price: 155 }],
+      budget_max: 200,
+      test_order: true,
+    })
+    expect(prev.isError).toBe(false)
+    expect(prev.data.summary.store_name).toBe('麥當勞')
+    expect(prev.data.summary.meal_price_est).toBe(155)
+    expect(prev.data.summary.grand_total_est).toBe(155)
+    expect(prev.data.summary.price_source).toBe('user_estimate')
+    expect(prev.data.summary.price_unknown_warning).toBe(true)
+
+    // 2. cancel_group two-step: preview first, then confirm=true
+    const cancelPreview = await callMcp(hostToken, 'cancel_group', { post_id: mcdPostId })
+    expect(cancelPreview.isError).toBe(false)
+    expect(cancelPreview.data.requires_confirmation).toBe(true)
+    expect(cancelPreview.data.store_name).toBe('麥當勞')
+
+    const cancelDone = await callMcp(hostToken, 'cancel_group', { post_id: mcdPostId, confirm: true })
+    expect(cancelDone.isError).toBe(false)
+    expect(cancelDone.data.ok).toBe(true)
+    expect(cancelDone.data.status).toBe('cancelled')
+
+    // 3. create_request (errand / 求帶買) -> list_open_requests -> accept_request -> cancel_group
+    const reqCreated = await callMcp(buyerToken, 'create_request', {
+      store_name: '王哥爌肉飯',
+      items: [{ name: '爌肉飯', qty: 1, price_est: 90, note: '少飯' }],
+      area: '科技學院',
+      budget_max: 150,
+      fee_twd: 25,
+      scope: 'open',
+    })
+    expect(reqCreated.isError).toBe(false)
+    expect(reqCreated.data.kind).toBe('request')
+    expect(reqCreated.data.store_name).toBe('王哥爌肉飯')
+    expect(reqCreated.data.meal_price_est).toBe(90)
+    const reqPostId = reqCreated.data.post_id as string
+
+    const reqList = await callMcp(hostToken, 'list_open_requests', { query: '王哥' })
+    expect(reqList.data.requests.some((r: { post_id: string; store_name: string }) => r.post_id === reqPostId && r.store_name === '王哥爌肉飯')).toBe(true)
+
+    const accepted = await callMcp(hostToken, 'accept_request', { post_id: reqPostId, note: '20 分鐘後順路去買' })
+    expect(accepted.isError).toBe(false)
+    expect(accepted.data.status).toBe('offered_to_help')
+
+    // Buyer can cancel their own errand request via cancel_group
+    const cancelReq = await callMcp(buyerToken, 'cancel_group', { post_id: reqPostId, confirm: true })
+    expect(cancelReq.isError).toBe(false)
+    expect(cancelReq.data.status).toBe('cancelled')
+  })
 })
