@@ -524,4 +524,163 @@ describe('v0.14.0-beta Remote MCP, Tokenbar & Smart Order', () => {
     expect(cancelReq.isError).toBe(false)
     expect(cancelReq.data.status).toBe('cancelled')
   })
+
+  it('supports McDonald’s combo workflow (create_group -> update_menu A-E -> preview_order combo_code -> cancel_group), create_store, serving-hour warning, and private errand isolation', async () => {
+    const hostToken = await issueMcpTokenFor(hostCookie, 'read order host')
+    const buyerToken = await issueMcpTokenFor(buyerCookie, 'read order host')
+    const strangerToken = await issueMcpTokenFor(strangerCookie, 'read order host')
+
+    const callMcp = async (token: string, name: string, args: Record<string, unknown>) => {
+      const res = await call(
+        '',
+        'POST',
+        '/mcp',
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+        { authorization: `Bearer ${token}` },
+      )
+      expect(res.status).toBe(200)
+      const json = (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+      return { isError: Boolean(json.result.isError), data: JSON.parse(json.result.content[0]!.text) }
+    }
+
+    // 1. create_store + update_store_menu
+    const stRes = await callMcp(hostToken, 'create_store', {
+      canonical_name: '麥當勞測試店',
+      aliases: ['McDonalds', '老麥'],
+      menu_url: 'https://www.mcdonalds.com/tw/zh-tw/full-menu.html',
+      menu_items: [
+        {
+          name: '大麥克',
+          price: 78,
+          combos: [
+            { code: 'A', name: '經典配餐', add_price: 70, includes: ['中薯', '38元冷/熱飲'] },
+            { code: 'B', name: '清爽配餐', add_price: 75, includes: ['四季沙拉', '38元冷/熱飲'] },
+            { code: 'C', name: '勁脆配餐', add_price: 89, includes: ['麥脆鷄腿', '38元冷/熱飲'] },
+            { code: 'D', name: '炫冰配餐', add_price: 104, includes: ['冰炫風', '小薯', '38元冷/熱飲'] },
+            { code: 'E', name: '豪吃配餐', add_price: 104, includes: ['六塊麥克鷄塊', '小薯', '38元冷/熱飲'] },
+          ],
+          source_url: 'https://www.mcdonalds.com/tw/zh-tw/full-menu.html',
+          fetched_at: '2026-12-15T14:50:00Z',
+          price_is_estimate: true,
+        },
+      ],
+    })
+    expect(stRes.isError).toBe(false)
+    expect(stRes.data.ok).toBe(true)
+    const storeId = stRes.data.store_id as string
+
+    const updStore = await callMcp(hostToken, 'update_store_menu', {
+      store_id: storeId,
+      mode: 'append',
+      menu_items: [{ name: '麥香魚', price: 52, price_is_estimate: true }],
+    })
+    expect(updStore.isError).toBe(false)
+    expect(updStore.data.menu_item_count).toBe(2)
+
+    // 2. Open group run without menu -> update_menu (no cancel/recreate!) with A-E combos + out-of-hours breakfast item
+    const grp = await callMcp(hostToken, 'create_group', {
+      store_name: '麥當勞無菜單團',
+      area: '管理學院',
+      cutoff_minutes: 40,
+      fee_twd: 0,
+      scope: 'open',
+    })
+    expect(grp.isError).toBe(false)
+    const postId = grp.data.post_id as string
+
+    // Compute a guaranteed out-of-hours window relative to current Taipei time
+    const taipeiNow = new Date(Date.now() + 8 * 3600_000)
+    const outStartH = (taipeiNow.getUTCHours() + 2) % 24
+    const outEndH = (taipeiNow.getUTCHours() + 3) % 24
+    const outFrom = `${String(outStartH).padStart(2, '0')}:00`
+    const outTo = `${String(outEndH).padStart(2, '0')}:00`
+
+    const updMenu = await callMcp(hostToken, 'update_menu', {
+      post_id: postId,
+      mode: 'replace',
+      menu_items: [
+        {
+          name: '大麥克',
+          price: 78,
+          combos: [
+            { code: 'A', name: '經典配餐', add_price: 70, includes: ['中薯', '38元冷/熱飲'] },
+            { code: 'B', name: '清爽配餐', add_price: 75, includes: ['四季沙拉', '38元冷/熱飲'] },
+            { code: 'C', name: '勁脆配餐', add_price: 89, includes: ['麥脆鷄腿', '38元冷/熱飲'] },
+            { code: 'D', name: '炫冰配餐', add_price: 104, includes: ['冰炫風', '小薯', '38元冷/熱飲'] },
+            { code: 'E', name: '豪吃配餐', add_price: 104, includes: ['六塊麥克鷄塊', '小薯', '38元冷/熱飲'] },
+          ],
+          source_url: 'https://www.mcdonalds.com/tw/zh-tw/full-menu.html',
+          fetched_at: '2026-12-15T14:50:00Z',
+          price_is_estimate: true,
+        },
+        {
+          name: '豬肉滿福堡',
+          price: 58,
+          available_from: outFrom,
+          available_to: outTo,
+          price_is_estimate: true,
+        },
+      ],
+    })
+    expect(updMenu.isError).toBe(false)
+    expect(updMenu.data.post_id).toBe(postId)
+    expect(updMenu.data.menu_item_count).toBe(2)
+
+    // 3. preview_order: 大麥克 + A 經典配餐 (+70) => 78 + 70 = 148, breakdown & reference price notice accurate
+    const prev = await callMcp(buyerToken, 'preview_order', {
+      post_id: postId,
+      items: [
+        { name: '大麥克', qty: 1, combo_code: 'A', addons: ['去酸黃瓜'] },
+        { name: '豬肉滿福堡', qty: 1 },
+      ],
+      budget_max: 300,
+      test_order: true,
+    })
+    expect(prev.isError).toBe(false)
+    expect(prev.data.summary.meal_price_est).toBe(78 + 70 + 58)
+    expect(prev.data.summary.grand_total_est).toBe(206)
+    expect(prev.data.summary.reference_price_notice).toBe('參考價，以門市為準')
+    expect(prev.data.summary.items_breakdown[0].combo.code).toBe('A')
+    expect(prev.data.summary.items_breakdown[0].combo.add_price).toBe(70)
+    expect(prev.data.summary.items_breakdown[0].unit_total).toBe(148)
+    expect(prev.data.summary.items_breakdown[0].addons).toEqual(['去酸黃瓜'])
+    expect(prev.data.summary.time_window_warnings.length).toBe(1)
+    expect(prev.data.summary.time_window_warnings[0].item).toBe('豬肉滿福堡')
+
+    // 4. Clean up via cancel_group
+    const cleaned = await callMcp(hostToken, 'cancel_group', { post_id: postId, confirm: true })
+    expect(cleaned.isError).toBe(false)
+    expect(cleaned.data.status).toBe('cancelled')
+
+    // 5. Private errand request: only target sees & accepts; stranger cannot see or accept
+    const privReq = await callMcp(buyerToken, 'create_request', {
+      store_name: '50嵐',
+      items: [{ name: '四季春珍波椰', qty: 1, price_est: 50 }],
+      area: '管理學院',
+      fee_twd: 20,
+      scope: 'private',
+      target: 'host-mcp@example.com',
+    })
+    expect(privReq.isError).toBe(false)
+    expect(privReq.data.scope).toBe('private')
+    const prId = privReq.data.private_request_id as string
+
+    // Stranger's list_open_requests does NOT leak the private request
+    const strangerList = await callMcp(strangerToken, 'list_open_requests', {})
+    expect(JSON.stringify(strangerList.data)).not.toContain(prId)
+
+    // Stranger cannot accept it
+    const strangerAccept = await callMcp(strangerToken, 'accept_request', { private_request_id: prId })
+    expect(strangerAccept.isError).toBe(true)
+    expect(strangerAccept.data.error).toBe('private_request_forbidden')
+
+    // Host (target) sees it in private_inbox and can accept it directly into an order
+    const hostList = await callMcp(hostToken, 'list_open_requests', {})
+    expect(hostList.data.private_inbox.some((r: { private_request_id: string }) => r.private_request_id === prId)).toBe(true)
+
+    const hostAccept = await callMcp(hostToken, 'accept_request', { private_request_id: prId })
+    expect(hostAccept.isError).toBe(false)
+    expect(hostAccept.data.status).toBe('accepted')
+    expect(hostAccept.data.order_id).toBeTruthy()
+  })
 })

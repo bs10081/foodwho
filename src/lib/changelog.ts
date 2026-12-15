@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.14.6-beta'
+export const APP_VERSION = '0.15.0-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,36 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.15.0-beta',
+    stage: 'Beta',
+    date: '2026-12-15',
+    title: 'AI 助理完整開團、套餐加價試算、即時編修菜單與私人求帶買',
+    summary:
+      '大幅擴充 AI 助理代辦能力：開團後可直接補改菜單免重開、支援主餐加購套餐與供應時段提醒、支援發起公開或指定對象的私人求帶買委託，以及兩段確認安全取消整團。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '開團後直接補改菜單，支援套餐配餐與供應時段提醒',
+            detail:
+              '團主開團後不用取消重開，可直接補上或更新菜單與共享店家菜單；主餐支援掛載套餐加價（例如配餐 A–E），下單預覽自動試算「單點＋配餐」總價、標示「參考價，以門市為準」，超過早餐／正餐供應時段也會主動提醒。',
+          },
+          {
+            title: '支援公開與指定對象的私人「求帶買」委託',
+            detail:
+              'AI 助理現在不只可開順路團，也能發起求帶買委託單，或指定單一對象發送私人請求（只有對方看得到並可接單，不對外公開）。',
+          },
+          {
+            title: '團主兩段確認取消整團與即時狀態結清',
+            detail:
+              '取消整團前會先列出受影響團員數與明細，經你明確確認後才執行；同時支援提早結單與一鍵標記結清。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.14.0-beta',
     stage: 'Beta',
@@ -631,6 +661,36 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.15.0-beta',
+    stage: 'Beta',
+    date: '2026-12-15',
+    title: 'AI Assistant full hosting, combo pricing, live menu editing & private errand requests',
+    summary:
+      'Expands AI assistant workflows: edit menus on open group runs without recreating them, calculate main + combo set-meal totals with serving-hour warnings, create public or private target-only errand requests, and safely cancel groups with two-step confirmation.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Live menu editing, combo/set-meal pricing & serving-hour alerts',
+            detail:
+              'Hosts can add or update group and shared store menus without cancelling the run. Main items support combo add-ons (e.g. A–E), automatically calculating base + combo totals, showing reference-price notices, and warning when ordering outside breakfast/meal hours.',
+          },
+          {
+            title: 'Public & private target-only buy-for-me requests',
+            detail:
+              'Assistants can now create both open campus errand requests and private requests addressed to a specific person (only visible and acceptable by the recipient).',
+          },
+          {
+            title: 'Two-step group cancellation & full host lifecycle',
+            detail:
+              'Cancelling a group previews affected participants first and requires explicit confirmation, alongside early-close and settlement actions.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.14.0-beta',
     stage: 'Beta',

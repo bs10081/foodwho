@@ -10,6 +10,157 @@ import {
 } from '../notify/outbox.ts'
 import { broadcastRealtime } from '../durable-objects/realtime-hub.ts'
 import { resolveStore } from '../ai/extract.ts'
+import { respondPrivateRequest } from '../orders/transitions.ts'
+
+type MenuComboOption = {
+  code: string
+  name: string
+  add_price: number
+  includes?: string[]
+}
+
+type RichMenuItem = {
+  name: string
+  price: number | null
+  note?: string | null
+  combos?: MenuComboOption[]
+  available_from?: string | null
+  available_to?: string | null
+  source_url?: string | null
+  fetched_at?: string | null
+  price_is_estimate?: boolean
+}
+
+const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
+
+function normalizeHhmm(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const s = raw.trim()
+  return HHMM_RE.test(s) ? s : null
+}
+
+function hhmmToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map(Number)
+  return (h ?? 0) * 60 + (m ?? 0)
+}
+
+function isWithinTaipeiWindow(nowMs: number, fromHhmm: string | null | undefined, toHhmm: string | null | undefined): {
+  within: boolean
+  currentTaipei: string
+} {
+  const taipei = new Date(nowMs + 8 * 3600_000)
+  const h = taipei.getUTCHours()
+  const m = taipei.getUTCMinutes()
+  const currentTaipei = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+  if (!fromHhmm || !toHhmm || !HHMM_RE.test(fromHhmm) || !HHMM_RE.test(toHhmm)) {
+    return { within: true, currentTaipei }
+  }
+  const cur = h * 60 + m
+  const start = hhmmToMinutes(fromHhmm)
+  const end = hhmmToMinutes(toHhmm)
+  const within = start <= end ? cur >= start && cur <= end : cur >= start || cur <= end
+  return { within, currentTaipei }
+}
+
+function normalizeRichMenuItems(rawList: unknown[]): RichMenuItem[] {
+  return rawList
+    .slice(0, 100)
+    .map((it): RichMenuItem => {
+      const o = (it && typeof it === 'object' ? it : {}) as Record<string, unknown>
+      const name = String(o.name ?? '').trim().slice(0, 120)
+      const price =
+        o.price != null && Number.isFinite(Number(o.price))
+          ? Math.min(10_000, Math.max(0, Math.floor(Number(o.price))))
+          : null
+      const note = typeof o.note === 'string' && o.note.trim() ? o.note.trim().slice(0, 200) : null
+      const combos: MenuComboOption[] | undefined = Array.isArray(o.combos)
+        ? o.combos
+            .slice(0, 20)
+            .map((c) => {
+              const co = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>
+              const code = String(co.code ?? '').trim().slice(0, 16)
+              const cname = String(co.name ?? '').trim().slice(0, 60)
+              const addPrice =
+                co.add_price != null && Number.isFinite(Number(co.add_price))
+                  ? Math.min(5000, Math.max(0, Math.floor(Number(co.add_price))))
+                  : 0
+              const includes = Array.isArray(co.includes)
+                ? co.includes.map((x) => String(x).trim().slice(0, 60)).filter(Boolean).slice(0, 10)
+                : undefined
+              return { code, name: cname || code, add_price: addPrice, ...(includes?.length ? { includes } : {}) }
+            })
+            .filter((c) => c.code.length > 0)
+        : undefined
+      const available_from = normalizeHhmm(o.available_from)
+      const available_to = normalizeHhmm(o.available_to)
+      const source_url =
+        typeof o.source_url === 'string' && /^https?:\/\//i.test(o.source_url.trim())
+          ? o.source_url.trim().slice(0, 500)
+          : null
+      const fetched_at =
+        typeof o.fetched_at === 'string' && o.fetched_at.trim() ? o.fetched_at.trim().slice(0, 40) : null
+      const price_is_estimate = o.price_is_estimate === true ? true : undefined
+
+      return {
+        name,
+        price,
+        ...(note ? { note } : {}),
+        ...(combos && combos.length > 0 ? { combos } : {}),
+        ...(available_from ? { available_from } : {}),
+        ...(available_to ? { available_to } : {}),
+        ...(source_url ? { source_url } : {}),
+        ...(fetched_at ? { fetched_at } : {}),
+        ...(price_is_estimate ? { price_is_estimate: true } : {}),
+      }
+    })
+    .filter((it) => it.name.length > 0)
+}
+
+function mergeRichMenuItems(existing: RichMenuItem[], incoming: RichMenuItem[]): RichMenuItem[] {
+  const byName = new Map<string, RichMenuItem>()
+  const order: string[] = []
+  for (const item of existing) {
+    const key = item.name.trim().toLowerCase()
+    if (!byName.has(key)) order.push(key)
+    byName.set(key, item)
+  }
+  for (const item of incoming) {
+    const key = item.name.trim().toLowerCase()
+    if (!byName.has(key)) order.push(key)
+    byName.set(key, item)
+  }
+  return order.slice(0, 100).map((k) => byName.get(k)!)
+}
+
+const MENU_ITEM_INPUT_SCHEMA = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    price: { type: 'integer', minimum: 0, maximum: 10000, description: 'Single-item base price in TWD' },
+    note: { type: 'string' },
+    combos: {
+      type: 'array',
+      description: 'Optional set-meal / combo upgrades (e.g. A 經典配餐 +70)',
+      items: {
+        type: 'object',
+        properties: {
+          code: { type: 'string', description: 'Short combo code (e.g. A, B, C, D, E)' },
+          name: { type: 'string', description: 'Combo display name (e.g. 經典配餐)' },
+          add_price: { type: 'integer', minimum: 0, maximum: 5000, description: 'Add-on price in TWD' },
+          includes: { type: 'array', items: { type: 'string' }, description: 'Included sides/drinks' },
+        },
+        required: ['code', 'name', 'add_price'],
+      },
+      maxItems: 20,
+    },
+    available_from: { type: 'string', description: 'Optional Asia/Taipei start time HH:MM (e.g. 05:00 or 10:30)' },
+    available_to: { type: 'string', description: 'Optional Asia/Taipei end time HH:MM (e.g. 10:30 or 23:59)' },
+    source_url: { type: 'string', description: 'Optional official/delivery menu source URL' },
+    fetched_at: { type: 'string', description: 'Optional ISO-8601 timestamp when menu was fetched' },
+    price_is_estimate: { type: 'boolean', description: 'True if price is a reference estimate rather than guaranteed store price' },
+  },
+  required: ['name'],
+}
 
 const MAX_FEE_OFFERED = 500
 const MCP_ORDER_HARD_CAP_TWD = 1000
@@ -95,6 +246,74 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'create_store',
+    description:
+      'Host-only (requires host scope): create or register a shared store with its reference menu (including combo/set-meal options, serving hours, and source_url/fetched_at/price_is_estimate metadata). Use after search_stores returns no match and the bot fetches the official menu.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        canonical_name: { type: 'string', description: 'Official store display name (e.g. 麥當勞, 50嵐)' },
+        aliases: { type: 'array', items: { type: 'string' }, description: 'Optional alternative search names' },
+        maps_url: { type: 'string', description: 'Optional Google Maps URL' },
+        menu_url: { type: 'string', description: 'Optional official menu URL' },
+        menu_items: {
+          type: 'array',
+          description: 'Optional initial reference menu items (supports combos, available_from/to, source_url, fetched_at, price_is_estimate)',
+          items: MENU_ITEM_INPUT_SCHEMA,
+          maxItems: 100,
+        },
+      },
+      required: ['canonical_name'],
+    },
+  },
+  {
+    name: 'update_store_menu',
+    description:
+      'Host-only (requires host scope): update the shared reference menu of an existing store (mode="replace" or "append"), supporting combos, serving hours, and source metadata.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        store_id: { type: 'string', description: 'Store ID from search_stores or create_store' },
+        menu_items: {
+          type: 'array',
+          items: MENU_ITEM_INPUT_SCHEMA,
+          minItems: 1,
+          maxItems: 100,
+        },
+        mode: { type: 'string', enum: ['replace', 'append'], default: 'replace' },
+        menu_url: { type: 'string', description: 'Optional official menu URL to update' },
+      },
+      required: ['store_id', 'menu_items'],
+    },
+  },
+  {
+    name: 'update_menu',
+    description:
+      'Host-only (requires host scope): add or edit the reference menu of an already-open group run WITHOUT cancelling or recreating it. Supports mode="replace" or "append", combos, serving hours, and optional sync_to_store.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        post_id: { type: 'string', description: 'Post ID of your open group run' },
+        menu_items: {
+          type: 'array',
+          items: MENU_ITEM_INPUT_SCHEMA,
+          minItems: 1,
+          maxItems: 100,
+        },
+        mode: { type: 'string', enum: ['replace', 'append'], default: 'replace' },
+        sync_to_store: {
+          type: 'boolean',
+          default: false,
+          description: 'If true and the group is linked to a shared store, also update store_menu',
+        },
+      },
+      required: ['post_id', 'menu_items'],
+    },
+  },
+  {
     name: 'list_open_groups',
     description:
       'List currently open group runs (順路團, kind=offer) that are still accepting orders. Filter optionally by store/body keyword or pickup area.',
@@ -111,13 +330,18 @@ const MCP_TOOLS = [
   {
     name: 'list_open_requests',
     description:
-      'List currently open buy-for-me / errand requests (求帶買／委託單, kind=request) looking for a runner. Filter optionally by keyword or pickup area.',
+      'List currently open public/school buy-for-me errand requests (求帶買／委託單, kind=request) looking for a runner. Private requests addressed to you are returned separately in private_inbox; other users’ private requests are never exposed.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Optional keyword matched against store name, body, or area' },
         area: { type: 'string', description: 'Optional pickup area filter' },
+        include_private: {
+          type: 'boolean',
+          default: true,
+          description: 'If true, also include pending private requests addressed to you (private_inbox) and sent by you (private_sent)',
+        },
         limit: { type: 'integer', minimum: 1, maximum: 20, default: 12 },
       },
     },
@@ -211,17 +435,9 @@ const MCP_TOOLS = [
         },
         menu_items: {
           type: 'array',
-          description: 'Optional custom menu items to attach (for runner/offer groups; overrides shared store_menu)',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string' },
-              price: { type: 'integer', minimum: 0, maximum: 10000 },
-              note: { type: 'string' },
-            },
-            required: ['name'],
-          },
-          maxItems: 80,
+          description: 'Optional custom menu items to attach (for runner/offer groups; overrides shared store_menu; supports combos & serving hours)',
+          items: MENU_ITEM_INPUT_SCHEMA,
+          maxItems: 100,
         },
       },
       required: ['area'],
@@ -258,7 +474,15 @@ const MCP_TOOLS = [
         fee_twd: { type: 'integer', minimum: 0, maximum: 500, default: 20, description: 'Errand fee offered in TWD (0-500)' },
         cutoff_minutes: { type: 'integer', minimum: 5, maximum: 360, default: 45, description: 'Minutes from now until request expires (default 45)' },
         body: { type: 'string', description: 'Optional free-text description (auto-generated if omitted)' },
-        scope: { type: 'string', enum: ['school', 'open'], description: 'Target visibility (defaults to school if verified, else open)' },
+        scope: {
+          type: 'string',
+          enum: ['school', 'open', 'private'],
+          description: 'Target visibility: "school", "open", or "private" (only visible to target user; requires target)',
+        },
+        target: {
+          type: 'string',
+          description: 'Required when scope="private": recipient user_id, email, or Tokenbar address (e.g. alice@id.tokenbar.me)',
+        },
       },
       required: ['area', 'items'],
     },
@@ -266,15 +490,15 @@ const MCP_TOOLS = [
   {
     name: 'accept_request',
     description:
-      'Runner-only (requires host scope): raise your hand / offer to help fulfill an open buy-for-me errand request (求帶買). The requester can then confirm/claim you.',
+      'Accept or offer to help fulfill an open buy-for-me errand request (求帶買). For public requests (post_id), raises your hand for the requester to confirm. For private requests (private_request_id or post_id matching a private request addressed to you), accepts directly and creates an order.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
-        post_id: { type: 'string', description: 'Post ID of the open errand request (from list_open_requests)' },
+        post_id: { type: 'string', description: 'Post ID of an open public request, OR private_request_id addressed to you' },
+        private_request_id: { type: 'string', description: 'Optional explicit private_request_id from list_open_requests.private_inbox' },
         note: { type: 'string', description: 'Optional note to the requester (e.g. 大約 20 分鐘後順路去買)' },
       },
-      required: ['post_id'],
     },
   },
   {
@@ -294,6 +518,10 @@ const MCP_TOOLS = [
             properties: {
               name: { type: 'string' },
               qty: { type: 'integer', minimum: 1, maximum: 10, default: 1 },
+              combo_code: {
+                type: 'string',
+                description: 'Optional set-meal / combo code defined in the menu item combos array (e.g. "A", "B", "C", "D", "E")',
+              },
               estimated_price: {
                 type: 'integer',
                 minimum: 0,
@@ -578,6 +806,192 @@ async function handleToolCall(
       })
     }
 
+    case 'create_store': {
+      const denied = needScope('host')
+      if (denied) return denied
+      const canonicalName = String(args.canonical_name ?? '').trim().slice(0, 80)
+      if (!canonicalName) return toolText({ error: 'canonical_name_required' }, true)
+
+      const resolved = await resolveStore(env, canonicalName)
+      const aliases = Array.isArray(args.aliases)
+        ? args.aliases.map((a) => String(a).trim().slice(0, 80)).filter(Boolean).slice(0, 20)
+        : null
+      const mapsUrl =
+        typeof args.maps_url === 'string' && /^https?:\/\//i.test(args.maps_url.trim())
+          ? args.maps_url.trim().slice(0, 500)
+          : null
+      const menuUrl =
+        typeof args.menu_url === 'string' && /^https?:\/\//i.test(args.menu_url.trim())
+          ? args.menu_url.trim().slice(0, 500)
+          : null
+
+      if (aliases?.length || mapsUrl) {
+        await db
+          .prepare(
+            `UPDATE stores
+                SET aliases = COALESCE(?, aliases),
+                    maps_url = COALESCE(?, maps_url)
+              WHERE id = ?`,
+          )
+          .bind(aliases?.length ? JSON.stringify(aliases) : null, mapsUrl, resolved.id)
+          .run()
+      }
+
+      const menuItems = Array.isArray(args.menu_items) ? normalizeRichMenuItems(args.menu_items) : []
+      if (menuItems.length > 0 || menuUrl) {
+        await db
+          .prepare(
+            `INSERT INTO store_menu (store_id, items, menu_url, updated_at, updated_by)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (store_id) DO UPDATE SET
+               items = CASE WHEN ? > 0 THEN excluded.items ELSE store_menu.items END,
+               menu_url = COALESCE(excluded.menu_url, store_menu.menu_url),
+               updated_at = excluded.updated_at,
+               updated_by = excluded.updated_by`,
+          )
+          .bind(resolved.id, JSON.stringify(menuItems), menuUrl, now, auth.userId, menuItems.length)
+          .run()
+      }
+
+      return toolText({
+        ok: true,
+        store_id: resolved.id,
+        canonical_name: resolved.canonical_name,
+        created: resolved.created,
+        menu_url: menuUrl,
+        menu_item_count: menuItems.length,
+      })
+    }
+
+    case 'update_store_menu': {
+      const denied = needScope('host')
+      if (denied) return denied
+      const storeId = String(args.store_id ?? '').trim()
+      if (!storeId) return toolText({ error: 'store_id_required' }, true)
+      const incoming = Array.isArray(args.menu_items) ? normalizeRichMenuItems(args.menu_items) : []
+      if (incoming.length === 0) return toolText({ error: 'menu_items_required' }, true)
+
+      const store = await db
+        .prepare(
+          `SELECT s.id, s.canonical_name, sm.items, sm.menu_url
+             FROM stores s
+             LEFT JOIN store_menu sm ON sm.store_id = s.id
+            WHERE s.id = ?`,
+        )
+        .bind(storeId)
+        .first<{ id: string; canonical_name: string; items: string | null; menu_url: string | null }>()
+      if (!store) return toolText({ error: 'store_not_found' }, true)
+
+      const mode = String(args.mode ?? 'replace').toLowerCase() === 'append' ? 'append' : 'replace'
+      let existing: RichMenuItem[] = []
+      if (mode === 'append' && store.items) {
+        try {
+          const parsed = JSON.parse(store.items)
+          if (Array.isArray(parsed)) existing = parsed as RichMenuItem[]
+        } catch {
+          existing = []
+        }
+      }
+      const finalItems = mode === 'append' ? mergeRichMenuItems(existing, incoming) : incoming
+      const menuUrl =
+        typeof args.menu_url === 'string' && /^https?:\/\//i.test(args.menu_url.trim())
+          ? args.menu_url.trim().slice(0, 500)
+          : store.menu_url
+
+      await db
+        .prepare(
+          `INSERT INTO store_menu (store_id, items, menu_url, updated_at, updated_by)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (store_id) DO UPDATE SET
+             items = excluded.items,
+             menu_url = COALESCE(excluded.menu_url, store_menu.menu_url),
+             updated_at = excluded.updated_at,
+             updated_by = excluded.updated_by`,
+        )
+        .bind(storeId, JSON.stringify(finalItems), menuUrl, now, auth.userId)
+        .run()
+
+      return toolText({
+        ok: true,
+        store_id: storeId,
+        canonical_name: store.canonical_name,
+        mode,
+        menu_url: menuUrl,
+        menu_item_count: finalItems.length,
+      })
+    }
+
+    case 'update_menu': {
+      const denied = needScope('host')
+      if (denied) return denied
+      const postId = String(args.post_id ?? '').trim()
+      if (!postId) return toolText({ error: 'post_id_required' }, true)
+      const incoming = Array.isArray(args.menu_items) ? normalizeRichMenuItems(args.menu_items) : []
+      if (incoming.length === 0) return toolText({ error: 'menu_items_required' }, true)
+
+      const post = await db
+        .prepare('SELECT id, author_id, status, store_id FROM posts WHERE id = ?')
+        .bind(postId)
+        .first<{ id: string; author_id: string; status: string; store_id: string | null }>()
+      if (!post) return toolText({ error: 'post_not_found' }, true)
+      if (post.author_id !== auth.userId) return toolText({ error: 'host_only' }, true)
+      if (post.status !== 'open') return toolText({ error: 'group_not_open', status: post.status }, true)
+
+      const mode = String(args.mode ?? 'replace').toLowerCase() === 'append' ? 'append' : 'replace'
+      let existing: RichMenuItem[] = []
+      if (mode === 'append') {
+        const cur = await db
+          .prepare('SELECT items FROM post_menu WHERE post_id = ?')
+          .bind(postId)
+          .first<{ items: string }>()
+          .catch(() => null)
+        if (cur?.items) {
+          try {
+            const parsed = JSON.parse(cur.items)
+            if (Array.isArray(parsed)) existing = parsed as RichMenuItem[]
+          } catch {
+            existing = []
+          }
+        }
+      }
+      const finalItems = mode === 'append' ? mergeRichMenuItems(existing, incoming) : incoming
+
+      const stmts = [
+        db
+          .prepare(
+            `INSERT INTO post_menu (post_id, items, updated_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT (post_id) DO UPDATE SET items = excluded.items, updated_at = excluded.updated_at`,
+          )
+          .bind(postId, JSON.stringify(finalItems), now),
+      ]
+      if (args.sync_to_store === true && post.store_id) {
+        stmts.push(
+          db
+            .prepare(
+              `INSERT INTO store_menu (store_id, items, updated_at, updated_by)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (store_id) DO UPDATE SET
+                 items = excluded.items,
+                 updated_at = excluded.updated_at,
+                 updated_by = excluded.updated_by`,
+            )
+            .bind(post.store_id, JSON.stringify(finalItems), now, auth.userId),
+        )
+      }
+      await db.batch(stmts)
+      broadcastRealtime(env, ctx, { scope: 'post', id: postId, reason: 'mcp_menu_updated' })
+
+      return toolText({
+        ok: true,
+        post_id: postId,
+        url: `${origin}/p/${postId}`,
+        mode,
+        menu_item_count: finalItems.length,
+        synced_to_store: Boolean(args.sync_to_store === true && post.store_id),
+      })
+    }
+
     case 'create_group':
     case 'create_request': {
       const isRequestTool = name === 'create_request'
@@ -660,26 +1074,14 @@ async function handleToolCall(
         }
       }
 
-      let menuItemsToSave: { name: string; price?: number | null; note?: string | null }[] = []
+      let menuItemsToSave: RichMenuItem[] = []
       if (kind === 'offer') {
         if (Array.isArray(args.menu_items) && args.menu_items.length > 0) {
-          menuItemsToSave = args.menu_items
-            .slice(0, 80)
-            .map((it) => {
-              const o = it as { name?: unknown; price?: unknown; note?: unknown }
-              const n = String(o.name ?? '').trim().slice(0, 120)
-              const p =
-                o.price != null && Number.isFinite(Number(o.price))
-                  ? Math.min(10_000, Math.max(0, Math.floor(Number(o.price))))
-                  : null
-              const nt = typeof o.note === 'string' && o.note.trim() ? o.note.trim().slice(0, 120) : null
-              return { name: n, price: p, note: nt }
-            })
-            .filter((it) => it.name.length > 0)
+          menuItemsToSave = normalizeRichMenuItems(args.menu_items)
         } else if (sharedMenuJson) {
           try {
             const parsed = JSON.parse(sharedMenuJson)
-            if (Array.isArray(parsed)) menuItemsToSave = parsed as typeof menuItemsToSave
+            if (Array.isArray(parsed)) menuItemsToSave = parsed as RichMenuItem[]
           } catch {
             menuItemsToSave = []
           }
@@ -704,9 +1106,108 @@ async function handleToolCall(
           ? Math.min(MCP_ORDER_HARD_CAP_TWD, Math.max(1, Math.floor(Number(args.budget_max))))
           : null
 
-      // Resolve school_id
+      // Resolve school_id OR handle private request (scope === 'private')
       let schoolId: string | null = null
-      const requestedScope = typeof args.scope === 'string' ? args.scope : undefined
+      const requestedScope = typeof args.scope === 'string' ? args.scope.trim().toLowerCase() : undefined
+      if (kind === 'request' && requestedScope === 'private') {
+        const targetRaw = typeof args.target === 'string' ? args.target.trim() : ''
+        if (!targetRaw) {
+          return toolText({ error: 'target_required_for_private_request' }, true)
+        }
+        // Resolve target by Tokenbar address, user_id, or email
+        let targetUser: { id: string; name: string } | null = null
+        if (targetRaw.includes('@id.tokenbar.me') || targetRaw.includes('@')) {
+          const tbTarget = await db
+            .prepare(
+              `SELECT u.id, u.name
+                 FROM user_tokenbar_bindings tb
+                 JOIN user u ON u.id = tb.user_id
+                WHERE LOWER(tb.tokenbar_address) = LOWER(?)`,
+            )
+            .bind(targetRaw)
+            .first<{ id: string; name: string }>()
+            .catch(() => null)
+          if (tbTarget) targetUser = tbTarget
+        }
+        if (!targetUser) {
+          targetUser = await db
+            .prepare('SELECT id, name FROM user WHERE id = ? OR LOWER(email) = LOWER(?) LIMIT 1')
+            .bind(targetRaw, targetRaw)
+            .first<{ id: string; name: string }>()
+        }
+        if (!targetUser) return toolText({ error: 'target_user_not_found' }, true)
+        if (targetUser.id === auth.userId) return toolText({ error: 'cannot_request_self' }, true)
+
+        const blocked = await db
+          .prepare(
+            `SELECT 1 AS ok FROM blocks
+              WHERE (user_id = ? AND blocked_user_id = ?)
+                 OR (user_id = ? AND blocked_user_id = ?)`,
+          )
+          .bind(auth.userId, targetUser.id, targetUser.id, auth.userId)
+          .first<{ ok: number }>()
+        if (blocked) return toolText({ error: 'blocked' }, true)
+
+        const itemsSummaryPriv = structuredItems
+          .map((it) => `${it.name}${it.qty > 1 ? ` ×${it.qty}` : ''}${it.note ? `(${it.note})` : ''}`)
+          .join('、')
+        const privBody =
+          typeof args.body === 'string' && args.body.trim()
+            ? args.body.trim().slice(0, 400)
+            : `私人求帶買：${storeName ? `${storeName} ` : ''}${itemsSummaryPriv || '餐點'}${budgetMax ? `，預算上限 NT$${budgetMax}` : ''}，${area}取餐${feeTwd > 0 ? `，跑腿費 NT$${feeTwd}` : ''}。`
+
+        const prId = crypto.randomUUID()
+        await db
+          .prepare(
+            `INSERT INTO private_requests
+               (id, from_user_id, to_user_id, kind, body, post_id, fee_offered, status, created_at, expires_at)
+             VALUES (?, ?, ?, 'ask_buy', ?, NULL, ?, 'pending', ?, ?)`,
+          )
+          .bind(prId, auth.userId, targetUser.id, privBody, feeTwd, now, cutoffAt)
+          .run()
+
+        await db
+          .prepare(
+            `INSERT INTO notifications (id, user_id, dedupe_key, kind, post_id, payload, created_at)
+             VALUES (?, ?, ?, 'private_request', NULL, ?, ?)
+             ON CONFLICT (dedupe_key) DO NOTHING`,
+          )
+          .bind(
+            crypto.randomUUID(),
+            targetUser.id,
+            `pr/${prId}:${targetUser.id}:private_request`,
+            JSON.stringify({ requestId: prId, fromName: auth.userName, preview: privBody.slice(0, 60) }),
+            now,
+          )
+          .run()
+          .catch(() => {})
+
+        broadcastRealtime(env, ctx, { scope: 'private_request', id: prId, reason: 'created' })
+
+        const itemsEstTotalPriv = structuredItems.some((it) => it.price != null)
+          ? structuredItems.reduce((s, it) => s + (it.price ?? 0) * it.qty, 0)
+          : null
+
+        return toolText({
+          ok: true,
+          private_request_id: prId,
+          kind: 'request',
+          scope: 'private',
+          url: `${origin}/requests`,
+          target_user_id: targetUser.id,
+          target_name: targetUser.name,
+          store_id: storeId,
+          store_name: storeName || null,
+          area,
+          body: privBody,
+          items: structuredItems,
+          meal_price_est: itemsEstTotalPriv,
+          budget_max: budgetMax,
+          fee_twd: feeTwd,
+          expires_at: new Date(cutoffAt).toISOString(),
+        })
+      }
+
       if (requestedScope !== 'open') {
         const sm = await db
           .prepare('SELECT school_id FROM school_members WHERE user_id = ? LIMIT 1')
@@ -865,21 +1366,127 @@ async function handleToolCall(
           }
         })
 
+      const includePrivate = args.include_private !== false
+      let privateInbox: Record<string, unknown>[] = []
+      let privateSent: Record<string, unknown>[] = []
+      if (includePrivate) {
+        const [inboxRows, sentRows] = await Promise.all([
+          db
+            .prepare(
+              `SELECT pr.id, pr.body, pr.fee_offered, pr.status, pr.created_at, pr.expires_at,
+                      u.name AS from_name
+                 FROM private_requests pr
+                 JOIN user u ON u.id = pr.from_user_id
+                WHERE pr.to_user_id = ? AND pr.status = 'pending' AND pr.expires_at > ?
+                ORDER BY pr.created_at DESC
+                LIMIT 20`,
+            )
+            .bind(auth.userId, now)
+            .all<{
+              id: string
+              body: string
+              fee_offered: number | null
+              status: string
+              created_at: number
+              expires_at: number
+              from_name: string
+            }>()
+            .catch(() => ({ results: [] })),
+          db
+            .prepare(
+              `SELECT pr.id, pr.body, pr.fee_offered, pr.status, pr.created_at, pr.expires_at,
+                      u.name AS to_name
+                 FROM private_requests pr
+                 JOIN user u ON u.id = pr.to_user_id
+                WHERE pr.from_user_id = ? AND pr.status = 'pending' AND pr.expires_at > ?
+                ORDER BY pr.created_at DESC
+                LIMIT 20`,
+            )
+            .bind(auth.userId, now)
+            .all<{
+              id: string
+              body: string
+              fee_offered: number | null
+              status: string
+              created_at: number
+              expires_at: number
+              to_name: string
+            }>()
+            .catch(() => ({ results: [] })),
+        ])
+        privateInbox = (inboxRows.results ?? []).map((r) => ({
+          private_request_id: r.id,
+          url: `${origin}/requests`,
+          from_name: r.from_name,
+          body: r.body,
+          fee_twd: r.fee_offered ?? 0,
+          status: r.status,
+          expires_at: new Date(r.expires_at).toISOString(),
+        }))
+        privateSent = (sentRows.results ?? []).map((r) => ({
+          private_request_id: r.id,
+          url: `${origin}/requests`,
+          to_name: r.to_name,
+          body: r.body,
+          fee_twd: r.fee_offered ?? 0,
+          status: r.status,
+          expires_at: new Date(r.expires_at).toISOString(),
+        }))
+      }
+
       return toolText({
         _security_notice: UGC_SECURITY_NOTICE,
         requests: filtered,
+        ...(includePrivate ? { private_inbox: privateInbox, private_sent: privateSent } : {}),
       })
     }
 
     case 'accept_request': {
       const denied = needScope('host')
       if (denied) return denied
+      const explicitPrivateId = typeof args.private_request_id === 'string' ? args.private_request_id.trim() : ''
       const postId = String(args.post_id ?? '').trim()
-      if (!postId) return toolText({ error: 'post_id_required' }, true)
+      const targetId = explicitPrivateId || postId
+      if (!targetId) return toolText({ error: 'post_id_or_private_request_id_required' }, true)
+
+      // Check if targetId refers to a private_request
+      const priv = await db
+        .prepare('SELECT id, from_user_id, to_user_id, status, expires_at FROM private_requests WHERE id = ?')
+        .bind(targetId)
+        .first<{ id: string; from_user_id: string; to_user_id: string; status: string; expires_at: number }>()
+        .catch(() => null)
+
+      if (priv) {
+        if (priv.to_user_id !== auth.userId) {
+          return toolText({ error: 'private_request_forbidden' }, true)
+        }
+        if (priv.status !== 'pending' || priv.expires_at <= now) {
+          return toolText({ error: 'private_request_not_pending', status: priv.status }, true)
+        }
+        const res = await respondPrivateRequest(env, ctx, {
+          requestId: priv.id,
+          actorId: auth.userId,
+          decision: 'accept',
+        })
+        if (!res.ok) {
+          return toolText({ error: res.error }, true)
+        }
+        broadcastRealtime(env, ctx, { scope: 'private_request', id: priv.id, reason: 'accepted' })
+        if (res.orderId) {
+          broadcastRealtime(env, ctx, { scope: 'order', id: res.orderId, reason: 'private_request_accepted' })
+        }
+        return toolText({
+          ok: true,
+          private_request_id: priv.id,
+          order_id: res.orderId ?? null,
+          url: `${origin}/requests`,
+          status: 'accepted',
+        })
+      }
 
       const post = await db
         .prepare('SELECT id, author_id, kind, status, cutoff_at FROM posts WHERE id = ?')
-        .bind(postId)
+        .bind(targetId)
         .first<{ id: string; author_id: string; kind: string; status: string; cutoff_at: number | null }>()
       if (!post || post.kind !== 'request') return toolText({ error: 'request_not_found' }, true)
       if (post.author_id === auth.userId) return toolText({ error: 'cannot_help_own_request' }, true)
@@ -890,7 +1497,7 @@ async function handleToolCall(
       const note = typeof args.note === 'string' && args.note.trim() ? args.note.trim().slice(0, 200) : null
       const existing = await db
         .prepare("SELECT id FROM responses WHERE post_id = ? AND user_id = ? AND kind = 'help'")
-        .bind(postId, auth.userId)
+        .bind(targetId, auth.userId)
         .first<{ id: string }>()
       if (!existing) {
         await db
@@ -898,14 +1505,14 @@ async function handleToolCall(
             `INSERT INTO responses (id, post_id, user_id, kind, note, created_at)
              VALUES (?, ?, ?, 'help', ?, ?)`,
           )
-          .bind(crypto.randomUUID(), postId, auth.userId, note, now)
+          .bind(crypto.randomUUID(), targetId, auth.userId, note, now)
           .run()
-        broadcastRealtime(env, ctx, { scope: 'post', id: postId, reason: 'mcp_request_help' })
+        broadcastRealtime(env, ctx, { scope: 'post', id: targetId, reason: 'mcp_request_help' })
       }
       return toolText({
         ok: true,
-        post_id: postId,
-        url: `${origin}/p/${postId}`,
+        post_id: targetId,
+        url: `${origin}/p/${targetId}`,
         status: 'offered_to_help',
         already_offered: Boolean(existing),
         note,
@@ -1246,13 +1853,13 @@ async function handleToolCall(
         .bind(postId)
         .first<{ items: string }>()
         .catch(() => null)
-      const priceLookup = new Map<string, number | null>()
+      const menuLookup = new Map<string, RichMenuItem>()
       if (menuRow?.items) {
         try {
-          const parsedMenu = JSON.parse(menuRow.items) as { name?: string; price?: number | null }[]
+          const parsedMenu = JSON.parse(menuRow.items) as RichMenuItem[]
           for (const m of parsedMenu) {
             if (typeof m?.name === 'string') {
-              priceLookup.set(m.name.trim().toLowerCase(), m.price ?? null)
+              menuLookup.set(m.name.trim().toLowerCase(), m)
             }
           }
         } catch {
@@ -1260,36 +1867,135 @@ async function handleToolCall(
         }
       }
 
-      const normalizedItems = rawItems.slice(0, 10).map((it) => {
+      const timeWindowWarnings: {
+        item: string
+        available_from: string
+        available_to: string
+        current_time_taipei: string
+        message: string
+      }[] = []
+      let hasReferenceEstimatePrice = false
+
+      const normalizedItems: {
+        name: string
+        qty: number
+        base_price: number | null
+        combo: MenuComboOption | null
+        unit_price: number | null
+        from_menu: boolean
+        price_is_estimate: boolean
+        source_url: string | null
+        fetched_at: string | null
+        rice: string | null
+        addons: string[]
+      }[] = []
+
+      for (const it of rawItems.slice(0, 10)) {
         const obj = it as {
           name?: unknown
           qty?: unknown
+          combo_code?: unknown
           estimated_price?: unknown
           rice_bowls?: unknown
           addons?: unknown
         }
         const itemName = String(obj.name ?? '').trim().slice(0, 120)
+        if (!itemName) {
+          return toolText({ error: 'invalid_item_name' }, true)
+        }
         const qty = Math.min(10, Math.max(1, Math.floor(Number(obj.qty) || 1)))
-        const menuPrice = priceLookup.get(itemName.toLowerCase()) ?? null
+        const menuEntry = menuLookup.get(itemName.toLowerCase()) ?? null
+        const menuPrice = menuEntry?.price ?? null
         const userUnitEst =
           obj.estimated_price != null && Number.isFinite(Number(obj.estimated_price))
             ? Math.min(MCP_ORDER_HARD_CAP_TWD, Math.max(0, Math.floor(Number(obj.estimated_price))))
             : null
-        const unitPrice = menuPrice ?? userUnitEst
+        const basePrice = menuPrice ?? userUnitEst
+
+        // Combo lookup (if combo_code provided)
+        let selectedCombo: MenuComboOption | null = null
+        const comboCodeRaw = typeof obj.combo_code === 'string' ? obj.combo_code.trim() : ''
+        if (comboCodeRaw) {
+          const availableCombos = Array.isArray(menuEntry?.combos) ? menuEntry.combos : []
+          const matched = availableCombos.find((c) => c.code.toLowerCase() === comboCodeRaw.toLowerCase())
+          if (!matched) {
+            return toolText(
+              {
+                error: 'invalid_combo_code',
+                item: itemName,
+                combo_code: comboCodeRaw,
+                available_combos: availableCombos.map((c) => ({ code: c.code, name: c.name, add_price: c.add_price })),
+              },
+              true,
+            )
+          }
+          selectedCombo = matched
+        }
+
+        // Serving-hours check (Asia/Taipei)
+        if (menuEntry?.available_from && menuEntry?.available_to) {
+          const win = isWithinTaipeiWindow(now, menuEntry.available_from, menuEntry.available_to)
+          if (!win.within) {
+            timeWindowWarnings.push({
+              item: itemName,
+              available_from: menuEntry.available_from,
+              available_to: menuEntry.available_to,
+              current_time_taipei: win.currentTaipei,
+              message: `「${itemName}」供應時段為 ${menuEntry.available_from}–${menuEntry.available_to}（目前台北時間 ${win.currentTaipei}），可能無法供應。`,
+            })
+          }
+        }
+
+        const isEstimate = Boolean(menuEntry?.price_is_estimate) || menuPrice == null
+        if (isEstimate) hasReferenceEstimatePrice = true
+
+        const unitPrice = basePrice != null ? basePrice + (selectedCombo?.add_price ?? 0) : null
         const rice = typeof obj.rice_bowls === 'string' && obj.rice_bowls.trim() ? obj.rice_bowls.trim().slice(0, 20) : null
         const addons = Array.isArray(obj.addons)
           ? obj.addons.map((a) => String(a).trim().slice(0, 30)).filter(Boolean).slice(0, 5)
           : []
-        return { name: itemName, qty, unit_price: unitPrice, from_menu: menuPrice != null, rice, addons }
-      })
-      if (normalizedItems.some((it) => !it.name)) {
-        return toolText({ error: 'invalid_item_name' }, true)
+        normalizedItems.push({
+          name: itemName,
+          qty,
+          base_price: basePrice,
+          combo: selectedCombo,
+          unit_price: unitPrice,
+          from_menu: menuPrice != null,
+          price_is_estimate: isEstimate,
+          source_url: menuEntry?.source_url ?? null,
+          fetched_at: menuEntry?.fetched_at ?? null,
+          rice,
+          addons,
+        })
       }
 
       const itemText = normalizedItems
-        .map((it) => (it.qty > 1 ? `${it.name} ×${it.qty}` : it.name))
+        .map((it) => {
+          const comboPart = it.combo ? ` (${it.combo.code} ${it.combo.name} +NT$${it.combo.add_price})` : ''
+          return `${it.name}${comboPart}${it.qty > 1 ? ` ×${it.qty}` : ''}`
+        })
         .join(' + ')
         .slice(0, 400)
+      const itemsBreakdown = normalizedItems.map((it) => ({
+        name: it.name,
+        qty: it.qty,
+        base_price: it.base_price,
+        combo: it.combo
+          ? {
+              code: it.combo.code,
+              name: it.combo.name,
+              add_price: it.combo.add_price,
+              ...(it.combo.includes?.length ? { includes: it.combo.includes } : {}),
+            }
+          : null,
+        rice_bowls: it.rice,
+        addons: it.addons,
+        unit_total: it.unit_price,
+        line_total: it.unit_price != null ? it.unit_price * it.qty : null,
+        price_is_estimate: it.price_is_estimate,
+        ...(it.source_url ? { source_url: it.source_url } : {}),
+        ...(it.fetched_at ? { fetched_at: it.fetched_at } : {}),
+      }))
       const totalQty = Math.min(
         10,
         normalizedItems.reduce((s, it) => s + it.qty, 0),
@@ -1346,12 +2052,15 @@ async function handleToolCall(
             host_name: post.host_name,
             area: post.area,
             item_text: itemText,
+            items_breakdown: itemsBreakdown,
             qty: totalQty,
             note: finalNote,
             meal_price_est: mealPriceEst,
             fee_twd: feeTwd,
             grand_total_est: grandTotalEst,
             price_source: priceSource,
+            ...(hasReferenceEstimatePrice ? { reference_price_notice: '參考價，以門市為準' } : {}),
+            ...(timeWindowWarnings.length > 0 ? { time_window_warnings: timeWindowWarnings } : {}),
             budget_max: budgetMax,
             ...(grandTotalEst == null && budgetMax != null ? { budget_max_total_est: budgetMax } : {}),
             budget_exceeded: budgetExceeded,
@@ -1413,12 +2122,15 @@ async function handleToolCall(
           host_name: post.host_name,
           area: post.area,
           item_text: itemText,
+          items_breakdown: itemsBreakdown,
           qty: totalQty,
           note: finalNote,
           meal_price_est: mealPriceEst,
           fee_twd: feeTwd,
           grand_total_est: grandTotalEst,
           price_source: priceSource,
+          ...(hasReferenceEstimatePrice ? { reference_price_notice: '參考價，以門市為準' } : {}),
+          ...(timeWindowWarnings.length > 0 ? { time_window_warnings: timeWindowWarnings } : {}),
           budget_max: budgetMax,
           ...(grandTotalEst == null && budgetMax != null ? { budget_max_total_est: budgetMax } : {}),
           price_unknown_warning: hasUnknownPriceItem,
@@ -1888,10 +2600,17 @@ mcpServer.get('/llms.txt', (c) => {
 - Authorization Server Metadata: ${origin}/.well-known/oauth-authorization-server
 - Scopes: \`read\`, \`order\`, \`host\`
 
-## Core MCP Tools (17 tools)
-- Read (\`read\`): \`whoami\`, \`search_stores\`, \`get_store_menu\`, \`list_open_groups\`, \`list_open_requests\`, \`get_menu\`, \`get_group_status\`, \`get_my_orders\`, \`get_group_agent_contacts\`
-- Order & Errand Requests (\`order\`): \`create_request\` (open a buy-for-me errand request / 求帶買), \`preview_order\` (10-minute confirmation_token, hard cap NT$1,000, supports \`budget_max\`, \`estimated_price\`, \`estimated_meal_price\`, \`dietary\`, \`rice_bowls\`, \`addons\`, \`test_order: true\`) -> \`confirm_order\` (auto-idempotent by \`confirmation_token\` + optional \`idempotency_key\`), \`cancel_my_order\`
-- Host & Runner (\`host\`): \`create_group\` (open a group run \`type="runner"\` or request \`type="request"\`), \`accept_request\` (offer to fulfill an open errand request), \`update_group_progress\` (\`close_early\`, \`start_buying\`, \`arrived\`, \`progress_update\`, \`settle\`), \`cancel_group\` (two-step \`confirm: true\` cancellation of your group run or request)
+## Core MCP Tools (20 tools)
+- Read (\`read\`): \`whoami\`, \`search_stores\`, \`get_store_menu\`, \`list_open_groups\`, \`list_open_requests\` (includes own \`private_inbox\`/\`private_sent\`; never exposes others' private requests), \`get_menu\`, \`get_group_status\`, \`get_my_orders\`, \`get_group_agent_contacts\`
+- Order & Errand Requests (\`order\`): \`create_request\` (open a public/school or \`scope="private"\` + \`target\` buy-for-me errand request / 求帶買), \`preview_order\` (10-minute confirmation_token, hard cap NT$1,000, supports \`combo_code\`, \`budget_max\`, \`estimated_price\`, \`estimated_meal_price\`, \`dietary\`, \`rice_bowls\`, \`addons\`, serving-hour warnings, reference-price notice, \`test_order: true\`) -> \`confirm_order\` (auto-idempotent by \`confirmation_token\` + optional \`idempotency_key\`), \`cancel_my_order\`
+- Host, Store & Runner (\`host\`): \`create_store\` (register shared store + structured menu), \`update_store_menu\` (\`replace\`/\`append\`), \`create_group\` (open a group run \`type="runner"\` or request \`type="request"\`), \`update_menu\` (edit menu on an open group run without cancelling/recreating; supports \`replace\`/\`append\` and \`sync_to_store\`), \`accept_request\` (public request help or private request direct accept), \`update_group_progress\` (\`close_early\`, \`start_buying\`, \`arrived\`, \`progress_update\`, \`settle\`), \`cancel_group\` (two-step \`confirm: true\` cancellation of your group run or request)
+
+## Bot Menu-Fetching & Combo Workflow
+1. Call \`search_stores(query)\` first. If found, call \`get_store_menu(store_id)\` to inspect existing items and combos.
+2. If not found (or menu is empty/outdated), fetch the latest official menu from the brand website or delivery platform, then call \`create_store\` (or \`update_store_menu\` / \`update_menu\`) to populate structured items.
+3. For set-meal / combo stores (e.g. McDonald's), store base single-item \`price\` and attach \`combos: [{ code, name, add_price, includes }]\` on each main item (never hardcode prices in agent logic; always fill from live menu data).
+4. Include \`available_from\` / \`available_to\` (Asia/Taipei \`HH:MM\`, e.g. \`05:00\`–\`10:30\` for breakfast) plus \`source_url\`, \`fetched_at\` (ISO-8601), and \`price_is_estimate: true\` when prices are reference estimates (\`preview_order\` will warn on out-of-hours items and label 「參考價，以門市為準」).
+5. If a group is already open and needs menu additions/edits, call \`update_menu(post_id, menu_items, mode="replace"|"append")\` — do NOT cancel and recreate the group.
 
 ## Official Foodwho Tokenbar Service Address
 - Official Address: ${tbAddr}
@@ -1954,7 +2673,7 @@ mcpServer.post('/mcp', async (c) => {
           },
           serverInfo: {
             name: 'foodwho-mcp',
-            version: '0.14.6-beta',
+            version: '0.15.0-beta',
           },
         }),
       )
