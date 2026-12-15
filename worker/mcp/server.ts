@@ -2891,7 +2891,7 @@ mcpServer.post('/mcp', async (c) => {
           },
           serverInfo: {
             name: 'foodwho-mcp',
-            version: '0.15.3-beta',
+            version: '0.15.4-beta',
           },
         }),
       )
