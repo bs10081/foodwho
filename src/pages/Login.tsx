@@ -32,22 +32,38 @@ export function LoginPage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const { data: session } = useSession()
-  const next = params.get('next') ?? '/'
+  const rawNext = params.get('next') ?? '/'
+  const next = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/'
+
+  function completeRedirect(target: string) {
+    if (target.startsWith('/oauth/') || target.startsWith('/api/')) {
+      window.location.assign(target)
+      return
+    }
+    navigate(target, { replace: true })
+  }
 
   useEffect(() => {
     if (session?.user) {
-      navigate(next, { replace: true })
+      if (next.startsWith('/oauth/') || next.startsWith('/api/')) {
+        window.location.assign(next)
+      } else {
+        navigate(next, { replace: true })
+      }
     }
   }, [session?.user, navigate, next])
 
   const inTelegram = isTelegramMiniApp()
   const [showMagicFallback, setShowMagicFallback] = useState(!inTelegram)
 
-  // Standard Magic Link state
+  // Standard Magic Link + 6-digit Login Code state
   const [email, setEmail] = useState('')
   const [state, setState] = useState<
     'idle' | 'sending' | 'sent' | 'error' | 'notConfigured' | 'network'
   >('idle')
+  const [loginCode, setLoginCode] = useState('')
+  const [codeBusy, setCodeBusy] = useState(false)
+  const [codeError, setCodeError] = useState<string | null>(null)
 
   // Telegram existing-email 6-digit OTP binding state
   const [bindEmail, setBindEmail] = useState('')
@@ -64,11 +80,13 @@ export function LoginPage() {
     e.preventDefault()
     if (state === 'sending') return
     setState('sending')
+    setCodeError(null)
+    setLoginCode('')
     try {
       const { error } = await authClient.signIn.magicLink({
         email,
         callbackURL: next,
-        newUserCallbackURL: '/welcome',
+        newUserCallbackURL: next !== '/' ? next : '/welcome',
         errorCallbackURL: '/login?error=1',
       })
       if (!error) setState('sent')
@@ -77,6 +95,49 @@ export function LoginPage() {
       else setState('error')
     } catch {
       setState('network')
+    }
+  }
+
+  async function onVerifyLoginCode(e: FormEvent) {
+    e.preventDefault()
+    if (codeBusy || loginCode.length < 6) return
+    setCodeBusy(true)
+    setCodeError(null)
+    try {
+      const res = await fetch('/api/auth/verify-login-code', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code: loginCode, callbackURL: next }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean
+        redirectTo?: string
+        error?: string
+        attemptsRemaining?: number
+      }
+      if (res.ok && data.ok) {
+        invalidateCache('/api/me')
+        invalidateCache('/api/orders')
+        invalidateCache('/api/notifications')
+        invalidateCache('/api/posts')
+        // Full navigation ensures WKWebView / In-App Browser & OAuth /oauth/authorize immediately pick up the new cookie
+        window.location.assign(data.redirectTo || next)
+        return
+      }
+      if (data.error === 'invalid_code' && typeof data.attemptsRemaining === 'number') {
+        setCodeError(t('codeInvalid', { count: data.attemptsRemaining }))
+      } else if (data.error === 'too_many_attempts') {
+        setCodeError(t('codeLocked'))
+      } else if (data.error === 'rate_limited') {
+        setCodeError(t('codeRateLimited'))
+      } else {
+        setCodeError(t('codeExpired'))
+      }
+    } catch {
+      setCodeError(t('networkError'))
+    } finally {
+      setCodeBusy(false)
     }
   }
 
@@ -94,7 +155,7 @@ export function LoginPage() {
       invalidateCache('/api/orders')
       invalidateCache('/api/notifications')
       invalidateCache('/api/posts')
-      navigate(next, { replace: true })
+      completeRedirect(next)
     } else {
       tgHapticNotify('error')
       setTgError(t('telegram.failed'))
@@ -142,7 +203,7 @@ export function LoginPage() {
       invalidateCache('/api/orders')
       invalidateCache('/api/notifications')
       invalidateCache('/api/posts')
-      navigate(next, { replace: true })
+      completeRedirect(next)
     } else {
       tgHapticNotify('error')
       setBindError(t('telegram.bindInvalid'))
@@ -304,7 +365,12 @@ export function LoginPage() {
             {t('subtitle')}
           </p>
 
-          <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-indigo-50/80 p-3.5 text-xs leading-relaxed text-indigo-900 ring-1 ring-indigo-200/60 dark:bg-indigo-500/15 dark:text-indigo-200 dark:ring-indigo-500/30">
+          <div className="mt-3 flex items-start gap-2.5 rounded-2xl bg-amber-50/90 p-3 text-xs leading-relaxed text-amber-950 ring-1 ring-amber-200/70 dark:bg-amber-500/15 dark:text-amber-200 dark:ring-amber-500/30">
+            <IconShield size={15} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-300" />
+            <span>{t('inAppHint')}</span>
+          </div>
+
+          <div className="mt-3 flex items-start gap-2.5 rounded-2xl bg-indigo-50/80 p-3.5 text-xs leading-relaxed text-indigo-900 ring-1 ring-indigo-200/60 dark:bg-indigo-500/15 dark:text-indigo-200 dark:ring-indigo-500/30">
             <IconSchool size={16} className="mt-0.5 shrink-0 text-indigo-600 dark:text-indigo-300" />
             <span>{t('schoolRegisterNote')}</span>
           </div>
@@ -332,11 +398,11 @@ export function LoginPage() {
 
             <button
               type="submit"
-              disabled={state === 'sending' || state === 'sent'}
+              disabled={state === 'sending'}
               className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-600 to-orange-500 px-4 py-3 text-sm font-bold text-white shadow-sm shadow-orange-600/25 transition hover:from-orange-700 hover:to-orange-600 active:scale-[0.99] disabled:opacity-50"
             >
               <IconMail size={16} />
-              {t('submit')}
+              {state === 'sending' ? t('sending') : state === 'sent' ? t('resendBtn') : t('submit')}
             </button>
           </form>
 
@@ -346,12 +412,45 @@ export function LoginPage() {
             </p>
           )}
           {state === 'sent' && (
-            <div
-              role="status"
-              className="mt-4 flex items-start gap-2 rounded-2xl bg-emerald-50 p-3.5 text-sm text-emerald-900 ring-1 ring-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-200 dark:ring-emerald-500/30"
-            >
-              <IconCheck size={17} className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>{t('sent')}</span>
+            <div className="mt-4 space-y-3">
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-2xl bg-emerald-50 p-3.5 text-sm text-emerald-900 ring-1 ring-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-200 dark:ring-emerald-500/30"
+              >
+                <IconCheck size={17} className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>{t('sent')}</span>
+              </div>
+
+              <form onSubmit={onVerifyLoginCode} className="space-y-3 rounded-2xl border border-stone-200/90 bg-stone-50/80 p-4 dark:border-stone-800 dark:bg-stone-800/50">
+                <label className="block">
+                  <span className="text-xs font-bold text-stone-700 dark:text-stone-300">
+                    {t('codeLabel')}
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                    value={loginCode}
+                    onChange={(e) => setLoginCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder={t('codePlaceholder')}
+                    className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-center font-mono text-xl font-bold tracking-[0.35em] text-stone-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={codeBusy || loginCode.length < 6}
+                  className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-stone-800 active:scale-[0.99] disabled:opacity-50 dark:bg-orange-600 dark:hover:bg-orange-500"
+                >
+                  {codeBusy ? t('verifyingCode') : t('verifyCodeBtn')}
+                </button>
+                {codeError && (
+                  <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
+                    {codeError}
+                  </p>
+                )}
+              </form>
             </div>
           )}
           {state === 'error' && (

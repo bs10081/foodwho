@@ -683,4 +683,116 @@ describe('v0.14.0-beta Remote MCP, Tokenbar & Smart Order', () => {
     expect(hostAccept.data.status).toBe('accepted')
     expect(hostAccept.data.order_id).toBeTruthy()
   })
+
+  it('releases capacity on cancel_my_order, allows same user to reorder (revive cancelled order), allows another buyer to claim freed slot, and returns distinct error codes', async () => {
+    const hostToken = await issueMcpTokenFor(hostCookie, 'read order host')
+    const buyerToken = await issueMcpTokenFor(buyerCookie, 'read order')
+    const strangerToken = await issueMcpTokenFor(strangerCookie, 'read order')
+
+    const callMcp = async (token: string, name: string, args: Record<string, unknown>) => {
+      const res = await call(
+        '',
+        'POST',
+        '/mcp',
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+        { authorization: `Bearer ${token}` },
+      )
+      expect(res.status).toBe(200)
+      const json = (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+      return { isError: Boolean(json.result.isError), data: JSON.parse(json.result.content[0]!.text) }
+    }
+
+    // 1. Open capacity=1 McDonald's group with combo C (+89)
+    const grp = await callMcp(hostToken, 'create_group', {
+      store_name: '麥當勞容量測試',
+      area: '管理學院',
+      cutoff_minutes: 40,
+      fee_twd: 0,
+      capacity: 1,
+      scope: 'open',
+      menu_items: [
+        {
+          name: '大麥克',
+          price: 78,
+          combos: [{ code: 'C', name: '勁脆配餐', add_price: 89, includes: ['麥脆鷄腿', '38元冷/熱飲'] }],
+        },
+      ],
+    })
+    expect(grp.isError).toBe(false)
+    const postId = grp.data.post_id as string
+
+    // 2. Buyer places initial order (single 大麥克)
+    const p1 = await callMcp(buyerToken, 'preview_order', {
+      post_id: postId,
+      items: [{ name: '大麥克', qty: 1 }],
+    })
+    expect(p1.isError).toBe(false)
+    const c1 = await callMcp(buyerToken, 'confirm_order', {
+      confirmation_token: p1.data.confirmation_token,
+    })
+    expect(c1.isError).toBe(false)
+    expect(c1.data.ok).toBe(true)
+    const firstOrderId = c1.data.order_id as string
+
+    // While buyer has active order:
+    // - Same buyer trying to preview again -> distinct error 'already_joined'
+    const dupPreview = await callMcp(buyerToken, 'preview_order', {
+      post_id: postId,
+      items: [{ name: '大麥克', qty: 1 }],
+    })
+    expect(dupPreview.isError).toBe(true)
+    expect(dupPreview.data.error).toBe('already_joined')
+
+    // - Another buyer trying to preview on full capacity=1 group -> distinct error 'capacity_full'
+    const fullPreview = await callMcp(strangerToken, 'preview_order', {
+      post_id: postId,
+      items: [{ name: '大麥克', qty: 1 }],
+    })
+    expect(fullPreview.isError).toBe(true)
+    expect(fullPreview.data.error).toBe('capacity_full')
+
+    // 3. Buyer cancels order -> capacity=1 is released
+    const cancelled = await callMcp(buyerToken, 'cancel_my_order', { order_id: firstOrderId })
+    expect(cancelled.isError).toBe(false)
+    expect(cancelled.data.status).toBe('cancelled')
+
+    const statusAfterCancel = await callMcp(hostToken, 'get_group_status', { post_id: postId })
+    expect(statusAfterCancel.data.joined_orders).toBe(0)
+    expect(statusAfterCancel.data.remaining_slots).toBe(1)
+
+    // 4. Same buyer re-orders with C 勁脆配餐 (+89) -> succeeds (revives cancelled row cleanly!)
+    const p2 = await callMcp(buyerToken, 'preview_order', {
+      post_id: postId,
+      items: [{ name: '大麥克', qty: 1, combo_code: 'C' }],
+    })
+    expect(p2.isError).toBe(false)
+    expect(p2.data.summary.grand_total_est).toBe(78 + 89)
+
+    const c2 = await callMcp(buyerToken, 'confirm_order', {
+      confirmation_token: p2.data.confirmation_token,
+    })
+    expect(c2.isError).toBe(false)
+    expect(c2.data.ok).toBe(true)
+    expect(c2.data.reopened).toBe(true)
+    expect(c2.data.order_id).toBe(firstOrderId)
+    expect(c2.data.meal_price_est).toBe(167)
+
+    // 5. Buyer cancels again -> another user (stranger) CAN now claim the freed slot
+    const cancelled2 = await callMcp(buyerToken, 'cancel_my_order', { order_id: firstOrderId })
+    expect(cancelled2.isError).toBe(false)
+
+    const p3 = await callMcp(strangerToken, 'preview_order', {
+      post_id: postId,
+      items: [{ name: '大麥克', qty: 1 }],
+    })
+    expect(p3.isError).toBe(false)
+    const c3 = await callMcp(strangerToken, 'confirm_order', {
+      confirmation_token: p3.data.confirmation_token,
+    })
+    expect(c3.isError).toBe(false)
+    expect(c3.data.ok).toBe(true)
+
+    // Clean up
+    await callMcp(hostToken, 'cancel_group', { post_id: postId, confirm: true })
+  })
 })

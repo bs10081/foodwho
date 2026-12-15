@@ -36,7 +36,7 @@
  * bookkeeping outside the same key, can resend.
  */
 
-export type EmailJob = { type: 'magic_link'; to: string; url: string }
+export type EmailJob = { type: 'magic_link'; to: string; url: string; code?: string }
 
 export type MailInput = {
   to: string
@@ -230,9 +230,25 @@ export async function sendMail(env: Env, mail: MailInput): Promise<void> {
 
 // ---------- templates ----------
 
-const LOGIN_SUBJECT = 'Foodwho 登入連結 / Sign in'
+const LOGIN_SUBJECT = 'Foodwho 登入驗證碼與連結 / Sign in'
 
-export function loginEmailText(url: string): string {
+export function loginEmailText(url: string, code?: string): string {
+  if (code) {
+    return [
+      `你的 Foodwho 登入驗證碼（10 分鐘內有效）：${code}`,
+      '（若你在 App 內建瀏覽器開啟，例如 Muse，請直接回到原頁面輸入上方 6 位數驗證碼登入）',
+      '',
+      '或是直接點選單次登入連結（15 分鐘內有效）：',
+      url,
+      '',
+      '---',
+      `Your Foodwho sign-in code (valid 10 minutes): ${code}`,
+      '(Recommended when opening inside an in-app browser like Muse)',
+      '',
+      'Or open this one-time sign-in link (valid 15 minutes):',
+      url,
+    ].join('\n')
+  }
   return [
     '你的 Foodwho 登入連結（15 分鐘內有效）：',
     url,
@@ -242,11 +258,41 @@ export function loginEmailText(url: string): string {
   ].join('\n')
 }
 
-export async function sendLoginEmail(env: Env, to: string, url: string): Promise<void> {
+export async function sendLoginEmail(env: Env, to: string, url: string, code?: string): Promise<void> {
+  const esc = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  const subject = code ? `Foodwho 登入驗證碼：${code}` : LOGIN_SUBJECT
+  const html = code
+    ? `<!doctype html>
+<html lang="zh-TW">
+<body style="margin:0;padding:24px;background:#faf8f5;font-family:-apple-system,BlinkMacSystemFont,'Noto Sans TC','Segoe UI',sans-serif;color:#1c1917;">
+  <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #e7e5e4;border-radius:20px;padding:28px;">
+    <div style="font-size:13px;font-weight:700;color:#ea580c;letter-spacing:0.04em;">FOODWHO 登入驗證</div>
+    <h1 style="margin:8px 0 12px;font-size:20px;line-height:1.35;">輸入驗證碼或點選連結登入</h1>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#57534e;">
+      若你在 App 內建瀏覽器開啟（例如 Muse），請直接回到原本頁面輸入下方 6 位數驗證碼（10 分鐘內有效）：
+    </p>
+    <div style="margin:0 0 20px;padding:16px;border-radius:14px;background:#fff7ed;border:1px solid #fed7aa;text-align:center;">
+      <div style="font-size:11px;font-weight:600;color:#9a3412;margin-bottom:6px;">6 位數登入驗證碼</div>
+      <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;font-weight:800;letter-spacing:0.25em;color:#1c1917;">${esc(code)}</div>
+    </div>
+    <div style="text-align:center;margin:0 0 20px;">
+      <a href="${esc(url)}" style="display:inline-block;padding:12px 24px;border-radius:12px;background:#ea580c;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;">或點此透過登入連結登入（15 分鐘內有效）</a>
+    </div>
+    <p style="margin:0;font-size:11px;color:#a8a29e;">
+      如果這不是你本人的操作，請直接忽略這封信。<br/>
+      If you did not request this sign-in, you can safely ignore this email.
+    </p>
+  </div>
+</body>
+</html>`
+    : undefined
+
   await sendMail(env, {
     to,
-    subject: LOGIN_SUBJECT,
-    text: loginEmailText(url),
+    subject,
+    text: loginEmailText(url, code),
+    ...(html ? { html } : {}),
     idempotencyKey: magicLinkIdempotencyKey(url),
   })
 }
@@ -378,7 +424,7 @@ export async function sendTelegramLinkEmail(
 export async function runEmailJob(env: Env, job: EmailJob): Promise<void> {
   switch (job.type) {
     case 'magic_link':
-      await sendLoginEmail(env, job.to, job.url)
+      await sendLoginEmail(env, job.to, job.url, job.code)
       return
   }
 }

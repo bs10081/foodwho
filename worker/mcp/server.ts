@@ -1848,6 +1848,29 @@ async function handleToolCall(
         return toolText({ error: 'cutoff_passed' }, true)
       }
 
+      // Check existing active order & active capacity (strictly excluding cancelled/expired)
+      const [myActiveOrder, activeSlotRow] = await Promise.all([
+        db
+          .prepare(`SELECT id, status FROM orders WHERE post_id = ? AND buyer_id = ? AND status IN ${ACTIVE_SQL}`)
+          .bind(postId, auth.userId)
+          .first<{ id: string; status: string }>(),
+        db
+          .prepare(`SELECT COALESCE(SUM(qty), 0) AS used_qty FROM orders WHERE post_id = ? AND status IN ${ACTIVE_SQL}`)
+          .bind(postId)
+          .first<{ used_qty: number }>(),
+      ])
+      if (myActiveOrder) {
+        return toolText(
+          {
+            error: 'already_joined',
+            existing_order_id: myActiveOrder.id,
+            status: myActiveOrder.status,
+            message: 'You already have an active order on this group. Cancel it first with cancel_my_order to change items.',
+          },
+          true,
+        )
+      }
+
       const menuRow = await db
         .prepare('SELECT items FROM post_menu WHERE post_id = ?')
         .bind(postId)
@@ -2000,6 +2023,19 @@ async function handleToolCall(
         10,
         normalizedItems.reduce((s, it) => s + it.qty, 0),
       )
+      const usedQty = Number(activeSlotRow?.used_qty ?? 0)
+      if (post.capacity != null && usedQty + totalQty > post.capacity) {
+        return toolText(
+          {
+            error: 'capacity_full',
+            capacity: post.capacity,
+            used_qty: usedQty,
+            remaining_slots: Math.max(0, post.capacity - usedQty),
+            requested_qty: totalQty,
+          },
+          true,
+        )
+      }
       const topLevelEst =
         args.estimated_meal_price != null && Number.isFinite(Number(args.estimated_meal_price))
           ? Math.min(MCP_ORDER_HARD_CAP_TWD, Math.max(0, Math.floor(Number(args.estimated_meal_price))))
@@ -2285,23 +2321,151 @@ async function handleToolCall(
       ])
 
       const inserted = (results[0]?.meta?.changes ?? 0) > 0
-      if (!inserted) {
+      if (inserted) {
+        ctx.waitUntil(sendOutboxJob(env.DB, env.NOTIFY_QUEUE, notifyJob).catch(() => {}))
+        broadcastRealtime(env, ctx, { scope: 'post', id: post.id, reason: 'mcp_order_created' })
+        broadcastRealtime(env, ctx, { scope: 'order', id: orderId, reason: 'mcp_order_created' })
+
+        return toolText({
+          ok: true,
+          order_id: orderId,
+          post_id: post.id,
+          url: `${origin}/p/${post.id}`,
+          status: 'accepted',
+          item_text: payload.itemText,
+          qty: payload.qty,
+          note: payload.note,
+          meal_price_est: payload.mealPriceEst,
+          fee_twd: payload.feeTwd,
+        })
+      }
+
+      // Guard lost: determine exact reason (group_closed / cutoff_passed / capacity_full / already_joined)
+      // OR revive the caller's own cancelled/expired order on this post (matching POST /api/posts/:id/join).
+      const existing = await db
+        .prepare('SELECT id, status FROM orders WHERE post_id = ? AND buyer_id = ?')
+        .bind(post.id, auth.userId)
+        .first<{ id: string; status: string }>()
+
+      if (!existing) {
+        const fresh = await db
+          .prepare('SELECT status, cutoff_at, capacity FROM posts WHERE id = ?')
+          .bind(post.id)
+          .first<{ status: string; cutoff_at: number | null; capacity: number | null }>()
+        if (!fresh || fresh.status !== 'open') {
+          return toolText({ error: 'group_closed', status: fresh?.status ?? 'not_found' }, true)
+        }
+        if (fresh.cutoff_at != null && fresh.cutoff_at < now) {
+          return toolText({ error: 'cutoff_passed' }, true)
+        }
+        return toolText({ error: 'capacity_full', capacity: fresh.capacity }, true)
+      }
+
+      if (existing.status !== 'cancelled' && existing.status !== 'expired') {
         return toolText(
           {
-            error: 'order_could_not_be_placed',
-            message: 'Group run is full, closed, or you already have an active order on this group.',
+            error: 'already_joined',
+            existing_order_id: existing.id,
+            status: existing.status,
+            message: 'You already have an active order on this group. Cancel it first with cancel_my_order to change items.',
           },
           true,
         )
       }
 
-      ctx.waitUntil(sendOutboxJob(env.DB, env.NOTIFY_QUEUE, notifyJob).catch(() => {}))
-      broadcastRealtime(env, ctx, { scope: 'post', id: post.id, reason: 'mcp_order_created' })
-      broadcastRealtime(env, ctx, { scope: 'order', id: orderId, reason: 'mcp_order_created' })
+      // Respect host decline lock (same invariant as web UI)
+      const declined = await db
+        .prepare(
+          `SELECT 1 AS ok
+             FROM order_events e
+             JOIN orders o ON o.id = e.order_id
+            WHERE o.post_id = ? AND o.buyer_id = ? AND e.type = 'decline'
+              AND e.actor_id = o.runner_id
+            LIMIT 1`,
+        )
+        .bind(post.id, auth.userId)
+        .first()
+      if (declined) {
+        return toolText({ error: 'declined_by_host' }, true)
+      }
+
+      // Revive cancelled/expired order with the exact same open/cutoff/capacity guards
+      const reopenedEvtId = crypto.randomUUID()
+      const rejoinJob: NotificationJob = {
+        ...notifyJob,
+        dedupeSuffix: reopenedEvtId,
+        outboxId: outboxIdFor('join_notify', post.id, `${reopenedEvtId}:${post.author_id}`),
+      }
+      const rejoinResults = await db.batch([
+        db
+          .prepare(
+            `UPDATE orders
+                SET status = 'accepted', item_text = ?, note = ?, qty = ?, meal_price_est = ?,
+                    fee_amount = (SELECT MIN(COALESCE(fee_offered, 0), ?) FROM posts WHERE id = ?),
+                    updated_at = ?
+              WHERE id = ? AND status IN ('cancelled','expired')
+                AND (SELECT status FROM posts WHERE id = ?) = 'open'
+                AND ((SELECT cutoff_at FROM posts WHERE id = ?) IS NULL
+                     OR (SELECT cutoff_at FROM posts WHERE id = ?) >= ?)
+                AND ((SELECT capacity FROM posts WHERE id = ?) IS NULL
+                     OR (SELECT COALESCE(SUM(qty), 0) FROM orders WHERE post_id = ?
+                           AND status IN ${ACTIVE_SQL}) + ? <=
+                         (SELECT capacity FROM posts WHERE id = ?))`,
+          )
+          .bind(
+            payload.itemText,
+            payload.note,
+            payload.qty,
+            payload.mealPriceEst,
+            MAX_FEE_OFFERED,
+            post.id,
+            now,
+            existing.id,
+            post.id,
+            post.id,
+            post.id,
+            now,
+            post.id,
+            post.id,
+            payload.qty,
+            post.id,
+          ),
+        conditionalEventStmt(
+          db,
+          { id: reopenedEvtId, orderId: existing.id, type: 'reopened', actorId: auth.userId, at: now },
+          existing.id,
+          'accepted',
+        ),
+        buildOrderConditionalOutboxInsert(db, rejoinJob, existing.id, 'accepted'),
+        db
+          .prepare(
+            'UPDATE mcp_confirm_tokens SET used_at = ?, order_id = ?, idempotency_key = ? WHERE token = ? AND used_at IS NULL',
+          )
+          .bind(now, existing.id, idemKey, token),
+      ])
+
+      if ((rejoinResults[0]?.meta?.changes ?? 0) === 0) {
+        const fresh = await db
+          .prepare('SELECT status, cutoff_at, capacity FROM posts WHERE id = ?')
+          .bind(post.id)
+          .first<{ status: string; cutoff_at: number | null; capacity: number | null }>()
+        if (!fresh || fresh.status !== 'open') {
+          return toolText({ error: 'group_closed', status: fresh?.status ?? 'not_found' }, true)
+        }
+        if (fresh.cutoff_at != null && fresh.cutoff_at < now) {
+          return toolText({ error: 'cutoff_passed' }, true)
+        }
+        return toolText({ error: 'capacity_full', capacity: fresh.capacity }, true)
+      }
+
+      ctx.waitUntil(sendOutboxJob(env.DB, env.NOTIFY_QUEUE, rejoinJob).catch(() => {}))
+      broadcastRealtime(env, ctx, { scope: 'post', id: post.id, reason: 'mcp_order_reopened' })
+      broadcastRealtime(env, ctx, { scope: 'order', id: existing.id, reason: 'mcp_order_reopened' })
 
       return toolText({
         ok: true,
-        order_id: orderId,
+        reopened: true,
+        order_id: existing.id,
         post_id: post.id,
         url: `${origin}/p/${post.id}`,
         status: 'accepted',
@@ -2595,7 +2759,7 @@ mcpServer.get('/llms.txt', (c) => {
 ## Remote MCP Server
 - Endpoint: ${origin}/mcp (Streamable HTTP, JSON-RPC 2.0; POST only — GET returns 405, DELETE returns 204)
 - HTTP Client Note: Set \`User-Agent: curl/8.0\` (or a non-default client UA) and \`Origin: ${origin}\` when calling from Python urllib/scripts to avoid Cloudflare Browser Integrity Check 403/1010.
-- Auth: OAuth 2.1 + PKCE (S256) + Dynamic Client Registration
+- Auth: OAuth 2.1 + PKCE (S256) + Dynamic Client Registration (web sign-in supports both 6-digit email verification code for In-App Browsers like Muse and 1-click Magic Link, preserving OAuth redirect)
 - Protected Resource Metadata: ${origin}/.well-known/oauth-protected-resource
 - Authorization Server Metadata: ${origin}/.well-known/oauth-authorization-server
 - Scopes: \`read\`, \`order\`, \`host\`
@@ -2673,7 +2837,7 @@ mcpServer.post('/mcp', async (c) => {
           },
           serverInfo: {
             name: 'foodwho-mcp',
-            version: '0.15.0-beta',
+            version: '0.15.1-beta',
           },
         }),
       )

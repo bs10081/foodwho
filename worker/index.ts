@@ -18,7 +18,7 @@ import { purgeExpiredR2Media } from './lib/r2-retention.ts'
 export { FeedChannel, RealtimeHub }
 
 type QueueJob =
-  | { type: 'magic_link'; to: string; url: string }
+  | { type: 'magic_link'; to: string; url: string; code?: string }
   | NotificationJob
 
 const LEGACY_WORKERS_HOST = 'foodwho.bs10081.workers.dev'

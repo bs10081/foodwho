@@ -1,13 +1,24 @@
 export default {
   title: 'Sign in with email',
   subtitle:
-    'Enter your email and we will send a one-time magic link (valid 15 minutes). A new email auto-creates your account; an existing one signs you in.',
+    'Enter your email to receive both a 6-digit sign-in code (valid 10 minutes) and a magic link. New emails auto-create an account; existing ones sign you in.',
+  inAppHint: 'Opening inside an app (e.g. Muse in-app browser)? Enter the 6-digit code right here without switching browsers.',
   schoolRegisterNote:
     'Using your school email (@ncnu.edu.tw) gives you more assurance, and you will be marked as an NCNU student.',
   emailLabel: 'Email',
-  submit: 'Send sign-in link',
-  sent: 'Request accepted. If the email is registered, check your inbox for the sign-in link; it may take a moment to arrive.',
-  error: 'Could not send the sign-in link. Check the email or try again later.',
+  submit: 'Send sign-in code & link',
+  sending: 'Sending…',
+  sent: 'Sign-in email sent! Enter the 6-digit code from your inbox below, or click the link in the email.',
+  codeLabel: '6-digit sign-in code',
+  codePlaceholder: 'Enter 6-digit code',
+  verifyCodeBtn: 'Sign in with code',
+  verifyingCode: 'Verifying…',
+  resendBtn: 'Resend code',
+  codeInvalid: 'Incorrect code. Please try again ({{count}} attempts left).',
+  codeLocked: 'Too many incorrect attempts. Please request a new code.',
+  codeExpired: 'Code expired or already used. Please request a new code.',
+  codeRateLimited: 'Too many attempts. Please wait a moment and try again.',
+  error: 'Could not send the sign-in email. Check the email or try again later.',
   networkError: 'Could not reach the server. Check your connection and try again.',
   notConfigured: 'Sign-in email is not enabled yet. Please contact an administrator and try again later.',
   telegram: {

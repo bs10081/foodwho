@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth'
 import { bearer, magicLink } from 'better-auth/plugins'
 import { ensureSchoolMembership } from './school.ts'
 import { telegramAuthPlugin } from './telegram-plugin.ts'
+import { createLoginCode } from './login-code.ts'
 
 /**
  * Better Auth (magic-link + Telegram Mini App + Bearer) on Cloudflare D1.
@@ -63,9 +64,24 @@ function buildAuth(env: Env) {
       telegramAuthPlugin(env),
       magicLink({
         expiresIn: 15 * 60,
-        sendMagicLink: async ({ email, url }) => {
+        sendMagicLink: async ({ email, url, token }) => {
+          // Issue a 10-minute 6-digit login code bound to this email + magic token
+          // so In-App Browsers (e.g. iPhone Muse) can sign in without cross-browser hops.
+          let resolvedToken = token
+          if (!resolvedToken) {
+            try {
+              resolvedToken = new URL(url).searchParams.get('token') ?? ''
+            } catch {
+              resolvedToken = ''
+            }
+          }
+          let code: string | undefined
+          if (resolvedToken) {
+            const issued = await createLoginCode(env.DB, email, resolvedToken)
+            code = issued.code
+          }
           // Never block the sign-in response on SMTP; deliver via queue.
-          await env.NOTIFY_QUEUE.send({ type: 'magic_link', to: email, url })
+          await env.NOTIFY_QUEUE.send({ type: 'magic_link', to: email, url, ...(code ? { code } : {}) })
         },
       }),
     ],

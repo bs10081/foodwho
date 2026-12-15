@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { getSessionUser, type AppUser } from './auth/session.ts'
 import { getAuth } from './auth/auth.ts'
+import { handleVerifyLoginCode } from './auth/login-code.ts'
 import { magicLinkRateLimited } from './auth/magic-rate-limit.ts'
 import { loadSmtpConfig } from './email/config.ts'
 import { health } from './routes/health.ts'
@@ -53,6 +54,10 @@ app.use('*', requestLoggerMiddleware)
 // means no verification row is created and NOTIFY_QUEUE.send is never called.
 // Only this endpoint is guarded; sessions/sign-out/verify keep working.
 const MAGIC_LINK_SIGN_IN = '/api/auth/sign-in/magic-link'
+
+app.post('/api/auth/verify-login-code', async (c) => {
+  return handleVerifyLoginCode(c.env, c.req.raw)
+})
 
 app.all('/api/auth/*', async (c) => {
   const isMagicSignIn =
