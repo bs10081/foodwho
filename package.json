@@ -1,7 +1,7 @@
 {
   "name": "foodwho",
   "private": true,
-  "version": "0.14.3-beta",
+  "version": "0.14.4-beta",
   "type": "module",
   "scripts": {
     "dev": "vite",

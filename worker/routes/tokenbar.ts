@@ -60,9 +60,21 @@ const bindCodeReqSchema = z.object({
 /** Authenticated: issue a 15-minute one-time bind code to embed in the Muse 1-click Prompt */
 tokenbarRoutes.post('/bind-code', requireUser, async (c) => {
   const user = c.get('user')
+  const now = Date.now()
+  const hourBucket = Math.floor(now / 3_600_000)
+  const rl = await c.env.DB.prepare(
+    `INSERT INTO rate_limit_bucket (id, count, updated_at) VALUES (?, 1, ?)
+     ON CONFLICT (id) DO UPDATE SET count = count + 1, updated_at = excluded.updated_at
+     RETURNING count`,
+  )
+    .bind(`tb:bind:${user.id}:${hourBucket}`, now)
+    .first<{ count: number }>()
+  if (Number(rl?.count ?? 1) > 10) {
+    return c.json({ error: 'rate_limited' }, 429)
+  }
+
   const parsed = bindCodeReqSchema.safeParse(await c.req.json().catch(() => ({})))
   const shareWithGroup = parsed.success && parsed.data.shareWithGroup ? 1 : 0
-  const now = Date.now()
   const code = generateBindCode()
   const expiresAt = now + BIND_CODE_TTL_MS
 
@@ -163,11 +175,12 @@ tokenbarRoutes.post('/webhook', async (c) => {
   if (!okSig) return c.json({ error: 'invalid_signature' }, 401)
 
   let payload: {
-    message?: { id?: string; from?: string; body?: string; kind?: string }
+    message?: { id?: string; from?: string; body?: string; kind?: string; posted_at?: string }
     id?: string
     from?: string
     body?: string
     kind?: string
+    posted_at?: string
   }
   try {
     payload = JSON.parse(rawBody) as typeof payload
@@ -181,21 +194,33 @@ tokenbarRoutes.post('/webhook', async (c) => {
   const body = typeof msg.body === 'string' ? msg.body : ''
   const kind = typeof msg.kind === 'string' ? msg.kind : 'message'
 
+  // Reject stale replay payloads if posted_at is older than 10 minutes
+  const now = Date.now()
+  if (typeof msg.posted_at === 'string' && msg.posted_at.trim()) {
+    const postedMs = Date.parse(msg.posted_at)
+    if (Number.isFinite(postedMs) && Math.abs(now - postedMs) > 10 * 60 * 1000) {
+      return c.json({ error: 'stale_webhook_event' }, 400)
+    }
+  }
+
   // Never auto-reply to platform notices
   if (kind === 'notice' || !sender || !sender.includes('@')) {
     return c.json({ ok: true, ignored: true })
   }
 
-  const now = Date.now()
-  if (msgId) {
-    const dedupe = await c.env.DB.prepare(
-      'INSERT OR IGNORE INTO tokenbar_inbound_dedupe (message_id, received_at) VALUES (?, ?)',
-    )
-      .bind(msgId, now)
-      .run()
-    if ((dedupe.meta.changes ?? 0) === 0) {
-      return c.json({ ok: true, duplicate: true })
-    }
+  // Always enforce replay deduplication (fallback to sha256(rawBody) when msg.id is absent)
+  let dedupeKey = msgId
+  if (!dedupeKey) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rawBody))
+    dedupeKey = `body:${[...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32)}`
+  }
+  const dedupe = await c.env.DB.prepare(
+    'INSERT OR IGNORE INTO tokenbar_inbound_dedupe (message_id, received_at) VALUES (?, ?)',
+  )
+    .bind(dedupeKey, now)
+    .run()
+  if ((dedupe.meta.changes ?? 0) === 0) {
+    return c.json({ ok: true, duplicate: true })
   }
 
   // Extract 15-minute one-time bind code (e.g. FW-A3K9P2)

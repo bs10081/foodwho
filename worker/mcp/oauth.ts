@@ -162,6 +162,19 @@ const registerSchema = z.object({
 
 /** RFC 7591: Dynamic Client Registration (open to Muse / Claude / ChatGPT / custom MCP clients) */
 mcpOauth.post('/oauth/register', async (c) => {
+  const ip = c.req.raw.headers.get('cf-connecting-ip') ?? 'local'
+  const hourBucket = Math.floor(Date.now() / 3_600_000)
+  const rl = await c.env.DB.prepare(
+    `INSERT INTO rate_limit_bucket (id, count, updated_at) VALUES (?, 1, ?)
+     ON CONFLICT (id) DO UPDATE SET count = count + 1, updated_at = excluded.updated_at
+     RETURNING count`,
+  )
+    .bind(`mcp:dcr:${ip}:${hourBucket}`, Date.now())
+    .first<{ count: number }>()
+  if (Number(rl?.count ?? 1) > 20) {
+    return c.json({ error: 'rate_limited' }, 429)
+  }
+
   const parsed = registerSchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) {
     return c.json({ error: 'invalid_client_metadata' }, 400)
@@ -266,6 +279,7 @@ mcpOauth.get('/oauth/authorize', async (c) => {
     <span class="badge">Foodwho MCP OAuth 2.1</span>
     <h1>授權「${escapeHtml(client.client_name ?? 'AI 助理')}」存取你的帳號？</h1>
     <p>登入身分：<strong>${escapeHtml(user.name)}</strong>（${escapeHtml(user.email)}）</p>
+    <p>回呼目標：<code>${escapeHtml(new URL(redirectUri).origin)}</code></p>
     <ul>${scopesHtml}</ul>
     <form method="POST" action="/oauth/authorize" class="actions">
       <input type="hidden" name="client_id" value="${escapeHtml(clientId)}" />
