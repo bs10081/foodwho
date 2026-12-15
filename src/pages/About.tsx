@@ -25,10 +25,6 @@ export function AboutPage() {
   const isEn = i18n.language === 'en'
   const { data: session } = useSession()
 
-  function openSandbox() {
-    window.dispatchEvent(new CustomEvent('foodwho:open-guide'))
-  }
-
   return (
     <div className="mx-auto max-w-3xl space-y-6 pb-8 animate-fw-fade-up">
       {/* Hero */}
@@ -62,14 +58,13 @@ export function AboutPage() {
             <IconCompass size={15} />
             {isEn ? 'Browse live groups' : '逛逛進行中的順路團'}
           </Link>
-          <button
-            type="button"
-            onClick={openSandbox}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-stone-200 bg-white px-4 py-2.5 text-xs font-bold text-stone-800 shadow-2xs transition hover:border-orange-300 hover:bg-orange-50/60 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100"
+          <Link
+            to="/demo"
+            className="inline-flex items-center gap-1.5 rounded-2xl border border-stone-200 bg-white px-4 py-2.5 text-xs font-bold text-stone-800 shadow-2xs transition hover:border-orange-300 hover:bg-orange-50/60 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-100"
           >
             <IconSparkles size={14} className="text-orange-500" />
-            {isEn ? 'Try 30s interactive demo' : '30 秒零風險模擬體驗'}
-          </button>
+            {isEn ? 'Try 30s interactive demo' : '30 秒實境模擬體驗'}
+          </Link>
           {!session?.user && (
             <Link
               to="/login"

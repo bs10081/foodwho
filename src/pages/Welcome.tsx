@@ -31,12 +31,11 @@ export function WelcomePage() {
       navigate('/publish', { replace: true })
       return
     }
-    navigate('/', { replace: true })
     if (intent === 'sandbox') {
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('foodwho:open-guide'))
-      }, 200)
+      navigate('/demo', { replace: true })
+      return
     }
+    navigate('/', { replace: true })
   }
 
   return (

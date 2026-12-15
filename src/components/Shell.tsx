@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useLocation } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import i18next, { type TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
@@ -82,6 +82,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const isAdmin = Boolean(me.data?.isAdmin)
   const hasUnseenChangelog = useHasUnseenChangelog()
   const { pathname } = useLocation()
+  const navigate = useNavigate()
 
   // Apply the user's stored language preference once on initial hydration
   // (never overwrite after the user manually toggles EN / 中文 in this session).
@@ -110,9 +111,7 @@ export function Shell({ children }: { children: ReactNode }) {
     }
   }, [serverAutoTranslate])
 
-  // Interactive sandbox onboarding guide: opened on demand (from the Hero card,
-  // /about, /welcome intent picker, or QuickPrefsMenu) so first-time visitors
-  // are never interrupted by a forced modal upon landing.
+  // Full-page realistic interactive sandbox lives at /demo (replaces legacy modal).
   const [guideOpen, setGuideOpen] = useState(false)
   const serverOnboardingSeen = me.data?.prefs?.onboardingSeenAt
   useEffect(() => {
@@ -121,12 +120,12 @@ export function Shell({ children }: { children: ReactNode }) {
     }
   }, [serverOnboardingSeen])
 
-  // Allow any page (e.g. Hero, /about, /welcome, Profile) to open the onboarding sandbox.
+  // Redirect any legacy `foodwho:open-guide` triggers straight to the full-page /demo walkthrough.
   useEffect(() => {
-    const onOpen = () => setGuideOpen(true)
+    const onOpen = () => navigate('/demo')
     window.addEventListener('foodwho:open-guide', onOpen)
     return () => window.removeEventListener('foodwho:open-guide', onOpen)
-  }, [])
+  }, [navigate])
 
   async function toggleLang() {
     userTouchedLang.current = true
@@ -197,7 +196,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     onToggleLang={toggleLang}
                     themePref={themePref}
                     onSetTheme={setThemePref}
-                    onOpenGuide={() => setGuideOpen(true)}
+                    onOpenGuide={() => navigate('/demo')}
                     isAdmin={isAdmin}
                     hasUnseenChangelog={hasUnseenChangelog}
                   />
@@ -225,7 +224,7 @@ export function Shell({ children }: { children: ReactNode }) {
                     onToggleLang={toggleLang}
                     themePref={themePref}
                     onSetTheme={setThemePref}
-                    onOpenGuide={() => setGuideOpen(true)}
+                    onOpenGuide={() => navigate('/demo')}
                     isAdmin={false}
                     hasUnseenChangelog={hasUnseenChangelog}
                   />

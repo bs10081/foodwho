@@ -127,14 +127,13 @@ export function HomePage() {
               >
                 {uiLang === 'en' ? 'How it works' : '30 秒看懂怎麼玩'}
               </Link>
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('foodwho:open-guide'))}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold text-orange-700 transition hover:bg-orange-100/70 dark:text-orange-300 dark:hover:bg-orange-500/15"
+              <Link
+                to="/demo"
+                className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold text-orange-700 transition hover:bg-orange-100/70 dark:text-orange-300 dark:hover:bg-orange-500/15"
               >
                 <IconSparkles size={12} />
-                {uiLang === 'en' ? 'Interactive demo' : '玩模擬體驗'}
-              </button>
+                {uiLang === 'en' ? 'Interactive demo' : '實境模擬體驗'}
+              </Link>
             </div>
           </div>
         </section>
