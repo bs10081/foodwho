@@ -60,7 +60,11 @@ export default {
       pathname === '/api' ||
       pathname.startsWith('/api/') ||
       pathname === '/p' ||
-      pathname.startsWith('/p/')
+      pathname.startsWith('/p/') ||
+      pathname === '/mcp' ||
+      pathname.startsWith('/oauth/') ||
+      pathname.startsWith('/.well-known/') ||
+      pathname === '/llms.txt'
     ) {
       return app.fetch(request, env, ctx)
     }
