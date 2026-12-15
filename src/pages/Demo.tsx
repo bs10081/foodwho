@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 
@@ -12,7 +12,6 @@ import {
   IconBookOpen,
   IconCheck,
   IconCheckCircle,
-  IconChevronRight,
   IconClock,
   IconCopy,
   IconExternalLink,
@@ -63,10 +62,32 @@ export function DemoPage() {
 
   const [step, setStep] = useState<DemoStep>('post')
   const [cat, setCat] = useState<string>('ALL')
-  const [query, setQuery] = useState('')
+  const query = '臭豆腐＋控肉飯不要香菜，預算 200 內'
   const [cart, setCart] = useState<DemoCartItem[]>([])
   const [note, setNote] = useState('')
   const [submittedOrder, setSubmittedOrder] = useState(false)
+
+  // Coordinate with real Shell navigation ("訂單" button in left rail / bottom bar)
+  useEffect(() => {
+    const waitingOrdersNav = step === 'post' && submittedOrder
+    window.dispatchEvent(
+      new CustomEvent('foodwho:demo-highlight-orders', { detail: { active: waitingOrdersNav } }),
+    )
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent('foodwho:demo-highlight-orders', { detail: { active: false } }),
+      )
+    }
+  }, [step, submittedOrder])
+
+  useEffect(() => {
+    const onGoOrders = () => {
+      setStep('order')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+    window.addEventListener('foodwho:demo-go-orders', onGoOrders)
+    return () => window.removeEventListener('foodwho:demo-go-orders', onGoOrders)
+  }, [])
 
   // Step 2 (OrdersView real card simulation)
   const [revealBank, setRevealBank] = useState(false)
@@ -80,9 +101,46 @@ export function DemoPage() {
   const cats = ['ALL', '鍋物', '主食', '小菜', '飲料']
   const filteredMenu = DEMO_MENU.filter((m) => {
     if (cat !== 'ALL' && m.cat !== cat) return false
-    if (query.trim() && !m.name.includes(query.trim())) return false
     return true
   })
+
+  // Truly merge user's submitted cart items into EXISTING_SHEET by item name
+  const mergedSheet = (() => {
+    const map = new Map<
+      string,
+      { item: string; qty: number; buyers: string[]; price: number; hasMe: boolean }
+    >()
+    for (const line of EXISTING_SHEET) {
+      map.set(line.item, {
+        item: line.item,
+        qty: line.qty,
+        buyers: [...line.buyers],
+        price: line.price,
+        hasMe: false,
+      })
+    }
+    if (submittedOrder) {
+      for (const c of cart) {
+        const myLabel = `你 ×${c.qty}${note ? `（${note}）` : ''}`
+        const cur = map.get(c.name)
+        if (cur) {
+          cur.qty += c.qty
+          cur.buyers.push(myLabel)
+          cur.price += c.price * c.qty
+          cur.hasMe = true
+        } else {
+          map.set(c.name, {
+            item: c.name,
+            qty: c.qty,
+            buyers: [myLabel],
+            price: c.price * c.qty,
+            hasMe: true,
+          })
+        }
+      }
+    }
+    return [...map.values()]
+  })()
 
   function finishDemo(target = '/') {
     markOnboardingSeenLocal()
@@ -122,8 +180,7 @@ export function DemoPage() {
       { name: '控肉飯', price: 90, qty: 1 },
     ])
     setNote('不要香菜')
-    setQuery('')
-    toast(isEn ? 'AI picked 2 items + note!' : 'AI 已幫你選好「臭豆腐＋控肉飯」並填入備註「不要香菜」！')
+    toast(isEn ? 'AI picked 2 items + note!' : 'AI 已解析輸入框並選好「臭豆腐＋控肉飯」，備註「不要香菜」！')
   }
 
   const cartMealTotal = cart.reduce((s, c) => s + c.price * c.qty, 0)
@@ -279,28 +336,36 @@ export function DemoPage() {
               ))}
             </div>
 
-            {/* Smart Order Bar */}
-            <div className="mt-2.5 flex items-center gap-1.5">
-              <div className="relative flex-1">
-                <IconSearch
-                  size={14}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-stone-400"
-                />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="搜尋品項，或按右邊試用「臭豆腐＋控肉飯不要香菜」…"
-                  className="w-full rounded-xl border border-stone-200/90 bg-stone-50/80 py-2 pl-8.5 pr-3 text-base sm:text-xs text-stone-900 placeholder:text-stone-400 focus:border-orange-500 focus:bg-white focus:outline-none"
-                />
+            {/* Smart Order Bar (pre-filled read-only demo prompt matching real input UI) */}
+            <div className="mt-2.5 space-y-1">
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <IconSearch
+                    size={14}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-orange-500"
+                  />
+                  <input
+                    value={query}
+                    readOnly
+                    aria-label="AI 幫我點預設示範輸入"
+                    className="w-full cursor-default rounded-xl border border-orange-300/80 bg-orange-50/50 py-2 pl-8.5 pr-20 text-base sm:text-xs font-medium text-stone-900 focus:outline-none dark:border-orange-500/40 dark:bg-orange-500/10 dark:text-stone-100"
+                  />
+                  <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md bg-stone-200/80 px-1.5 py-0.5 text-[10px] font-bold text-stone-600 dark:bg-stone-800 dark:text-stone-300">
+                    示範預填
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={runMockAiPick}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-3 py-2 text-xs font-extrabold text-white shadow-2xs transition hover:from-orange-700 hover:to-amber-600"
+                >
+                  <IconSparkles size={13} />
+                  AI 幫我點
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={runMockAiPick}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-xl bg-gradient-to-r from-orange-600 to-amber-500 px-3 py-2 text-xs font-extrabold text-white shadow-2xs transition hover:from-orange-700 hover:to-amber-600"
-              >
-                <IconSparkles size={13} />
-                AI 幫我點
-              </button>
+              <p className="text-[11px] text-stone-400">
+                實境模擬已先幫你填好自然語言點餐範例（唯讀），直接按右側「AI 幫我點」體驗自動選品項與備註。
+              </p>
             </div>
 
             {/* Menu Grid */}
@@ -401,17 +466,29 @@ export function DemoPage() {
             </div>
 
             <div className="mt-3 space-y-2">
-              {EXISTING_SHEET.map((line) => (
+              {mergedSheet.map((line) => (
                 <div
                   key={line.item}
-                  className="flex items-center justify-between rounded-2xl border border-stone-200/70 bg-stone-50/70 px-3.5 py-2.5 text-xs dark:border-stone-800 dark:bg-stone-800/50"
+                  className={`flex items-center justify-between rounded-2xl border px-3.5 py-2.5 text-xs ${
+                    line.hasMe
+                      ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-500/40 dark:bg-emerald-500/15'
+                      : 'border-stone-200/70 bg-stone-50/70 dark:border-stone-800 dark:bg-stone-800/50'
+                  }`}
                 >
                   <div>
                     <div className="font-bold text-stone-900 dark:text-stone-100">
-                      {line.item} <span className="text-orange-600 dark:text-orange-400">×{line.qty}</span>
+                      {line.item}{' '}
+                      <span className="text-orange-600 dark:text-orange-400">×{line.qty}</span>
+                      {line.hasMe && (
+                        <span className="ml-1.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/25 dark:text-emerald-200">
+                          已合併你的餐點
+                        </span>
+                      )}
                     </div>
                     {submittedOrder && (
-                      <div className="mt-0.5 text-[11px] text-stone-500">{line.buyers.join(' · ')}</div>
+                      <div className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-300">
+                        {line.buyers.join(' · ')}
+                      </div>
                     )}
                   </div>
                   <span className="font-bold text-stone-700 tabular-nums dark:text-stone-300">
@@ -419,35 +496,20 @@ export function DemoPage() {
                   </span>
                 </div>
               ))}
-              {submittedOrder && cart.length > 0 && (
-                <div className="flex items-center justify-between rounded-2xl border border-emerald-300 bg-emerald-50/70 px-3.5 py-2.5 text-xs dark:border-emerald-500/40 dark:bg-emerald-500/15">
-                  <div>
-                    <div className="font-bold text-emerald-950 dark:text-emerald-100">
-                      {cartSummaryText} <span className="text-emerald-700 dark:text-emerald-300">（你的新訂單）</span>
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-emerald-800 dark:text-emerald-200">
-                      你 {note ? `· ${note}` : ''}
-                    </div>
-                  </div>
-                  <span className="font-extrabold text-emerald-800 tabular-nums dark:text-emerald-200">
-                    NT${cartMealTotal}
-                  </span>
-                </div>
-              )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                tgHapticSelection()
-                setStep('order')
-                window.scrollTo({ top: 0, behavior: 'smooth' })
-              }}
-              className="mt-4 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-2xl bg-stone-900 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-900"
-            >
-              <span>下一步：切換到真實「訂單追蹤與收款」畫面</span>
-              <IconChevronRight size={14} />
-            </button>
+            {submittedOrder ? (
+              <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-orange-300/90 bg-orange-50/80 px-4 py-3 text-xs font-bold text-orange-950 dark:border-orange-500/40 dark:bg-orange-500/15 dark:text-orange-100">
+                <IconSparkles size={15} className="shrink-0 text-orange-600 dark:text-orange-400" />
+                <span>
+                  下一步：請直接點擊畫面左側（手機為底部）亮起的「<strong>訂單</strong>」導覽按鈕，體驗真實切換到訂單追蹤頁！
+                </span>
+              </div>
+            ) : (
+              <p className="mt-3 text-center text-[11px] text-stone-400">
+                請先於上方參考菜單送出模擬跟團訂單，即可解鎖合併明細與下一步引導。
+              </p>
+            )}
           </section>
         </div>
       )}

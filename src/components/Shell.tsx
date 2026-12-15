@@ -113,6 +113,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   // Full-page realistic interactive sandbox lives at /demo (replaces legacy modal).
   const [guideOpen, setGuideOpen] = useState(false)
+  const [demoHighlightOrders, setDemoHighlightOrders] = useState(false)
   const serverOnboardingSeen = me.data?.prefs?.onboardingSeenAt
   useEffect(() => {
     if (serverOnboardingSeen) {
@@ -123,8 +124,16 @@ export function Shell({ children }: { children: ReactNode }) {
   // Redirect any legacy `foodwho:open-guide` triggers straight to the full-page /demo walkthrough.
   useEffect(() => {
     const onOpen = () => navigate('/demo')
+    const onHighlight = (e: Event) => {
+      const detail = (e as CustomEvent<{ active?: boolean }>).detail
+      setDemoHighlightOrders(Boolean(detail?.active))
+    }
     window.addEventListener('foodwho:open-guide', onOpen)
-    return () => window.removeEventListener('foodwho:open-guide', onOpen)
+    window.addEventListener('foodwho:demo-highlight-orders', onHighlight)
+    return () => {
+      window.removeEventListener('foodwho:open-guide', onOpen)
+      window.removeEventListener('foodwho:demo-highlight-orders', onHighlight)
+    }
   }, [navigate])
 
   async function toggleLang() {
@@ -256,26 +265,47 @@ export function Shell({ children }: { children: ReactNode }) {
               <ul className="space-y-1 text-sm">
                 {DESKTOP_PRIMARY_NAV.map((item) => {
                   const active = isActive(pathname, item.to)
+                  const isDemoOrdersTarget = pathname === '/demo' && item.to === '/orders' && demoHighlightOrders
                   const IconComp = item.icon
                   return (
                     <li key={item.to}>
                       <Link
                         to={item.to}
                         data-tour={item.to === '/orders' ? 'orders' : item.to === '/chat' ? 'chat' : undefined}
+                        onClick={(e) => {
+                          if (pathname === '/demo' && item.to === '/orders') {
+                            e.preventDefault()
+                            tgHapticSelection()
+                            window.dispatchEvent(new CustomEvent('foodwho:demo-go-orders'))
+                          }
+                        }}
                         onMouseEnter={() => {
                           if (item.to === '/orders' && session?.user) prefetchOrders()
                         }}
                         className={`flex min-h-10 items-center gap-3 rounded-xl px-3.5 py-2 font-semibold transition ${
-                          active
-                            ? 'bg-orange-50 text-orange-700 ring-1 ring-orange-200/70 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30'
-                            : 'text-stone-600 hover:bg-stone-200/50 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800/70 dark:hover:text-stone-50'
+                          isDemoOrdersTarget
+                            ? 'animate-pulse bg-orange-600 text-white shadow-md shadow-orange-600/30 ring-2 ring-orange-400'
+                            : active
+                              ? 'bg-orange-50 text-orange-700 ring-1 ring-orange-200/70 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30'
+                              : 'text-stone-600 hover:bg-stone-200/50 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800/70 dark:hover:text-stone-50'
                         }`}
                       >
                         <IconComp
                           size={18}
-                          className={active ? 'text-orange-600 dark:text-orange-400' : 'text-stone-400'}
+                          className={
+                            isDemoOrdersTarget
+                              ? 'text-white'
+                              : active
+                                ? 'text-orange-600 dark:text-orange-400'
+                                : 'text-stone-400'
+                          }
                         />
-                        {t(item.labelKey)}
+                        <span className="flex-1">{t(item.labelKey)}</span>
+                        {isDemoOrdersTarget && (
+                          <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                            點我
+                          </span>
+                        )}
                       </Link>
                     </li>
                   )
@@ -394,24 +424,37 @@ export function Shell({ children }: { children: ReactNode }) {
                   </li>
                 )
               }
+              const isDemoOrdersTab = pathname === '/demo' && tab.to === '/orders' && demoHighlightOrders
               return (
                 <li key={tab.to} className="flex-1">
                   <Link
                     to={tab.to}
                     data-tour={tab.to === '/orders' ? 'orders' : undefined}
-                    onClick={() => tgHapticSelection()}
+                    onClick={(e) => {
+                      tgHapticSelection()
+                      if (pathname === '/demo' && tab.to === '/orders') {
+                        e.preventDefault()
+                        window.dispatchEvent(new CustomEvent('foodwho:demo-go-orders'))
+                      }
+                    }}
                     onTouchStart={() => {
                       if (tab.to === '/orders' && session?.user) prefetchOrders()
                     }}
                     className={`flex min-h-12 flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                      active
-                        ? 'text-orange-600 dark:text-orange-400'
-                        : 'text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200'
+                      isDemoOrdersTab
+                        ? 'animate-pulse text-orange-600 dark:text-orange-400'
+                        : active
+                          ? 'text-orange-600 dark:text-orange-400'
+                          : 'text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200'
                     }`}
                   >
                     <span
-                      className={`flex h-6 w-9 items-center justify-center rounded-full transition ${
-                        active ? 'bg-orange-50 dark:bg-orange-500/15' : ''
+                      className={`relative flex h-6 w-9 items-center justify-center rounded-full transition ${
+                        isDemoOrdersTab
+                          ? 'bg-orange-600 text-white ring-2 ring-orange-400'
+                          : active
+                            ? 'bg-orange-50 dark:bg-orange-500/15'
+                            : ''
                       }`}
                     >
                       <IconComp size={20} />
