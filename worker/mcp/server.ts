@@ -2604,44 +2604,63 @@ async function handleToolCall(
         .bind(postId)
         .all<{ id: string; status: string }>()
 
-      let updated = 0
-      const loc = typeof args.pickup_location === 'string' ? args.pickup_location.trim().slice(0, 120) : null
-      const detail = typeof args.detail === 'string' ? args.detail.trim().slice(0, 300) : null
-      for (const o of activeOrders.results ?? []) {
+      const ordersList = activeOrders.results ?? []
+      const loc = typeof args.pickup_location === 'string' && args.pickup_location.trim() ? args.pickup_location.trim().slice(0, 120) : null
+      const detail = typeof args.detail === 'string' && args.detail.trim() ? args.detail.trim().slice(0, 300) : null
+      const eventDataObj: Record<string, string> = {}
+      if (loc) eventDataObj.pickup_location = loc
+      if (detail) eventDataObj.detail = detail
+      const eventDataJson = Object.keys(eventDataObj).length > 0 ? JSON.stringify(eventDataObj) : null
+
+      // Atomic D1 batch transaction: order status updates, order_events inserts, and post close
+      // all succeed together or roll back together (no partial state mutation).
+      const stmts: D1PreparedStatement[] = []
+      for (const o of ordersList) {
         if (targetStatus) {
-          await db
-            .prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
-            .bind(targetStatus, now, o.id)
-            .run()
+          stmts.push(
+            db
+              .prepare(`UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status IN ${ACTIVE_SQL}`)
+              .bind(targetStatus, now, o.id),
+          )
         }
-        await db
-          .prepare(
-            `INSERT INTO order_events (id, order_id, type, actor_id, at, pickup_location, detail)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(
-            crypto.randomUUID(),
-            o.id,
-            targetStatus ?? 'progress_update',
-            auth.userId,
-            now,
-            loc,
-            detail,
-          )
-          .run()
-        updated++
+        stmts.push(
+          db
+            .prepare(
+              `INSERT INTO order_events (id, order_id, type, actor_id, at, data)
+               VALUES (?, ?, ?, ?, ?, ?)`,
+            )
+            .bind(
+              crypto.randomUUID(),
+              o.id,
+              targetStatus ?? 'progress_update',
+              auth.userId,
+              now,
+              eventDataJson,
+            ),
+        )
       }
 
       if (action === 'settle') {
-        await db
-          .prepare(`UPDATE posts SET status = 'closed', closed_at = COALESCE(closed_at, ?) WHERE id = ? AND status = 'open'`)
-          .bind(now, postId)
-          .run()
+        stmts.push(
+          db
+            .prepare(`UPDATE posts SET status = 'closed', closed_at = COALESCE(closed_at, ?) WHERE id = ? AND status = 'open'`)
+            .bind(now, postId),
+        )
+      }
+
+      if (stmts.length > 0) {
+        await db.batch(stmts)
       }
 
       broadcastRealtime(env, ctx, { scope: 'post', id: postId, reason: 'mcp_host_progress' })
       broadcastRealtime(env, ctx, { scope: 'order', reason: 'mcp_host_progress' })
-      return toolText({ ok: true, post_id: postId, updated_orders: updated, action })
+      return toolText({
+        ok: true,
+        post_id: postId,
+        action,
+        updated_orders: ordersList.length,
+        ...(action === 'settle' ? { settled_orders: ordersList.length, post_status: 'closed' } : {}),
+      })
     }
 
     case 'cancel_group': {
@@ -2872,7 +2891,7 @@ mcpServer.post('/mcp', async (c) => {
           },
           serverInfo: {
             name: 'foodwho-mcp',
-            version: '0.15.2-beta',
+            version: '0.15.3-beta',
           },
         }),
       )

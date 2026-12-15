@@ -839,7 +839,36 @@ describe('v0.14.0-beta Remote MCP, Tokenbar & Smart Order', () => {
     expect(c3.isError).toBe(false)
     expect(c3.data.ok).toBe(true)
 
-    // Clean up
-    await callMcp(hostToken, 'cancel_group', { post_id: postId, confirm: true })
+    // 6. Regression test: host progresses active order (start_buying -> arrived with pickup_location -> settle) atomically without order_events column error
+    const buyingRes = await callMcp(hostToken, 'update_group_progress', {
+      post_id: postId,
+      action: 'start_buying',
+    })
+    expect(buyingRes.isError).toBe(false)
+    expect(buyingRes.data.ok).toBe(true)
+    expect(buyingRes.data.updated_orders).toBe(1)
+
+    const arrivedRes = await callMcp(hostToken, 'update_group_progress', {
+      post_id: postId,
+      action: 'arrived',
+      pickup_location: '管理學院一樓大廳',
+      detail: '已抵達請來取餐',
+    })
+    expect(arrivedRes.isError).toBe(false)
+    expect(arrivedRes.data.ok).toBe(true)
+    expect(arrivedRes.data.updated_orders).toBe(1)
+
+    const settleRes = await callMcp(hostToken, 'update_group_progress', {
+      post_id: postId,
+      action: 'settle',
+    })
+    expect(settleRes.isError).toBe(false)
+    expect(settleRes.data.ok).toBe(true)
+    expect(settleRes.data.settled_orders).toBe(1)
+    expect(settleRes.data.post_status).toBe('closed')
+
+    // Active orders for stranger should now be empty
+    const strangerActive = await callMcp(strangerToken, 'get_my_orders', { active_only: true })
+    expect(strangerActive.data.orders.some((o: { post_id: string }) => o.post_id === postId)).toBe(false)
   })
 })
