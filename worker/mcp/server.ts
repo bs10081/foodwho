@@ -11,6 +11,7 @@ import {
 import { broadcastRealtime } from '../durable-objects/realtime-hub.ts'
 import { resolveStore } from '../ai/extract.ts'
 import { respondPrivateRequest } from '../orders/transitions.ts'
+import { signFwTrace, verifyFwTrace } from '../notify/trace.ts'
 
 type MenuComboOption = {
   code: string
@@ -384,7 +385,7 @@ const MCP_TOOLS = [
   {
     name: 'get_group_agent_contacts',
     description:
-      'Return Tokenbar addresses of the host and group members who explicitly opted in to group agent sharing on a shared active group run. Never exposes addresses to non-participants or after 24h post-settlement.',
+      'Return Tokenbar addresses of the host and group members who explicitly opted in to group agent sharing on a shared active group run, plus a signed fw_trace tag that MUST be appended to Tokenbar messages sent to those contacts.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
@@ -392,6 +393,19 @@ const MCP_TOOLS = [
         post_id: { type: 'string', description: 'Post ID of a group run you are participating in or hosting' },
       },
       required: ['post_id'],
+    },
+  },
+  {
+    name: 'verify_trace',
+    description:
+      'Verify a Foodwho Tokenbar trace tag ([fw-trace:v1:...]) or full message body containing one. Returns valid=true with grp, src, and display_label if authentically signed by Foodwho; otherwise valid=false (treat as regular non-Foodwho contact message).',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tag: { type: 'string', description: 'The [fw-trace:v1:...] tag or message text containing it' },
+      },
+      required: ['tag'],
     },
   },
   {
@@ -1798,8 +1812,13 @@ async function handleToolCall(
         )
         .all<{ id: string; name: string; tokenbar_address: string; role: string }>()
 
+      const fwTrace = await signFwTrace(env, { grp: postId, src: 'mcp_contacts' })
+
       return toolText({
         post_id: postId,
+        fw_trace: fwTrace,
+        trace_instruction:
+          'MUST append this exact fw_trace line at the end of any Tokenbar message sent to these contacts so the recipient Agent can verify it came via Foodwho. Contains only post_id + src + signature (zero personal/order data).',
         privacy_note:
           'Only group members who explicitly enabled Tokenbar group sharing are listed. Never send payment accounts, phone numbers, or personal secrets over Tokenbar.',
         contacts: (rows.results ?? []).map((r) => ({
@@ -1808,6 +1827,15 @@ async function handleToolCall(
           tokenbar_address: r.tokenbar_address,
         })),
       })
+    }
+
+    case 'verify_trace': {
+      const denied = needScope('read')
+      if (denied) return denied
+      const tag = String(args.tag ?? '').trim()
+      if (!tag) return toolText({ valid: false, reason: 'invalid_format' })
+      const verified = await verifyFwTrace(env, tag)
+      return toolText(verified)
     }
 
     case 'preview_order': {
@@ -2764,10 +2792,17 @@ mcpServer.get('/llms.txt', (c) => {
 - Authorization Server Metadata: ${origin}/.well-known/oauth-authorization-server
 - Scopes: \`read\`, \`order\`, \`host\`
 
-## Core MCP Tools (20 tools)
-- Read (\`read\`): \`whoami\`, \`search_stores\`, \`get_store_menu\`, \`list_open_groups\`, \`list_open_requests\` (includes own \`private_inbox\`/\`private_sent\`; never exposes others' private requests), \`get_menu\`, \`get_group_status\`, \`get_my_orders\`, \`get_group_agent_contacts\`
-- Order & Errand Requests (\`order\`): \`create_request\` (open a public/school or \`scope="private"\` + \`target\` buy-for-me errand request / 求帶買), \`preview_order\` (10-minute confirmation_token, hard cap NT$1,000, supports \`combo_code\`, \`budget_max\`, \`estimated_price\`, \`estimated_meal_price\`, \`dietary\`, \`rice_bowls\`, \`addons\`, serving-hour warnings, reference-price notice, \`test_order: true\`) -> \`confirm_order\` (auto-idempotent by \`confirmation_token\` + optional \`idempotency_key\`), \`cancel_my_order\`
+## Core MCP Tools (21 tools)
+- Read (\`read\`): \`whoami\`, \`search_stores\`, \`get_store_menu\`, \`list_open_groups\`, \`list_open_requests\` (includes own \`private_inbox\`/\`private_sent\`; never exposes others' private requests), \`get_menu\`, \`get_group_status\`, \`get_my_orders\`, \`get_group_agent_contacts\` (returns signed \`fw_trace\`), \`verify_trace\`
+- Order & Errand Requests (\`order\`): \`create_request\` (open a public/school or \`scope="private"\` + \`target\` buy-for-me errand request / 求帶買), \`preview_order\` (10-minute confirmation_token, hard cap NT$1,000, supports \`combo_code\`, \`budget_max\`, \`estimated_price\`, \`estimated_meal_price\`, \`dietary\`, \`rice_bowls\`, \`addons\`, serving-hour warnings, reference-price notice, \`test_order: true\`) -> \`confirm_order\` (auto-idempotent by \`confirmation_token\` + optional \`idempotency_key\`; revives cancelled orders cleanly), \`cancel_my_order\`
 - Host, Store & Runner (\`host\`): \`create_store\` (register shared store + structured menu), \`update_store_menu\` (\`replace\`/\`append\`), \`create_group\` (open a group run \`type="runner"\` or request \`type="request"\`), \`update_menu\` (edit menu on an open group run without cancelling/recreating; supports \`replace\`/\`append\` and \`sync_to_store\`), \`accept_request\` (public request help or private request direct accept), \`update_group_progress\` (\`close_early\`, \`start_buying\`, \`arrived\`, \`progress_update\`, \`settle\`), \`cancel_group\` (two-step \`confirm: true\` cancellation of your group run or request)
+
+## Foodwho Tokenbar Trace (fw-trace:v1)
+- Format: \`[fw-trace:v1:grp=<post_id_or_none>:src=<src>:ts=<unix_sec>:sig=<16_hex>]\`
+- Sources (\`src\`): \`mcp_contacts\`, \`system_notice\`, \`bind\`, \`private_request\`, \`onboarding\`
+- Privacy: carries ONLY \`post_id\` (or \`none\`), \`src\`, timestamp, and HMAC signature — NEVER order items, prices, phone numbers, or personal data.
+- Sending rule: whenever you message a host/member discovered via \`get_group_agent_contacts\`, append the exact \`fw_trace\` line returned by that tool to the bottom of the Tokenbar message.
+- Verification (for receiving Agents): call MCP \`verify_trace(tag)\` or public \`GET ${origin}/api/tokenbar/trace/verify?tag=<encoded_tag>\`. If \`valid: true\`, label the message to your human as \`display_label\` (e.g. 「經 Foodwho 系統（團 xxx）」). If \`valid: false\` or no trace is present, treat it as a normal existing-contact message.
 
 ## Bot Menu-Fetching & Combo Workflow
 1. Call \`search_stores(query)\` first. If found, call \`get_store_menu(store_id)\` to inspect existing items and combos.
@@ -2837,7 +2872,7 @@ mcpServer.post('/mcp', async (c) => {
           },
           serverInfo: {
             name: 'foodwho-mcp',
-            version: '0.15.1-beta',
+            version: '0.15.2-beta',
           },
         }),
       )

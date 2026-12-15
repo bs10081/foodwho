@@ -7,6 +7,7 @@ import {
   sendTokenbarMessage,
   verifyTokenbarWebhookSignature,
 } from '../notify/tokenbar.ts'
+import { signFwTrace, verifyFwTrace } from '../notify/trace.ts'
 
 const BIND_CODE_TTL_MS = 15 * 60 * 1000 // 15 minutes
 const BIND_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -86,7 +87,29 @@ tokenbarRoutes.post('/bind-code', requireUser, async (c) => {
     .run()
 
   const serviceAddress = c.env.TOKENBAR_SERVICE_ADDRESS?.trim() || 'foodwho@id.tokenbar.me'
-  return c.json({ code, expiresAt, serviceAddress })
+  const bindTrace = await signFwTrace(c.env, { grp: 'none', src: 'bind' })
+  return c.json({ code, expiresAt, serviceAddress, bindTrace })
+})
+
+/** Public: verify a Foodwho Tokenbar trace tag (fw-trace:v1) so any receiving Agent can confirm authenticity */
+tokenbarRoutes.get('/trace/verify', async (c) => {
+  const tag = c.req.query('tag')?.trim() || c.req.query('text')?.trim() || ''
+  if (!tag) return c.json({ valid: false, reason: 'invalid_format' }, 400)
+  const result = await verifyFwTrace(c.env, tag)
+  return c.json(result)
+})
+
+tokenbarRoutes.post('/trace/verify', async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { tag?: unknown; text?: unknown } | null
+  const input =
+    typeof body?.tag === 'string'
+      ? body.tag.trim()
+      : typeof body?.text === 'string'
+        ? body.text.trim()
+        : ''
+  if (!input) return c.json({ valid: false, reason: 'invalid_format' }, 400)
+  const result = await verifyFwTrace(c.env, input)
+  return c.json(result)
 })
 
 const updatePrefsSchema = z.object({

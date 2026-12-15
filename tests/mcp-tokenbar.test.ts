@@ -290,15 +290,62 @@ describe('v0.14.0-beta Remote MCP, Tokenbar & Smart Order', () => {
     const okWhJson = (await okWh.json()) as { bound: boolean }
     expect(okWhJson.bound).toBe(true)
 
-    // Buyer (participant) CAN see host's opted-in Tokenbar address
+    // Buyer (participant) CAN see host's opted-in Tokenbar address + signed fw_trace
     const contactsRes = await mcpCall('tools/call', {
       name: 'get_group_agent_contacts',
       arguments: { post_id: postId },
     })
     const contactsJson = JSON.parse(
       ((await contactsRes.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text,
-    ) as { contacts: { tokenbar_address: string; role: string }[] }
+    ) as { contacts: { tokenbar_address: string; role: string }[]; fw_trace: string }
     expect(contactsJson.contacts.some((c) => c.tokenbar_address === 'host-muse@id.tokenbar.me' && c.role === 'host')).toBe(true)
+    expect(contactsJson.fw_trace).toMatch(/^\[fw-trace:v1:grp=[^:]+:src=mcp_contacts:ts=\d+:sig=[0-9a-f]{16}\]$/)
+
+    // Receiving Agent (e.g. Soda) verifies fw_trace via MCP verify_trace & public HTTP endpoint
+    const sampleMsg = `請問有甜心卡嗎？\n${contactsJson.fw_trace}`
+    const verifyMcpRes = await mcpCall('tools/call', {
+      name: 'verify_trace',
+      arguments: { tag: sampleMsg },
+    })
+    const verifyMcpJson = JSON.parse(
+      ((await verifyMcpRes.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text,
+    ) as { valid: boolean; grp: string; src: string; display_label: string }
+    expect(verifyMcpJson.valid).toBe(true)
+    expect(verifyMcpJson.grp).toBe(postId)
+    expect(verifyMcpJson.src).toBe('mcp_contacts')
+    expect(verifyMcpJson.display_label).toContain('經 Foodwho 系統')
+
+    const verifyHttpRes = await call(
+      '',
+      'GET',
+      `/api/tokenbar/trace/verify?tag=${encodeURIComponent(contactsJson.fw_trace)}`,
+    )
+    expect(verifyHttpRes.status).toBe(200)
+    const verifyHttpJson = (await verifyHttpRes.json()) as { valid: boolean; src: string }
+    expect(verifyHttpJson.valid).toBe(true)
+    expect(verifyHttpJson.src).toBe('mcp_contacts')
+
+    // Forged signature is rejected
+    const forgedTag = contactsJson.fw_trace.replace(/sig=[0-9a-f]{16}/, 'sig=0000000000000000')
+    const forgedRes = await call(
+      '',
+      'GET',
+      `/api/tokenbar/trace/verify?tag=${encodeURIComponent(forgedTag)}`,
+    )
+    const forgedJson = (await forgedRes.json()) as { valid: boolean; reason: string }
+    expect(forgedJson.valid).toBe(false)
+    expect(forgedJson.reason).toBe('invalid_signature')
+
+    // Plain manual contact message without trace -> invalid_format
+    const plainRes = await mcpCall('tools/call', {
+      name: 'verify_trace',
+      arguments: { tag: '嗨，今天中午要吃什麼？' },
+    })
+    const plainJson = JSON.parse(
+      ((await plainRes.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text,
+    ) as { valid: boolean; reason: string }
+    expect(plainJson.valid).toBe(false)
+    expect(plainJson.reason).toBe('invalid_format')
 
     // Stranger (not in group) CANNOT see group agent contacts
     const strangerToken = await issueMcpTokenFor(strangerCookie, 'read')
