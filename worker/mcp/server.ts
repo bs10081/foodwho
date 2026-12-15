@@ -58,31 +58,59 @@ function toolText(payload: unknown, isError = false) {
 
 const MCP_TOOLS = [
   {
+    name: 'whoami',
+    description:
+      'Return the authenticated Foodwho account identity, granted OAuth scopes, verified school memberships, and Tokenbar binding status.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
     name: 'search_stores',
-    description: 'Search shared campus stores in Foodwho by store name keyword.',
+    description: 'Search shared campus stores in Foodwho by store name or alias keyword.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Store name keyword (e.g. 佩容小吃, 50嵐)' },
-        limit: { type: 'integer', minimum: 1, maximum: 20 },
+        query: { type: 'string', description: 'Store name or alias keyword (e.g. 佩容, 50嵐, 小葫蘆)' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, default: 10 },
       },
       required: ['query'],
     },
   },
   {
-    name: 'list_open_groups',
-    description: 'List currently open group runs (順路團) that are still accepting orders.',
+    name: 'get_store_menu',
+    description:
+      'Fetch the shared reference menu and menu_url for a known store by store_id (use before create_group).',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Optional filter by store name or area' },
-        limit: { type: 'integer', minimum: 1, maximum: 20 },
+        store_id: { type: 'string', description: 'Store ID returned by search_stores' },
+      },
+      required: ['store_id'],
+    },
+  },
+  {
+    name: 'list_open_groups',
+    description:
+      'List currently open group runs (順路團) that are still accepting orders. Filter optionally by store/body keyword or pickup area.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword matched against store name, body, or area' },
+        area: { type: 'string', description: 'Optional exact/substring pickup area filter (e.g. 桃米, 管理學院)' },
+        limit: { type: 'integer', minimum: 1, maximum: 20, default: 12 },
       },
     },
   },
   {
     name: 'get_menu',
     description: 'Fetch the reference menu, cutoff time, pickup area, and errand fee for a group run (post_id).',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -94,6 +122,7 @@ const MCP_TOOLS = [
   {
     name: 'get_group_status',
     description: 'Get live status, participant count, remaining slots, and aggregated item counts of a group run.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -105,6 +134,7 @@ const MCP_TOOLS = [
   {
     name: 'get_my_orders',
     description: 'List the authenticated user’s active and recent Foodwho orders (both buyer and runner roles).',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -116,6 +146,7 @@ const MCP_TOOLS = [
     name: 'get_group_agent_contacts',
     description:
       'Return Tokenbar addresses of the host and group members who explicitly opted in to group agent sharing on a shared active group run. Never exposes addresses to non-participants or after 24h post-settlement.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -125,21 +156,63 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'create_group',
+    description:
+      'Host-only (requires host scope): open a new campus group run (順路團). Pass store_id from search_stores to auto-attach the shared store menu, or pass menu_items explicitly.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        store_id: { type: 'string', description: 'Optional shared store ID from search_stores (auto-copies store menu)' },
+        store_name: { type: 'string', description: 'Store display name if store_id is omitted' },
+        body: { type: 'string', description: 'Group description (auto-generated if omitted)' },
+        area: { type: 'string', description: 'Pickup area (e.g. 管理學院, 桃米, 科技學院)' },
+        cutoff_minutes: { type: 'integer', minimum: 5, maximum: 360, default: 30, description: 'Minutes from now until order cutoff (default 30)' },
+        pickup_minutes_after_cutoff: { type: 'integer', minimum: 0, maximum: 180, description: 'Optional estimated minutes after cutoff for pickup' },
+        fee_twd: { type: 'integer', minimum: 0, maximum: 500, default: 0, description: 'Errand fee per person in TWD (0-500)' },
+        capacity: { type: 'integer', minimum: 1, maximum: 30, default: 10, description: 'Max total items/slots (default 10)' },
+        scope: { type: 'string', enum: ['school', 'open'], description: 'Target visibility (defaults to school if verified, else open)' },
+        menu_items: {
+          type: 'array',
+          description: 'Optional custom menu items to attach (overrides shared store_menu)',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              price: { type: 'integer', minimum: 0, maximum: 10000 },
+              note: { type: 'string' },
+            },
+            required: ['name'],
+          },
+          maxItems: 80,
+        },
+      },
+      required: ['area'],
+    },
+  },
+  {
     name: 'preview_order',
     description:
-      'Step 1 of safe ordering: validates cutoff, slots, menu prices, optional budget_max and dietary_note, and issues a short-lived confirmation_token. Set test_order=true to run a zero-risk sandbox simulation without placing a real order. Always show this summary to the human and get explicit confirmation before calling confirm_order.',
+      'Step 1 of safe ordering: validates cutoff, slots, menu prices, optional budget_max (hard cap NT$1,000), dietary/rice_bowls/addons, and issues a 10-minute confirmation_token. Set test_order=true for a zero-risk sandbox simulation. Always show this summary to the human and get explicit confirmation before calling confirm_order.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       type: 'object',
       properties: {
         post_id: { type: 'string', description: 'Post ID of the open group run' },
         items: {
           type: 'array',
-          description: 'Items to order (exact menu names recommended)',
+          description: 'Items to order (exact menu names recommended; qty defaults to 1)',
           items: {
             type: 'object',
             properties: {
               name: { type: 'string' },
-              qty: { type: 'integer', minimum: 1, maximum: 10 },
+              qty: { type: 'integer', minimum: 1, maximum: 10, default: 1 },
+              rice_bowls: { type: 'string', description: 'Optional rice portion (e.g. 少飯, 正常, 加飯)' },
+              addons: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Optional add-ons (e.g. ["加蛋", "微辣"])',
+              },
             },
             required: ['name'],
           },
@@ -148,7 +221,12 @@ const MCP_TOOLS = [
         },
         note: { type: 'string', description: 'Customizations (e.g. 不要香菜, 微辣, 少飯)' },
         dietary: { type: 'string', description: 'Optional dietary requirement (e.g. 蛋奶素, 不吃牛)' },
-        budget_max: { type: 'integer', minimum: 1, maximum: 10000, description: 'Optional max budget in TWD' },
+        budget_max: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 1000,
+          description: 'Optional max budget in TWD (system single-order hard cap is NT$1,000)',
+        },
         test_order: { type: 'boolean', description: 'If true, simulates order validation without issuing a live commit token' },
       },
       required: ['post_id', 'items'],
@@ -157,19 +235,22 @@ const MCP_TOOLS = [
   {
     name: 'confirm_order',
     description:
-      'Step 2 of safe ordering: commits the order using the confirmation_token returned by preview_order. Only call after the human explicitly confirms items and total. Payments stay outside MCP (cash or direct transfer).',
+      'Step 2 of safe ordering: commits the order using the 10-minute confirmation_token from preview_order. Automatically idempotent by confirmation_token (and optional idempotency_key). Only call after the human explicitly confirms items and total. Payments stay outside MCP.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
-        confirmation_token: { type: 'string', description: 'Token issued by preview_order' },
-        idempotency_key: { type: 'string', description: 'Optional caller-chosen key to prevent duplicate orders on retry' },
+        confirmation_token: { type: 'string', description: '10-minute token issued by preview_order' },
+        idempotency_key: { type: 'string', description: 'Optional caller-chosen key (server also deduplicates by confirmation_token)' },
       },
       required: ['confirmation_token'],
     },
   },
   {
     name: 'cancel_my_order',
-    description: 'Cancel your own order on a group run before cutoff or before the runner starts buying.',
+    description:
+      'Cancel your own order on a group run before cutoff or before the runner starts buying. Confirm with the human before cancelling.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -180,12 +261,17 @@ const MCP_TOOLS = [
   },
   {
     name: 'update_group_progress',
-    description: 'Host-only (requires host scope): advance active orders in your group run (start_buying / arrived / progress_update).',
+    description:
+      'Host-only (requires host scope): manage your group run lifecycle — close_early (stop new joins), start_buying, arrived (at pickup), progress_update, or settle (mark all active orders settled & close group).',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       type: 'object',
       properties: {
         post_id: { type: 'string' },
-        action: { type: 'string', enum: ['start_buying', 'arrived', 'progress_update'] },
+        action: {
+          type: 'string',
+          enum: ['close_early', 'start_buying', 'arrived', 'progress_update', 'settle'],
+        },
         pickup_location: { type: 'string' },
         detail: { type: 'string' },
       },
@@ -239,29 +325,272 @@ async function handleToolCall(
   }
 
   switch (name) {
+    case 'whoami': {
+      const denied = needScope('read')
+      if (denied) return denied
+      const [schoolsRes, tbRow] = await Promise.all([
+        db
+          .prepare(
+            `SELECT s.id, s.name FROM school_members sm
+               JOIN schools s ON s.id = sm.school_id
+              WHERE sm.user_id = ?`,
+          )
+          .bind(auth.userId)
+          .all<{ id: string; name: string }>()
+          .catch(() => ({ results: [] as { id: string; name: string }[] })),
+        db
+          .prepare(
+            `SELECT tokenbar_address, share_with_group, notify_enabled, verified_at
+               FROM user_tokenbar_bindings
+              WHERE user_id = ?`,
+          )
+          .bind(auth.userId)
+          .first<{
+            tokenbar_address: string
+            share_with_group: number
+            notify_enabled: number
+            verified_at: number
+          }>()
+          .catch(() => null),
+      ])
+      return toolText({
+        user_id: auth.userId,
+        name: auth.userName,
+        email: auth.userEmail,
+        scopes: [...auth.scopes],
+        schools: schoolsRes.results ?? [],
+        tokenbar: tbRow
+          ? {
+              bound: true,
+              address: tbRow.tokenbar_address,
+              share_with_group: Boolean(tbRow.share_with_group),
+              notify_enabled: Boolean(tbRow.notify_enabled),
+              verified_at: new Date(tbRow.verified_at).toISOString(),
+            }
+          : { bound: false, address: null },
+      })
+    }
+
     case 'search_stores': {
       const denied = needScope('read')
       if (denied) return denied
       const q = String(args.query ?? '').trim()
       if (!q) return toolText({ error: 'query_required' }, true)
       const limit = Math.min(20, Math.max(1, Number(args.limit) || 10))
+      const like = `%${q}%`
       const rows = await db
         .prepare(
-          `SELECT id, canonical_name, area, maps_url
-             FROM stores
-            WHERE canonical_name LIKE ?
-            ORDER BY canonical_name ASC
+          `SELECT s.id, s.canonical_name, s.maps_url, sm.menu_url, sm.items
+             FROM stores s
+             LEFT JOIN store_menu sm ON sm.store_id = s.id
+            WHERE s.canonical_name LIKE ? OR COALESCE(s.aliases, '') LIKE ?
+            ORDER BY s.canonical_name ASC
             LIMIT ?`,
         )
-        .bind(`%${q}%`, limit)
-        .all()
-      return toolText({ stores: rows.results ?? [] })
+        .bind(like, like, limit)
+        .all<{
+          id: string
+          canonical_name: string
+          maps_url: string | null
+          menu_url: string | null
+          items: string | null
+        }>()
+      return toolText({
+        _security_notice: UGC_SECURITY_NOTICE,
+        stores: (rows.results ?? []).map((r) => {
+          let menuCount = 0
+          if (r.items) {
+            try {
+              const arr = JSON.parse(r.items)
+              if (Array.isArray(arr)) menuCount = arr.length
+            } catch {
+              menuCount = 0
+            }
+          }
+          return {
+            id: r.id,
+            canonical_name: r.canonical_name,
+            maps_url: r.maps_url,
+            menu_url: r.menu_url,
+            menu_item_count: menuCount,
+          }
+        }),
+      })
+    }
+
+    case 'get_store_menu': {
+      const denied = needScope('read')
+      if (denied) return denied
+      const storeId = String(args.store_id ?? '').trim()
+      if (!storeId) return toolText({ error: 'store_id_required' }, true)
+      const store = await db
+        .prepare(
+          `SELECT s.id, s.canonical_name, s.maps_url, sm.menu_url, sm.items, sm.updated_at
+             FROM stores s
+             LEFT JOIN store_menu sm ON sm.store_id = s.id
+            WHERE s.id = ?`,
+        )
+        .bind(storeId)
+        .first<{
+          id: string
+          canonical_name: string
+          maps_url: string | null
+          menu_url: string | null
+          items: string | null
+          updated_at: number | null
+        }>()
+      if (!store) return toolText({ error: 'store_not_found' }, true)
+      let menu: { name: string; price?: number | null; note?: string | null }[] = []
+      if (store.items) {
+        try {
+          menu = JSON.parse(store.items) as typeof menu
+        } catch {
+          menu = []
+        }
+      }
+      return toolText({
+        _security_notice: UGC_SECURITY_NOTICE,
+        store: {
+          id: store.id,
+          canonical_name: store.canonical_name,
+          maps_url: store.maps_url,
+        },
+        menu_url: store.menu_url,
+        updated_at: store.updated_at ? new Date(store.updated_at).toISOString() : null,
+        menu,
+      })
+    }
+
+    case 'create_group': {
+      const denied = needScope('host')
+      if (denied) return denied
+      const area = String(args.area ?? '').trim().slice(0, 60)
+      if (!area) return toolText({ error: 'area_required' }, true)
+
+      const activeCount = await db
+        .prepare(`SELECT COUNT(*) AS n FROM posts WHERE author_id = ? AND status = 'open'`)
+        .bind(auth.userId)
+        .first<{ n: number }>()
+      if (Number(activeCount?.n ?? 0) >= 5) {
+        return toolText({ error: 'active_posts_limit', max: 5 }, true)
+      }
+
+      let storeId: string | null = null
+      let storeName = typeof args.store_name === 'string' ? args.store_name.trim().slice(0, 80) : ''
+      let sharedMenuJson: string | null = null
+      let menuUrl: string | null = null
+
+      if (typeof args.store_id === 'string' && args.store_id.trim()) {
+        const st = await db
+          .prepare(
+            `SELECT s.id, s.canonical_name, sm.items, sm.menu_url
+               FROM stores s
+               LEFT JOIN store_menu sm ON sm.store_id = s.id
+              WHERE s.id = ?`,
+          )
+          .bind(args.store_id.trim())
+          .first<{ id: string; canonical_name: string; items: string | null; menu_url: string | null }>()
+        if (!st) return toolText({ error: 'store_not_found' }, true)
+        storeId = st.id
+        storeName = st.canonical_name
+        sharedMenuJson = st.items
+        menuUrl = st.menu_url
+      }
+
+      let menuItemsToSave: { name: string; price?: number | null; note?: string | null }[] = []
+      if (Array.isArray(args.menu_items) && args.menu_items.length > 0) {
+        menuItemsToSave = args.menu_items
+          .slice(0, 80)
+          .map((it) => {
+            const o = it as { name?: unknown; price?: unknown; note?: unknown }
+            const n = String(o.name ?? '').trim().slice(0, 120)
+            const p =
+              o.price != null && Number.isFinite(Number(o.price))
+                ? Math.min(10_000, Math.max(0, Math.floor(Number(o.price))))
+                : null
+            const nt = typeof o.note === 'string' && o.note.trim() ? o.note.trim().slice(0, 120) : null
+            return { name: n, price: p, note: nt }
+          })
+          .filter((it) => it.name.length > 0)
+      } else if (sharedMenuJson) {
+        try {
+          const parsed = JSON.parse(sharedMenuJson)
+          if (Array.isArray(parsed)) menuItemsToSave = parsed as typeof menuItemsToSave
+        } catch {
+          menuItemsToSave = []
+        }
+      }
+
+      const cutoffMinutes = Math.min(360, Math.max(5, Math.floor(Number(args.cutoff_minutes) || 30)))
+      const cutoffAt = now + cutoffMinutes * 60 * 1000
+      const pickupAt =
+        args.pickup_minutes_after_cutoff != null && Number.isFinite(Number(args.pickup_minutes_after_cutoff))
+          ? cutoffAt + Math.min(180, Math.max(0, Math.floor(Number(args.pickup_minutes_after_cutoff)))) * 60 * 1000
+          : null
+      const feeTwd = Math.min(MAX_FEE_OFFERED, Math.max(0, Math.floor(Number(args.fee_twd) || 0)))
+      const capacity = Math.min(30, Math.max(1, Math.floor(Number(args.capacity) || 10)))
+
+      // Resolve school_id
+      let schoolId: string | null = null
+      const requestedScope = typeof args.scope === 'string' ? args.scope : undefined
+      if (requestedScope !== 'open') {
+        const sm = await db
+          .prepare('SELECT school_id FROM school_members WHERE user_id = ? LIMIT 1')
+          .bind(auth.userId)
+          .first<{ school_id: string }>()
+          .catch(() => null)
+        if (sm?.school_id) {
+          schoolId = sm.school_id
+        } else if (requestedScope === 'school') {
+          return toolText({ error: 'no_school_membership' }, true)
+        }
+      }
+
+      const body =
+        typeof args.body === 'string' && args.body.trim()
+          ? args.body.trim().slice(0, 400)
+          : `順路團：${storeName ? `去${storeName}買` : '外出買餐'}，${area}取餐，最多帶 ${capacity} 人${feeTwd > 0 ? `，跑腿費 NT$${feeTwd}` : ''}。`
+
+      const postId = crypto.randomUUID()
+      const stmts = [
+        db
+          .prepare(
+            `INSERT INTO posts (id, kind, lab_id, school_id, author_id, body, lang, store_id, area,
+                                cutoff_at, pickup_at, capacity, fee_offered, menu_url, status, created_at)
+             VALUES (?, 'offer', NULL, ?, ?, ?, 'zh-TW', ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+          )
+          .bind(postId, schoolId, auth.userId, body, storeId, area, cutoffAt, pickupAt, capacity, feeTwd, menuUrl, now),
+      ]
+      if (menuItemsToSave.length > 0) {
+        stmts.push(
+          db
+            .prepare('INSERT INTO post_menu (post_id, items, updated_at) VALUES (?, ?, ?)')
+            .bind(postId, JSON.stringify(menuItemsToSave), now),
+        )
+      }
+      await db.batch(stmts)
+      broadcastRealtime(env, ctx, { scope: 'feed', id: postId, reason: 'mcp_group_created' })
+
+      return toolText({
+        ok: true,
+        post_id: postId,
+        url: `${origin}/p/${postId}`,
+        store_name: storeName || null,
+        area,
+        cutoff_at: new Date(cutoffAt).toISOString(),
+        pickup_at: pickupAt ? new Date(pickupAt).toISOString() : null,
+        fee_twd: feeTwd,
+        capacity,
+        scope: schoolId ? 'school' : 'open',
+        menu_item_count: menuItemsToSave.length,
+      })
     }
 
     case 'list_open_groups': {
       const denied = needScope('read')
       if (denied) return denied
       const q = String(args.query ?? '').trim().toLowerCase()
+      const areaFilter = String(args.area ?? '').trim().toLowerCase()
       const limit = Math.min(20, Math.max(1, Number(args.limit) || 12))
       const rows = await db
         .prepare(
@@ -298,13 +627,20 @@ async function handleToolCall(
         }>()
 
       const filtered = (rows.results ?? [])
-        .filter((r) =>
-          q
-            ? r.store_name.toLowerCase().includes(q) ||
+        .filter((r) => {
+          if (areaFilter && !(r.area ?? '').toLowerCase().includes(areaFilter)) return false
+          if (
+            q &&
+            !(
+              r.store_name.toLowerCase().includes(q) ||
               r.body.toLowerCase().includes(q) ||
               (r.area ?? '').toLowerCase().includes(q)
-            : true,
-        )
+            )
+          ) {
+            return false
+          }
+          return true
+        })
         .slice(0, limit)
         .map((r) => ({
           post_id: r.id,
@@ -599,11 +935,15 @@ async function handleToolCall(
       }
 
       const normalizedItems = rawItems.slice(0, 10).map((it) => {
-        const obj = it as { name?: unknown; qty?: unknown }
+        const obj = it as { name?: unknown; qty?: unknown; rice_bowls?: unknown; addons?: unknown }
         const itemName = String(obj.name ?? '').trim().slice(0, 120)
         const qty = Math.min(10, Math.max(1, Math.floor(Number(obj.qty) || 1)))
         const unitPrice = priceLookup.get(itemName.toLowerCase()) ?? null
-        return { name: itemName, qty, unit_price: unitPrice }
+        const rice = typeof obj.rice_bowls === 'string' && obj.rice_bowls.trim() ? obj.rice_bowls.trim().slice(0, 20) : null
+        const addons = Array.isArray(obj.addons)
+          ? obj.addons.map((a) => String(a).trim().slice(0, 30)).filter(Boolean).slice(0, 5)
+          : []
+        return { name: itemName, qty, unit_price: unitPrice, rice, addons }
       })
       if (normalizedItems.some((it) => !it.name)) {
         return toolText({ error: 'invalid_item_name' }, true)
@@ -626,14 +966,21 @@ async function handleToolCall(
 
       const budgetMax =
         args.budget_max != null && Number.isFinite(Number(args.budget_max))
-          ? Math.max(1, Math.floor(Number(args.budget_max)))
+          ? Math.min(MCP_ORDER_HARD_CAP_TWD, Math.max(1, Math.floor(Number(args.budget_max))))
           : null
       const hasUnknownPriceItem = normalizedItems.some((it) => it.unit_price == null)
       const budgetExceeded = budgetMax != null && grandTotalEst != null && grandTotalEst > budgetMax
       const hardCapExceeded = grandTotalEst != null && grandTotalEst > MCP_ORDER_HARD_CAP_TWD
 
+      const itemOptionNotes = normalizedItems
+        .map((it) => {
+          const opts = [it.rice, ...it.addons].filter(Boolean)
+          return opts.length > 0 ? `${it.name}(${opts.join('/')})` : ''
+        })
+        .filter(Boolean)
       const noteParts = [
         typeof args.dietary === 'string' && args.dietary.trim() ? `[飲食:${args.dietary.trim()}]` : '',
+        ...itemOptionNotes,
         typeof args.note === 'string' && args.note.trim() ? args.note.trim() : '',
       ].filter(Boolean)
       const finalNote = noteParts.join(' ') || null
@@ -950,7 +1297,14 @@ async function handleToolCall(
       if (ord.post_id) {
         broadcastRealtime(env, ctx, { scope: 'post', id: ord.post_id, reason: 'mcp_order_cancelled' })
       }
-      return toolText({ ok: true, order_id: orderId, status: 'cancelled' })
+      return toolText({
+        ok: true,
+        order_id: orderId,
+        status: 'cancelled',
+        rejoin_hint: ord.post_id
+          ? `You can still re-order before cutoff at ${origin}/p/${ord.post_id} or via preview_order.`
+          : null,
+      })
     }
 
     case 'update_group_progress': {
@@ -958,7 +1312,7 @@ async function handleToolCall(
       if (denied) return denied
       const postId = String(args.post_id ?? '').trim()
       const action = String(args.action ?? '').trim()
-      if (!postId || !['start_buying', 'arrived', 'progress_update'].includes(action)) {
+      if (!postId || !['close_early', 'start_buying', 'arrived', 'progress_update', 'settle'].includes(action)) {
         return toolText({ error: 'invalid_params' }, true)
       }
       const post = await db
@@ -969,8 +1323,23 @@ async function handleToolCall(
         return toolText({ error: 'host_only' }, true)
       }
 
+      if (action === 'close_early') {
+        await db
+          .prepare(`UPDATE posts SET status = 'closed', closed_at = COALESCE(closed_at, ?) WHERE id = ? AND status = 'open'`)
+          .bind(now, postId)
+          .run()
+        broadcastRealtime(env, ctx, { scope: 'post', id: postId, reason: 'mcp_host_close_early' })
+        return toolText({ ok: true, post_id: postId, action: 'close_early', status: 'closed' })
+      }
+
       const targetStatus =
-        action === 'start_buying' ? 'buying' : action === 'arrived' ? 'at_pickup' : null
+        action === 'start_buying'
+          ? 'buying'
+          : action === 'arrived'
+            ? 'at_pickup'
+            : action === 'settle'
+              ? 'settled'
+              : null
       const activeOrders = await db
         .prepare(`SELECT id, status FROM orders WHERE post_id = ? AND status IN ${ACTIVE_SQL}`)
         .bind(postId)
@@ -1004,6 +1373,13 @@ async function handleToolCall(
         updated++
       }
 
+      if (action === 'settle') {
+        await db
+          .prepare(`UPDATE posts SET status = 'closed', closed_at = COALESCE(closed_at, ?) WHERE id = ? AND status = 'open'`)
+          .bind(now, postId)
+          .run()
+      }
+
       broadcastRealtime(env, ctx, { scope: 'post', id: postId, reason: 'mcp_host_progress' })
       broadcastRealtime(env, ctx, { scope: 'order', reason: 'mcp_host_progress' })
       return toolText({ ok: true, post_id: postId, updated_orders: updated, action })
@@ -1026,18 +1402,17 @@ mcpServer.get('/llms.txt', (c) => {
 > Primary tested Agent runtime: Muse (also compatible with standard MCP / Tokenbar agents).
 
 ## Remote MCP Server
-- Endpoint: ${origin}/mcp (Streamable HTTP, JSON-RPC 2.0)
+- Endpoint: ${origin}/mcp (Streamable HTTP, JSON-RPC 2.0; POST only — GET returns 405, DELETE returns 204)
+- HTTP Client Note: Set \`User-Agent: curl/8.0\` (or a non-default client UA) and \`Origin: ${origin}\` when calling from Python urllib/scripts to avoid Cloudflare Browser Integrity Check 403/1010.
 - Auth: OAuth 2.1 + PKCE (S256) + Dynamic Client Registration
 - Protected Resource Metadata: ${origin}/.well-known/oauth-protected-resource
 - Authorization Server Metadata: ${origin}/.well-known/oauth-authorization-server
 - Scopes: \`read\`, \`order\`, \`host\`
 
-## Core MCP Tools
-- \`search_stores\`, \`list_open_groups\`, \`get_menu\`, \`get_group_status\`, \`get_my_orders\`
-- \`get_group_agent_contacts\`: Fetch Tokenbar addresses of opted-in host/members on a shared active group run.
-- \`preview_order\` -> \`confirm_order\`: Mandatory two-step safe ordering (supports \`budget_max\`, \`dietary\`, \`test_order: true\`, and \`idempotency_key\`).
-- \`cancel_my_order\`: Cancel before cutoff / before buying starts.
-- \`update_group_progress\`: Host-only progress broadcast.
+## Core MCP Tools (13 tools)
+- Read (\`read\`): \`whoami\`, \`search_stores\`, \`get_store_menu\`, \`list_open_groups\`, \`get_menu\`, \`get_group_status\`, \`get_my_orders\`, \`get_group_agent_contacts\`
+- Order (\`order\`): \`preview_order\` (10-minute confirmation_token, hard cap NT$1,000, supports \`budget_max\`, \`dietary\`, \`rice_bowls\`, \`addons\`, \`test_order: true\`) -> \`confirm_order\` (auto-idempotent by \`confirmation_token\` + optional \`idempotency_key\`), \`cancel_my_order\`
+- Host (\`host\`): \`create_group\` (open a group run from shared store or custom menu), \`update_group_progress\` (\`close_early\`, \`start_buying\`, \`arrived\`, \`progress_update\`, \`settle\`)
 
 ## Official Foodwho Tokenbar Service Address
 - Official Address: ${tbAddr}
@@ -1117,8 +1492,25 @@ mcpServer.post('/mcp', async (c) => {
     case 'tools/call': {
       const toolName = String(params.name ?? '')
       const toolArgs = (params.arguments ?? {}) as Record<string, unknown>
-      const out = await handleToolCall(c.env, c.executionCtx, auth, toolName, toolArgs, origin)
-      return c.json(rpcOk(id, out))
+      try {
+        const out = await handleToolCall(c.env, c.executionCtx, auth, toolName, toolArgs, origin)
+        return c.json(rpcOk(id, out))
+      } catch (err) {
+        console.error('[mcp:tool-error]', toolName, String(err))
+        return c.json(
+          rpcOk(
+            id,
+            toolText(
+              {
+                error: 'tool_execution_error',
+                tool: toolName,
+                message: err instanceof Error ? err.message : 'Unexpected tool error',
+              },
+              true,
+            ),
+          ),
+        )
+      }
     }
 
     case 'resources/list':

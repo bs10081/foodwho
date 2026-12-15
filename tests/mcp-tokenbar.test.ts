@@ -351,4 +351,91 @@ describe('v0.14.0-beta Remote MCP, Tokenbar & Smart Order', () => {
     expect(data.estimatedTotal).toBe(150)
     expect(data.budgetExceeded).toBe(true)
   })
+
+  it('supports whoami, search_stores (no 500), get_store_menu, create_group, close_early & settle via MCP', async () => {
+    const storeId = crypto.randomUUID()
+    await env.DB.prepare(
+      `INSERT INTO stores (id, canonical_name, aliases, maps_url, created_at)
+       VALUES (?, '小葫蘆鍋燒意麵', '["小葫蘆"]', 'https://maps.google.com/?q=小葫蘆', ?)`,
+    )
+      .bind(storeId, Date.now())
+      .run()
+    await env.DB.prepare(
+      `INSERT INTO store_menu (store_id, items, menu_url, updated_at)
+       VALUES (?, ?, 'https://example.com/menu', ?)`,
+    )
+      .bind(storeId, JSON.stringify([{ name: '原味鍋燒意麵', price: 85 }]), Date.now())
+      .run()
+
+    const hostToken = await issueMcpTokenFor(hostCookie, 'read order host')
+    const hostMcp = (toolName: string, toolArgs: Record<string, unknown>) =>
+      call(
+        '',
+        'POST',
+        '/mcp',
+        { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: toolName, arguments: toolArgs } },
+        { authorization: `Bearer ${hostToken}` },
+      )
+
+    // 1. whoami
+    const who = await hostMcp('whoami', {})
+    expect(who.status).toBe(200)
+    const whoJson = JSON.parse(((await who.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text) as {
+      email: string
+      scopes: string[]
+      tokenbar: { bound: boolean }
+    }
+    expect(whoJson.email).toBe('host-mcp@example.com')
+    expect(whoJson.scopes).toContain('host')
+    expect(whoJson.tokenbar.bound).toBe(true)
+
+    // 2. search_stores (both Chinese and ASCII query -> 200, never 500)
+    const sr1 = await hostMcp('search_stores', { query: '小葫蘆' })
+    expect(sr1.status).toBe(200)
+    const sr1Json = JSON.parse(((await sr1.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text) as {
+      stores: { id: string; menu_item_count: number }[]
+    }
+    expect(sr1Json.stores.some((s) => s.id === storeId && s.menu_item_count === 1)).toBe(true)
+
+    const sr2 = await hostMcp('search_stores', { query: 'test-ascii' })
+    expect(sr2.status).toBe(200)
+
+    // 3. get_store_menu
+    const smRes = await hostMcp('get_store_menu', { store_id: storeId })
+    expect(smRes.status).toBe(200)
+    const smJson = JSON.parse(((await smRes.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text) as {
+      menu: { name: string; price: number }[]
+    }
+    expect(smJson.menu[0]?.name).toBe('原味鍋燒意麵')
+
+    // 4. create_group from shared store_id
+    const cgRes = await hostMcp('create_group', {
+      store_id: storeId,
+      area: '管理學院',
+      cutoff_minutes: 45,
+      fee_twd: 10,
+      capacity: 6,
+      scope: 'open',
+    })
+    expect(cgRes.status).toBe(200)
+    const cgJson = JSON.parse(((await cgRes.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text) as {
+      ok: boolean
+      post_id: string
+      menu_item_count: number
+    }
+    expect(cgJson.ok).toBe(true)
+    expect(cgJson.menu_item_count).toBe(1)
+
+    // 5. close_early + settle
+    const closeRes = await hostMcp('update_group_progress', {
+      post_id: cgJson.post_id,
+      action: 'close_early',
+    })
+    expect(closeRes.status).toBe(200)
+    const settleRes = await hostMcp('update_group_progress', {
+      post_id: cgJson.post_id,
+      action: 'settle',
+    })
+    expect(settleRes.status).toBe(200)
+  })
 })
