@@ -126,7 +126,7 @@ ai.post('/menu-ocr', async (c) => {
   }
   const items = (result.items ?? [])
     .filter((it) => it && typeof it.name === 'string' && it.name.trim().length > 0)
-    .slice(0, 100)
+    .slice(0, 300)
     .map((it) => {
       const priceNum =
         it.price != null && Number.isFinite(Number(it.price)) && Number(it.price) >= 0

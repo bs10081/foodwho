@@ -871,4 +871,81 @@ describe('v0.14.0-beta Remote MCP, Tokenbar & Smart Order', () => {
     const strangerActive = await callMcp(strangerToken, 'get_my_orders', { active_only: true })
     expect(strangerActive.data.orders.some((o: { post_id: string }) => o.post_id === postId)).toBe(false)
   })
+
+  it('supports up to 300 menu items (100 + 8 append = 108) and returns explicit menu_items_limit_exceeded error instead of silently truncating', async () => {
+    const hostToken = await issueMcpTokenFor(hostCookie, 'read order host')
+    const callMcp = async (name: string, args: Record<string, unknown>) => {
+      const res = await call(
+        '',
+        'POST',
+        '/mcp',
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+        { authorization: `Bearer ${hostToken}` },
+      )
+      expect(res.status).toBe(200)
+      const json = (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+      return { isError: Boolean(json.result.isError), data: JSON.parse(json.result.content[0]!.text) }
+    }
+
+    // 1. Create store with 100 items
+    const first100 = Array.from({ length: 100 }, (_, i) => ({
+      name: `快炒品項 ${i + 1}`,
+      price: 100 + (i % 50),
+    }))
+    const created = await callMcp('create_store', {
+      canonical_name: '尚好佳容量測試快炒',
+      menu_items: first100,
+    })
+    expect(created.isError).toBe(false)
+    expect(created.data.menu_item_count).toBe(100)
+    const storeId = created.data.store_id as string
+
+    // 2. Append 8 stir-fried noodles -> menu_item_count = 108
+    const extra8 = [
+      { name: '泡菜炒麵【豬】', price: 125 },
+      { name: '泡菜炒麵【牛】', price: 135 },
+      { name: '泡菜炒麵【羊】', price: 135 },
+      { name: '泡菜炒麵【海鮮】', price: 140 },
+      { name: '海皇XO炒麵【豬】', price: 130 },
+      { name: '海皇XO炒麵【牛】', price: 135 },
+      { name: '海皇XO炒麵【羊】', price: 134 },
+      { name: '海皇XO炒麵【海鮮】', price: 140 },
+    ]
+    const appended = await callMcp('update_store_menu', {
+      store_id: storeId,
+      mode: 'append',
+      menu_items: extra8,
+    })
+    expect(appended.isError).toBe(false)
+    expect(appended.data.menu_item_count).toBe(108)
+
+    // 3. Appending 200 more items (108 + 200 = 308 > 300) returns explicit error, no silent truncation
+    const overflow200 = Array.from({ length: 200 }, (_, i) => ({
+      name: `超出上限品項 ${i + 1}`,
+      price: 90,
+    }))
+    const overflowRes = await callMcp('update_store_menu', {
+      store_id: storeId,
+      mode: 'append',
+      menu_items: overflow200,
+    })
+    expect(overflowRes.isError).toBe(true)
+    expect(overflowRes.data.error).toBe('menu_items_limit_exceeded')
+    expect(overflowRes.data.max).toBe(300)
+    expect(overflowRes.data.resulting_count).toBe(308)
+
+    // Verify existing 108 items remained intact
+    const menuCheck = await callMcp('get_store_menu', { store_id: storeId })
+    expect(menuCheck.data.menu.length).toBe(108)
+
+    // 4. create_store with 301 items fails explicitly before saving
+    const tooMany = Array.from({ length: 301 }, (_, i) => ({ name: `品項 ${i + 1}`, price: 50 }))
+    const createOverflow = await callMcp('create_store', {
+      canonical_name: '超量店家',
+      menu_items: tooMany,
+    })
+    expect(createOverflow.isError).toBe(true)
+    expect(createOverflow.data.error).toBe('menu_items_limit_exceeded')
+    expect(createOverflow.data.max).toBe(300)
+  })
 })

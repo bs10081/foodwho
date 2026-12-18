@@ -106,7 +106,7 @@ export function PostEditPanel({
         }))
         setMenuItems((prev) => {
           const seen = new Set(prev.map((m) => m.name.trim()))
-          return [...prev, ...added.filter((a) => !seen.has(a.name))].slice(0, 100)
+          return [...prev, ...added.filter((a) => !seen.has(a.name))].slice(0, 300)
         })
       }
     } catch {
@@ -152,7 +152,7 @@ export function PostEditPanel({
     setMenuItems((prev) => {
       const existing = new Set(prev.map((m) => m.name.trim()))
       const fresh = converted.filter((c) => !existing.has(c.name))
-      return [...prev, ...fresh].slice(0, 100)
+      return [...prev, ...fresh].slice(0, 300)
     })
     setMyItems([])
     toast(t('postEdit.movedToMenuToast'), 'info')

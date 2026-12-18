@@ -8,6 +8,7 @@ import {
   verifyTokenbarWebhookSignature,
 } from '../notify/tokenbar.ts'
 import { signFwTrace, verifyFwTrace } from '../notify/trace.ts'
+import { createGroupMessage } from '../chat/group-messages.ts'
 
 const BIND_CODE_TTL_MS = 15 * 60 * 1000 // 15 minutes
 const BIND_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -249,6 +250,39 @@ tokenbarRoutes.post('/webhook', async (c) => {
   // Extract 15-minute one-time bind code (e.g. FW-A3K9P2)
   const match = body.toUpperCase().match(/\bFW-[A-Z0-9]{6}\b/)
   if (!match) {
+    // Check if an inbound Tokenbar message carries a verified fw-trace targeting a group chatroom
+    const verified = await verifyFwTrace(c.env, body)
+    if (verified.valid && verified.grp) {
+      const boundUser = await c.env.DB.prepare(
+        `SELECT u.id, u.name
+           FROM user_tokenbar_bindings tb
+           JOIN user u ON u.id = tb.user_id
+          WHERE LOWER(tb.tokenbar_address) = LOWER(?)`,
+      )
+        .bind(sender)
+        .first<{ id: string; name: string }>()
+        .catch(() => null)
+      if (boundUser) {
+        const cleanBody = body
+          .replace(/\[fw-trace:v1:[^\]]+\]/g, '')
+          .trim()
+          .slice(0, 500)
+        if (cleanBody) {
+          const agentLabel = sender.split('@')[0] || 'Tokenbar Agent'
+          const posted = await createGroupMessage(c.env, c.executionCtx, {
+            postId: verified.grp,
+            userId: boundUser.id,
+            userName: boundUser.name,
+            body: cleanBody,
+            source: 'tokenbar',
+            agentName: agentLabel,
+            agentAddress: sender,
+            origin: new URL(c.req.url).origin,
+          })
+          return c.json({ ok: true, handled: posted.ok, source: 'tokenbar_group_chat' })
+        }
+      }
+    }
     return c.json({ ok: true, handled: false })
   }
   const code = match[0]

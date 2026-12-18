@@ -449,7 +449,7 @@ export function Compose({
         setMenuItems((prev) => {
           const seen = new Set(prev.map((m) => m.name.trim()))
           const added = norm.filter((m) => !seen.has(m.name.trim()))
-          return [...prev, ...added].slice(0, 100)
+          return [...prev, ...added].slice(0, 300)
         })
       }
     } catch {

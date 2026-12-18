@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
  * Current Foodwho release metadata.
  * Keep in sync with `package.json`, `worker/routes/health.ts`, and `CHANGELOG.md`.
  */
-export const APP_VERSION = '0.15.4-beta'
+export const APP_VERSION = '0.16.0-beta'
 export const APP_VERSION_LABEL = `v${APP_VERSION}`
 export const APP_STAGE = 'Beta'
 
@@ -33,6 +33,36 @@ export type ChangelogRelease = {
 }
 
 const RELEASES_ZH: ChangelogRelease[] = [
+  {
+    version: 'v0.16.0-beta',
+    stage: 'Beta',
+    date: '2026-12-16',
+    title: '團內聊天室與 Tokenbar AI 助理雙向同步、6 位數驗證碼登入',
+    summary:
+      '團員與團主現在有專屬團內聊天室，訊息會即時同步推播給同團已綁定的 AI 助理，AI 助理也能直接回寫團內聊天室並清楚標示代發身分；同時新增 6 位數驗證碼登入，讓 App 內建瀏覽器也能順暢登入。',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: '團內聊天室與 AI 助理雙向即時同步',
+            detail:
+              '只有已加入本團的團主與團員能進團內聊天室發言；在網頁發言會即時推播通知其他已綁定 AI 助理的團員，AI 助理回覆也會直接顯示在同一串聊天室並標示「由 AI 助理代使用者發言」。結單、取餐、付款與取消都會留下簡潔系統訊息，已取消的團自動轉為唯讀。',
+          },
+          {
+            title: '6 位數驗證碼登入（支援 App 內建瀏覽器）',
+            detail:
+              '登入信現在同時提供 6 位數驗證碼（10 分鐘內有效）與登入連結，在 Muse 等 App 內建瀏覽器開啟時可直接輸入驗證碼原地登入，不再卡在跨瀏覽器跳轉。',
+          },
+          {
+            title: 'Tokenbar 訊息來源識別標記與取消重下修正',
+            detail:
+              '透過 Foodwho 系統取得的聯絡與通知都會附帶可驗證來源標記，方便區分系統轉介與原本聯絡人；取消跟團訂單後立即釋放名額，本人與其他團員都能順利重新下單。',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.15.0-beta',
     stage: 'Beta',
@@ -661,6 +691,36 @@ const RELEASES_ZH: ChangelogRelease[] = [
 ]
 
 const RELEASES_EN: ChangelogRelease[] = [
+  {
+    version: 'v0.16.0-beta',
+    stage: 'Beta',
+    date: '2026-12-16',
+    title: 'Group Chatroom ↔ Tokenbar bidirectional sync & 6-digit login code',
+    summary:
+      'Adds a members-only Group Chatroom synced in real time with bound Tokenbar AI assistants (with clear agent-proxy attribution), plus 6-digit email sign-in codes for smooth in-app browser login.',
+    sections: [
+      {
+        kind: 'new',
+        items: [
+          {
+            title: 'Members-only Group Chatroom synced with AI assistants',
+            detail:
+              'Host and joined members can coordinate in a dedicated group chatroom. Web messages automatically notify other bound members’ assistants via Tokenbar, and assistant replies appear in the same thread labeled with the assistant and user name. Status updates leave concise system notices, and cancelled groups become read-only.',
+          },
+          {
+            title: '6-digit email sign-in code for in-app browsers',
+            detail:
+              'Sign-in emails now include both a 10-minute 6-digit code and a magic link, allowing seamless sign-in inside in-app browsers like Muse without switching apps.',
+          },
+          {
+            title: 'Verifiable Tokenbar trace tags & cancel-then-reorder fix',
+            detail:
+              'Foodwho-sourced Tokenbar messages carry verifiable trace tags for clear attribution, and cancelling an order now cleanly releases capacity for both the same user and other members.',
+          },
+        ],
+      },
+    ],
+  },
   {
     version: 'v0.15.0-beta',
     stage: 'Beta',

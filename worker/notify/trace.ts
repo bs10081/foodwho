@@ -15,6 +15,7 @@ export const FW_TRACE_SOURCES = [
   'bind',
   'private_request',
   'onboarding',
+  'group_chat',
 ] as const
 
 export type FwTraceSource = (typeof FW_TRACE_SOURCES)[number]

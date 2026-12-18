@@ -15,6 +15,7 @@ import {
 } from '../lib/time.ts'
 import { useRealtime } from '../lib/use-realtime.ts'
 import { CommentsThread, ReactionBar } from '../components/CommentsSection.tsx'
+import { GroupChatPanel } from '../components/GroupChatPanel.tsx'
 import { ImageLightbox } from '../components/ImageLightbox.tsx'
 import { InlineTranslate } from '../components/InlineTranslate.tsx'
 import { OrderChatPanel } from '../components/OrderChatPanel.tsx'
@@ -261,6 +262,7 @@ export function PostPage() {
   }, [])
 
   const [commentsRefreshTick, setCommentsRefreshTick] = useState(0)
+  const [groupChatRefreshTick, setGroupChatRefreshTick] = useState(0)
 
   // Batch-translate all visible structured fields (store, menu, shopping list, activity, notes)
   // whenever Auto-Translate is active or the user clicked "Translate post / items".
@@ -285,10 +287,21 @@ export function PostPage() {
       if (ev.reason === 'comment' || ev.reason === 'comment_deleted' || ev.reason === 'moderated') {
         setCommentsRefreshTick((n) => n + 1)
       }
+      if (
+        ev.reason === 'group_message_created' ||
+        ev.reason === 'group_message_deleted' ||
+        ev.reason === 'cancelled' ||
+        ev.reason === 'closed' ||
+        ev.reason === 'mcp_host_close_early' ||
+        ev.reason === 'mcp_host_progress'
+      ) {
+        setGroupChatRefreshTick((n) => n + 1)
+      }
     } else if (ev.reason === 'reconnect') {
       void detailQuery.refresh()
       if (sheetKey) void sheetQuery.refresh()
       setCommentsRefreshTick((n) => n + 1)
+      setGroupChatRefreshTick((n) => n + 1)
     }
   })
 
@@ -3396,6 +3409,15 @@ export function PostPage() {
           </ul>
         )}
       </section>
+
+      {/* Group Chatroom (participants & host only, synced with Tokenbar & MCP) */}
+      {session?.user?.id && (isAuthor || Boolean(myResponse) || detail.claim?.responder_id === session.user.id) && (
+        <GroupChatPanel
+          postId={post.id}
+          currentUserId={session.user.id}
+          refreshTick={groupChatRefreshTick}
+        />
+      )}
 
       {/* Public Comments / Campus Discussion */}
       <section

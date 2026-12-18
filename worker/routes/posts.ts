@@ -48,6 +48,14 @@ import {
   sendTelegramSimpleNotice,
   syncTelegramOrderCards,
 } from '../telegram/sync.ts'
+import {
+  checkGroupChatAccess,
+  createGroupMessage,
+  deleteGroupMessage,
+  listGroupMessages,
+  parseSinceMs,
+  postGroupSystemMessage,
+} from '../chat/group-messages.ts'
 
 const POST_RATE_LIMIT_MS = 120_000 // 1 post / 2 min per user
 const FEED_WINDOW_MS = 2 * 24 * 3600_000 // default 48h window for all posts
@@ -216,7 +224,7 @@ const createSchema = z.object({
   // Author's own personal items (included in shopping list / order-sheet).
   items: z.array(structuredItemSchema).max(30).optional(),
   // Dedicated reference menu for this post (browsable for +1, NEVER dumped into order-sheet).
-  menuItems: z.array(menuItemSchema).max(100).optional(),
+  menuItems: z.array(menuItemSchema).max(300).optional(),
   // Optional external menu URL (e.g. restaurant website) & original uploaded menu images in R2.
   menuUrl: z.string().trim().max(500).nullable().optional(),
   menuImages: z.array(menuImageSchema).max(5).optional(),
@@ -233,7 +241,7 @@ const editPostSchema = z.object({
   capacity: z.number().int().min(1).max(MAX_CAPACITY).nullable().optional(),
   storeId: z.string().nullable().optional(),
   items: z.array(structuredItemSchema).max(30).optional(),
-  menuItems: z.array(menuItemSchema).max(100).optional(),
+  menuItems: z.array(menuItemSchema).max(300).optional(),
   menuUrl: z.string().trim().max(500).nullable().optional(),
   menuImages: z.array(menuImageSchema).max(5).optional(),
   updateMenu: z.boolean().optional(),
@@ -2597,6 +2605,14 @@ async function close(c: Context<AppEnv>, status: 'closed' | 'cancelled') {
     .bind(post.id)
     .all<{ id: string; buyer_id: string }>()
   if ((affected.results ?? []).length === 0) {
+    await postGroupSystemMessage(
+      c.env,
+      c.executionCtx,
+      post.id,
+      status === 'cancelled'
+        ? '團主已取消本團，聊天室轉為唯讀。'
+        : '團主已結單，停止接新單。',
+    )
     broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: status })
     broadcastRealtime(c.env, c.executionCtx, { scope: 'feed', id: post.id, reason: status })
     c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
@@ -2634,6 +2650,14 @@ async function close(c: Context<AppEnv>, status: 'closed' | 'cancelled') {
   }
   await db.batch(stmts)
   fireOutbox(c, jobs)
+  await postGroupSystemMessage(
+    c.env,
+    c.executionCtx,
+    post.id,
+    status === 'cancelled'
+      ? '團主已取消本團，聊天室轉為唯讀。'
+      : '團主已結單，停止接新單。',
+  )
   broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: post.id, reason: status })
   broadcastRealtime(c.env, c.executionCtx, { scope: 'feed', id: post.id, reason: status })
   c.executionCtx.waitUntil(refreshTelegramPostCards(c.env, post.id))
@@ -2955,6 +2979,62 @@ posts.post('/:id/reactions', async (c) => {
 
   broadcastRealtime(c.env, c.executionCtx, { scope: 'post', id: postId, reason: 'reaction' })
   return c.json({ emoji, active, counts })
+})
+
+// ---------- Group Chatroom (participants-only, synced with Tokenbar & MCP) ----------
+
+posts.get('/:id/group-messages', async (c) => {
+  const user = c.get('user')
+  const postId = c.req.param('id')
+  const access = await checkGroupChatAccess(c.env.DB, postId, user.id)
+  if (!access.ok) return c.json({ error: access.error }, access.status)
+
+  const sinceMs = parseSinceMs(c.req.query('since'))
+  const limit = Number(c.req.query('limit') ?? 50)
+  const messages = await listGroupMessages(c.env.DB, postId, { sinceMs, limit })
+  return c.json({
+    postId,
+    isHost: access.isHost,
+    readOnly: access.readOnly,
+    messages,
+  })
+})
+
+posts.post('/:id/group-messages', async (c) => {
+  const user = c.get('user')
+  const postId = c.req.param('id')
+  const payload = (await c.req.json().catch(() => null)) as { body?: unknown } | null
+  const body = typeof payload?.body === 'string' ? payload.body : ''
+  const origin = new URL(c.req.url).origin
+
+  const result = await createGroupMessage(c.env, c.executionCtx, {
+    postId,
+    userId: user.id,
+    userName: user.name,
+    body,
+    source: 'web',
+    origin,
+  })
+  if (!result.ok) {
+    return c.json(
+      {
+        error: result.error,
+        ...(result.max ? { max: result.max } : {}),
+        ...(result.limit_per_minute ? { limit_per_minute: result.limit_per_minute } : {}),
+      },
+      result.status,
+    )
+  }
+  return c.json({ ok: true, message: result.message }, 201)
+})
+
+posts.delete('/:id/group-messages/:msgId', async (c) => {
+  const user = c.get('user')
+  const postId = c.req.param('id')
+  const msgId = c.req.param('msgId')
+  const res = await deleteGroupMessage(c.env, c.executionCtx, postId, msgId, user.id)
+  if (!res.ok) return c.json({ error: res.error }, res.status)
+  return c.json({ ok: true })
 })
 
 /**

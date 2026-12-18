@@ -33,7 +33,7 @@ const patchStoreSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   mapsUrl: z.string().trim().max(500).nullable().optional(),
   menuUrl: z.string().trim().max(500).nullable().optional(),
-  menuItems: z.array(menuItemInputSchema).max(120).optional(),
+  menuItems: z.array(menuItemInputSchema).max(300).optional(),
 })
 
 function normalizeMenuUrl(
@@ -86,7 +86,7 @@ const createProposalSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('menu'),
-    items: z.array(menuItemInputSchema).min(1).max(120),
+    items: z.array(menuItemInputSchema).min(1).max(300),
     note: z.string().trim().max(200).nullable().optional(),
   }),
 ])

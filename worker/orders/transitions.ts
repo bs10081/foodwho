@@ -9,6 +9,7 @@
  */
 
 import { broadcastRealtime } from '../durable-objects/realtime-hub.ts'
+import { postGroupSystemMessage } from '../chat/group-messages.ts'
 import { getUserSuspension } from '../moderation/guard.ts'
 import {
   buildOrderConditionalOutboxInsert,
@@ -326,6 +327,24 @@ export async function executeOrderTransition(
     broadcastRealtime(env, ctx, { scope: 'post', id: order.post_id, reason: `order_${eventType}` })
     if (action === 'runner_released') {
       ctx.waitUntil(refreshTelegramPostCards(env, order.post_id))
+    }
+    if (to === 'at_pickup') {
+      ctx.waitUntil(
+        postGroupSystemMessage(
+          env,
+          ctx,
+          order.post_id,
+          `餐點已送達取貨點${pickupLocation ? `（${pickupLocation}）` : ''}，請團員前往取餐。`,
+        ),
+      )
+    } else if (to === 'settled') {
+      ctx.waitUntil(
+        postGroupSystemMessage(env, ctx, order.post_id, '已有訂單完成取餐與付款結清。'),
+      )
+    } else if (to === 'picked_up') {
+      ctx.waitUntil(
+        postGroupSystemMessage(env, ctx, order.post_id, '已有團員完成取餐。'),
+      )
     }
   }
   ctx.waitUntil(syncTelegramOrderCards(env, order.id))
