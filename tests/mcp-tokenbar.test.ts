@@ -948,4 +948,114 @@ describe('v0.14.0-beta Remote MCP, Tokenbar & Smart Order', () => {
     expect(createOverflow.data.error).toBe('menu_items_limit_exceeded')
     expect(createOverflow.data.max).toBe(300)
   })
+
+  it('aggregates order-sheet strictly by per-item qty (尚好佳 2-item order => NT$295, single-item ×3 & multi-order merge)', async () => {
+    const hostToken = await issueMcpTokenFor(hostCookie, 'read order host')
+    const buyerToken = await issueMcpTokenFor(buyerCookie, 'read order')
+    const strangerToken = await issueMcpTokenFor(strangerCookie, 'read order')
+
+    const callMcp = async (token: string, name: string, args: Record<string, unknown>) => {
+      const res = await call(
+        '',
+        'POST',
+        '/mcp',
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+        { authorization: `Bearer ${token}` },
+      )
+      expect(res.status).toBe(200)
+      const json = (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+      return { isError: Boolean(json.result.isError), data: JSON.parse(json.result.content[0]!.text) }
+    }
+
+    // 1. Open 尚好佳 group with exact menu prices
+    const grp = await callMcp(hostToken, 'create_group', {
+      store_name: '尚好佳採購清單測試',
+      area: '管理學院',
+      cutoff_minutes: 45,
+      fee_twd: 0,
+      capacity: 15,
+      scope: 'open',
+      menu_items: [
+        { name: '沙茶炒麵【牛】', price: 135 },
+        { name: '荷包蛋【半熟】', price: 20 },
+        { name: '菜圃蛋炒飯', price: 140 },
+      ],
+    })
+    expect(grp.isError).toBe(false)
+    const postId = grp.data.post_id as string
+
+    // 2. Host places 1 order with 2 items (each qty=1 => order.qty=2, meal_price_est=155)
+    const hostPrev = await callMcp(hostToken, 'preview_order', {
+      post_id: postId,
+      items: [
+        { name: '沙茶炒麵【牛】', qty: 1 },
+        { name: '荷包蛋【半熟】', qty: 1 },
+      ],
+    })
+    expect(hostPrev.isError).toBe(false)
+    expect(hostPrev.data.summary.qty).toBe(2)
+    expect(hostPrev.data.summary.meal_price_est).toBe(155)
+    const hostConf = await callMcp(hostToken, 'confirm_order', {
+      confirmation_token: hostPrev.data.confirmation_token,
+    })
+    expect(hostConf.isError).toBe(false)
+
+    // 3. Buyer (Webber) orders 菜圃蛋炒飯 ×1 (NT$140)
+    const buyerPrev = await callMcp(buyerToken, 'preview_order', {
+      post_id: postId,
+      items: [{ name: '菜圃蛋炒飯', qty: 1 }],
+    })
+    expect(buyerPrev.isError).toBe(false)
+    const buyerConf = await callMcp(buyerToken, 'confirm_order', {
+      confirmation_token: buyerPrev.data.confirmation_token,
+    })
+    expect(buyerConf.isError).toBe(false)
+
+    // 4. Verify order-sheet: 沙茶炒麵【牛】×1 (135), 荷包蛋【半熟】×1 (20), 菜圃蛋炒飯×1 (140), total=NT$295 (NOT 450!)
+    const sheetRes1 = await call(hostCookie, 'GET', `/api/posts/${postId}/order-sheet`)
+    expect(sheetRes1.status).toBe(200)
+    const sheet1 = (await sheetRes1.json()) as {
+      total: number
+      lines: { item: string; qty: number; subtotal: number }[]
+    }
+    const byItem1 = new Map(sheet1.lines.map((l) => [l.item, l]))
+    expect(byItem1.get('沙茶炒麵【牛】')?.qty).toBe(1)
+    expect(byItem1.get('沙茶炒麵【牛】')?.subtotal).toBe(135)
+    expect(byItem1.get('荷包蛋【半熟】')?.qty).toBe(1)
+    expect(byItem1.get('荷包蛋【半熟】')?.subtotal).toBe(20)
+    expect(byItem1.get('菜圃蛋炒飯')?.qty).toBe(1)
+    expect(byItem1.get('菜圃蛋炒飯')?.subtotal).toBe(140)
+    expect(sheet1.total).toBe(295)
+
+    // 5. Third buyer orders same item ×3 via MCP (item_text="沙茶炒麵【牛】 ×3", qty=3, meal_price_est=405)
+    //    Must merge into 沙茶炒麵【牛】 ×4 (subtotal 540), grand total = 540 + 20 + 140 = 700
+    const sPrev = await callMcp(strangerToken, 'preview_order', {
+      post_id: postId,
+      items: [{ name: '沙茶炒麵【牛】', qty: 3 }],
+    })
+    expect(sPrev.isError).toBe(false)
+    expect(sPrev.data.summary.meal_price_est).toBe(405)
+    const sConf = await callMcp(strangerToken, 'confirm_order', {
+      confirmation_token: sPrev.data.confirmation_token,
+    })
+    expect(sConf.isError).toBe(false)
+
+    const sheetRes2 = await call(hostCookie, 'GET', `/api/posts/${postId}/order-sheet`)
+    expect(sheetRes2.status).toBe(200)
+    const sheet2 = (await sheetRes2.json()) as {
+      total: number
+      lines: { item: string; qty: number; subtotal: number }[]
+    }
+    const byItem2 = new Map(sheet2.lines.map((l) => [l.item, l]))
+    expect(byItem2.get('沙茶炒麵【牛】')?.qty).toBe(4)
+    expect(byItem2.get('沙茶炒麵【牛】')?.subtotal).toBe(540)
+    expect(byItem2.get('荷包蛋【半熟】')?.qty).toBe(1)
+    expect(byItem2.get('荷包蛋【半熟】')?.subtotal).toBe(20)
+    expect(byItem2.get('菜圃蛋炒飯')?.qty).toBe(1)
+    expect(byItem2.get('菜圃蛋炒飯')?.subtotal).toBe(140)
+    expect(sheet2.total).toBe(700)
+
+    // Clean up
+    await callMcp(hostToken, 'cancel_group', { post_id: postId, confirm: true })
+  })
 })

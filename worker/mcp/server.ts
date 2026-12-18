@@ -380,7 +380,8 @@ const MCP_TOOLS = [
   },
   {
     name: 'get_my_orders',
-    description: 'List the authenticated user’s active and recent Foodwho orders (both buyer and runner roles).',
+    description:
+      'List the authenticated user’s active and recent Foodwho orders (both buyer and runner roles). Note: qty / total_item_count is the total portion count across all items in the order (NOT a per-item multiplier when item_text lists multiple items with "+"), and meal_price_est is the total meal price for the order.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
       type: 'object',
@@ -1828,6 +1829,7 @@ async function handleToolCall(
           item_text: r.item_text,
           note: r.note,
           qty: r.qty,
+          total_item_count: r.qty,
           meal_price_est: r.meal_price_est,
           meal_price_actual: r.meal_price_actual,
           fee_twd: r.fee_amount,
@@ -2994,6 +2996,7 @@ mcpServer.get('/llms.txt', (c) => {
 - Protected Resource Metadata: ${origin}/.well-known/oauth-protected-resource
 - Authorization Server Metadata: ${origin}/.well-known/oauth-authorization-server
 - Scopes: \`read\`, \`order\`, \`host\`
+- Order-field semantics: \`orders.qty\` (\`total_item_count\`) is the total portion/slot count across all items in the order (e.g. \`2\` for \`"沙茶炒麵【牛】 + 荷包蛋【半熟】"\`, NOT a per-item multiplier), and \`meal_price_est\` is the order's total meal price; \`/order-sheet\` aggregates strictly by each item's own quantity.
 
 ## Core MCP Tools (23 tools)
 - Read (\`read\`): \`whoami\`, \`search_stores\`, \`get_store_menu\`, \`list_open_groups\`, \`list_open_requests\` (includes own \`private_inbox\`/\`private_sent\`; never exposes others' private requests), \`get_menu\`, \`get_group_status\`, \`get_my_orders\`, \`get_group_agent_contacts\` (returns signed \`fw_trace\`), \`verify_trace\`, \`list_group_messages\` (participants-only group chat history with \`since\`)
@@ -3081,7 +3084,7 @@ mcpServer.post('/mcp', async (c) => {
           },
           serverInfo: {
             name: 'foodwho-mcp',
-            version: '0.16.0-beta',
+            version: '0.16.1-beta',
           },
         }),
       )

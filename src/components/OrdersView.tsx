@@ -512,8 +512,19 @@ function OrderCard({
                 targetLang={lang}
                 showOriginalSubtle
                 linkify={false}
-              />{' '}
-              <span className="whitespace-nowrap text-orange-600 tabular-nums">×{o.qty}</span>
+              />
+              {o.item_text.includes('+') ? (
+                o.qty > 1 ? (
+                  <span className="ml-1 whitespace-nowrap text-orange-600 tabular-nums">
+                    {lang === 'en' ? `(${o.qty} items)` : `（共 ${o.qty} 份）`}
+                  </span>
+                ) : null
+              ) : /[×xX*]\s*\d{1,2}\s*$/.test(o.item_text.trim()) ? null : (
+                <>
+                  {' '}
+                  <span className="whitespace-nowrap text-orange-600 tabular-nums">×{o.qty}</span>
+                </>
+              )}
             </p>
           </div>
         )}

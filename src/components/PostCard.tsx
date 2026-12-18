@@ -1017,9 +1017,14 @@ export const PostCard = memo(function PostCard({
                   .map((r) => (
                   <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-stone-50/80 px-2.5 py-2 dark:bg-stone-800/60">
                     <span className="font-bold text-stone-800 dark:text-stone-100">{r.user_name}</span>
-                    {r.kind === 'join' && (
+                    {r.kind === 'join' &&
+                      !(r.item_text && !r.item_text.includes('+') && /[×xX*]\s*\d{1,2}\s*$/.test(r.item_text.trim())) && (
                       <span className="rounded bg-orange-100 px-1.5 py-0.5 font-bold text-orange-800 tabular-nums dark:bg-orange-500/20 dark:text-orange-300">
-                        ×{r.qty}
+                        {r.item_text?.includes('+')
+                          ? lang === 'en'
+                            ? `${r.qty} items`
+                            : `共 ${r.qty} 份`
+                          : `×${r.qty}`}
                       </span>
                     )}
                     {r.item_text && (

@@ -1921,24 +1921,52 @@ posts.get('/:id/order-sheet', async (c) => {
     price_est: number | null
   }): { name: string; qty: number; price_est: number | null }[] => {
     const raw = (r.item_text ?? '').trim()
-    if (!raw || !raw.includes('+')) {
-      return [{ name: raw, qty: r.qty, price_est: r.price_est }]
-    }
+    const orderQty = Math.max(1, Number(r.qty) || 1)
     const rawParts = raw
-      .split(/\s*\+\s*/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-    if (rawParts.length < 2) {
-      return [{ name: raw, qty: r.qty, price_est: r.price_est }]
+      ? raw
+          .split(/\s*\+\s*/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : []
+
+    // Single-item order (no "+"): parse optional trailing "×N" (e.g. MCP "炒麵 ×3")
+    // so the item merges cleanly by base name and never double-multiplies qty or total price.
+    if (rawParts.length <= 1) {
+      if (!raw) return [{ name: '', qty: orderQty, price_est: r.price_est }]
+      const m = raw.match(/^(.+?)\s*[×xX*]\s*(\d{1,2})$/)
+      const cleanName = m ? m[1].trim() : raw
+      const itemQty = m ? Math.min(20, Math.max(1, Number(m[2]))) : orderQty
+      const menuPrice = menuPriceByName.get(cleanName.toLowerCase()) ?? null
+      let unitPrice: number | null
+      if (r.price_est == null) {
+        unitPrice = menuPrice
+      } else if (itemQty === 1) {
+        unitPrice = r.price_est
+      } else if (m) {
+        // Explicit "item ×N" (e.g. MCP) stores order total in meal_price_est unless equal to known unit price
+        unitPrice = menuPrice != null && r.price_est === menuPrice ? menuPrice : r.price_est / itemQty
+      } else if (menuPrice != null && r.price_est === menuPrice * itemQty) {
+        // Order total stored without inline suffix
+        unitPrice = menuPrice
+      } else {
+        // Legacy Web UI single-item join stores unit price in meal_price_est
+        unitPrice = r.price_est
+      }
+      return [{ name: cleanName, qty: itemQty, price_est: unitPrice }]
     }
+
+    // Multi-item order ("A + B" or "A ×2 + B"):
+    // Each part carries its OWN quantity (default 1); NEVER multiply by order-level r.qty
+    // (r.qty is the total item/slot count across the order, e.g. 2 for two 1x items),
+    // and r.price_est is the order's total meal price (NEVER r.qty * r.price_est).
     const parts = rawParts.map((p) => {
       const m = p.match(/^(.+?)\s*[×xX*]\s*(\d{1,2})$/)
       const name = m ? m[1].trim() : p
-      const partQty = m ? Math.min(20, Math.max(1, Number(m[2]))) * r.qty : r.qty
+      const partQty = m ? Math.min(20, Math.max(1, Number(m[2]))) : 1
       const menuPrice = menuPriceByName.get(name.toLowerCase()) ?? null
       return { name, qty: partQty, price_est: menuPrice }
     })
-    const orderTotal = r.price_est != null ? r.qty * r.price_est : null
+    const orderTotal = r.price_est
     if (orderTotal != null) {
       const unknownIdx = parts
         .map((p, idx) => (p.price_est == null ? idx : -1))
@@ -1950,7 +1978,7 @@ posts.get('/:id/order-sheet', async (c) => {
           0,
         )
         const rem = orderTotal - knownSum
-        if (rem >= 0 && rem % parts[idx].qty === 0) {
+        if (rem >= 0) {
           parts[idx].price_est = rem / parts[idx].qty
         }
       } else if (unknownIdx.length === 0) {
@@ -1959,7 +1987,7 @@ posts.get('/:id/order-sheet', async (c) => {
           const last = parts[parts.length - 1]
           const othersSum = knownSum - (last.price_est ?? 0) * last.qty
           const rem = orderTotal - othersSum
-          if (rem >= 0 && rem % last.qty === 0) {
+          if (rem >= 0) {
             last.price_est = rem / last.qty
           }
         }
@@ -2053,7 +2081,7 @@ posts.get('/:id/order-sheet', async (c) => {
       buyers: [],
     }))
     const totalPeople = new Set(joinList.map((o) => o.user_id)).size
-    const totalQty = joinList.reduce((s, o) => s + o.qty, 0)
+    const totalQty = [...lines.values()].reduce((s, l) => s + l.qty, 0)
     return c.json({
       ...publicSheet,
       visibility: 'signed_in' as const,

@@ -2302,8 +2302,16 @@ export function PostPage() {
                       />
                     ) : (
                       t('unspecifiedItem')
-                    )}{' '}
-                    ×{myResponse.qty}
+                    )}
+                    {myResponse.item_text?.includes('+')
+                      ? myResponse.qty > 1
+                        ? uiLang === 'en'
+                          ? ` (${myResponse.qty} items)`
+                          : `（共 ${myResponse.qty} 份）`
+                        : ''
+                      : myResponse.item_text && /[×xX*]\s*\d{1,2}\s*$/.test(myResponse.item_text.trim())
+                        ? ''
+                        : ` ×${myResponse.qty}`}
                     {myResponse.note ? (
                       <>
                         （
@@ -3217,9 +3225,14 @@ export function PostPage() {
                               {t('postPage.claimedHelperBadge')}
                             </span>
                           )}
-                          {r.kind === 'join' && (
+                          {r.kind === 'join' &&
+                            !(r.item_text && !r.item_text.includes('+') && /[×xX*]\s*\d{1,2}\s*$/.test(r.item_text.trim())) && (
                             <span className="whitespace-nowrap rounded-full bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-700 tabular-nums">
-                              ×{r.qty}
+                              {r.item_text?.includes('+')
+                                ? uiLang === 'en'
+                                  ? `${r.qty} items`
+                                  : `共 ${r.qty} 份`
+                                : `×${r.qty}`}
                             </span>
                           )}
                           {r.item_text && (
